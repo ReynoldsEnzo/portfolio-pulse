@@ -128,7 +128,7 @@ class _MainShellScaffold extends StatelessWidget {
           ? FloatingActionButton(
               tooltip: l10n?.addTransaction ?? 'Nouvelle opération',
               onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const TransactionEditorScreen()),
+                MaterialPageRoute<void>(builder: (_) => const TransactionEditorScreen()),
               ),
               child: const Icon(Icons.add_rounded),
             )

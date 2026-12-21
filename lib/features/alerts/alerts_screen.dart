@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -48,7 +49,7 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
   static const _key = 'pp_price_alerts_v1';
 
   PriceAlertsNotifier() : super(const []) {
-    _load();
+    unawaited(_load());
   }
 
   Future<void> _load() async {
@@ -66,18 +67,60 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
     await prefs.setString(_key, jsonEncode(state.map((e) => e.toJson()).toList()));
   }
 
-  Future<void> addRule(PriceAlertRule rule) async {
+  Future<void> addRule(PriceAlertRule rule, {PortfolioClient? client}) async {
     state = [...state, rule];
     await _save();
+    if (client != null) await syncBackgroundSchedule(client);
   }
 
-  Future<void> removeRule(String id) async {
+  Future<void> removeRule(String id, {PortfolioClient? client}) async {
     state = state.where((r) => r.id != id).toList();
     await _save();
+    if (client != null) await syncBackgroundSchedule(client);
+  }
+
+  /// Syncs enabled price alerts & upcoming DCA dates into Android WorkManager (every 6h).
+  Future<void> syncBackgroundSchedule(PortfolioClient client) async {
+    final alertPayload = <Map<String, dynamic>>[];
+    for (final r in state) {
+      if (!r.enabled) continue;
+      final sec = client.findSecurityByUuid(r.securityUuid);
+      if (sec == null) continue;
+      final isCoinGecko = (sec.feed ?? '').toUpperCase().contains('COINGECKO');
+      final ticker = isCoinGecko
+          ? (sec.onlineId ?? sec.tickerSymbol ?? '')
+          : (sec.tickerSymbol ?? '');
+      if (ticker.isEmpty) continue;
+      alertPayload.add({
+        'id': r.id,
+        'name': sec.name,
+        'ticker': ticker,
+        'feed': isCoinGecko ? 'COINGECKO' : 'YAHOO',
+        'currency': sec.currencyCode,
+        'targetPrice': r.targetPrice,
+        'triggerAbove': r.triggerAbove,
+      });
+    }
+    final dcaPayload = <Map<String, dynamic>>[];
+    for (final plan in client.plans) {
+      final next = computeNextDcaDate(plan.startDate, plan.intervalMonths);
+      final iso =
+          '${next.year.toString().padLeft(4, '0')}-${next.month.toString().padLeft(2, '0')}-${next.day.toString().padLeft(2, '0')}';
+      dcaPayload.add({
+        'name': plan.name,
+        'nextDate': iso,
+        'amountLabel': AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency),
+      });
+    }
+    await NativeBridge.scheduleBackgroundAlerts(
+      alertsJson: jsonEncode(alertPayload),
+      dcaJson: jsonEncode(dcaPayload),
+    );
   }
 
   /// Evaluates all enabled rules against latest prices and sends local Android notifications.
   Future<int> evaluateAndNotify(PortfolioClient client) async {
+    await syncBackgroundSchedule(client);
     int triggered = 0;
     for (int i = 0; i < state.length; i++) {
       final r = state[i];
@@ -217,7 +260,8 @@ class AlertsScreen extends ConsumerWidget {
                         ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                        onPressed: () => ref.read(priceAlertsProvider.notifier).removeRule(r.id),
+                        onPressed: () =>
+                            ref.read(priceAlertsProvider.notifier).removeRule(r.id, client: client),
                       ),
                     ],
                   ),
@@ -341,6 +385,7 @@ class AlertsScreen extends ConsumerWidget {
                   targetPrice: price,
                   triggerAbove: triggerAbove,
                 ),
+                client: client,
               );
         }
       }

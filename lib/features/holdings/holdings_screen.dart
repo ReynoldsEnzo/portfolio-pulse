@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -32,6 +33,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
 
     final filtered = stmt.positions.where((p) {
       if (_search.isEmpty) return true;
@@ -50,7 +52,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('État du patrimoine'),
+        title: Text(l10n?.holdingsTitle ?? 'État du patrimoine'),
         actions: [
           PopupMenuButton<_HoldingsSort>(
             icon: const Icon(Icons.sort_rounded),

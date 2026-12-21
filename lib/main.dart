@@ -14,6 +14,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr_FR');
   await initializeDateFormatting('en_US');
+  await initializeDateFormatting('de_DE');
   runApp(const ProviderScope(child: PortfolioPulseApp()));
 }
 

@@ -15,6 +15,25 @@ import '../../domain/parser/portfolio_xml_codec.dart';
 
 const _uuid = Uuid();
 
+/// Top-level Isolate runners with zero lexical `this` capture (prevents SendPort errors
+/// from capturing `PortfolioStorageRepository`'s internal `Future` queues).
+Future<Uint8List> encodePortfolioInIsolate(
+  PortfolioClient client,
+  PortfolioFileFormat format, {
+  String? password,
+}) =>
+    Isolate.run(
+      () => PortfolioXmlCodec.encodeBytes(client, format: format, password: password),
+    );
+
+Future<DecodedPortfolio> decodePortfolioInIsolate(
+  Uint8List bytes, {
+  String? password,
+}) =>
+    Isolate.run(
+      () => PortfolioXmlCodec.decodeBytes(bytes, password: password),
+    );
+
 class SafConflictException implements Exception {
   final PortfolioFileEntry entry;
   final String message;
@@ -136,6 +155,11 @@ class PortfolioStorageRepository {
   static const _activeIdKey = 'pp_active_portfolio_id_v1';
   static const int maxBackupsPerFile = 5;
 
+  /// Optional directory override for hermetic disk integration tests.
+  final Directory? baseDirOverride;
+
+  PortfolioStorageRepository({this.baseDirOverride});
+
   /// Per-portfolio write serialization queue to prevent concurrent `.tmp` races.
   final Map<String, Future<void>> _writeQueues = {};
 
@@ -156,15 +180,19 @@ class PortfolioStorageRepository {
     return next;
   }
 
+  Future<Directory> _appRootDir() async {
+    return baseDirOverride ?? await getApplicationDocumentsDirectory();
+  }
+
   Future<Directory> _portfoliosDir() async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await _appRootDir();
     final dir = Directory(p.join(appDir.path, 'portfolio_pulse', 'files'));
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
 
   Future<Directory> _backupsDir() async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await _appRootDir();
     final dir = Directory(p.join(appDir.path, 'portfolio_pulse', 'backups'));
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
@@ -225,9 +253,7 @@ class PortfolioStorageRepository {
     final id = _uuid.v4();
     final filePath = p.join(dir.path, 'demo_$id.portfolio');
     final client = DemoPortfolioGenerator.generate();
-    final bytes = await Isolate.run(
-      () => PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip),
-    );
+    final bytes = await encodePortfolioInIsolate(client, PortfolioFileFormat.zip);
     await File(filePath).writeAsBytes(bytes, flush: true);
 
     final entry = PortfolioFileEntry(
@@ -263,9 +289,7 @@ class PortfolioStorageRepository {
       portfolios: [defaultPort],
     );
 
-    final bytes = await Isolate.run(
-      () => PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip),
-    );
+    final bytes = await encodePortfolioInIsolate(client, PortfolioFileFormat.zip);
     await File(filePath).writeAsBytes(bytes, flush: true);
 
     final entry = PortfolioFileEntry(
@@ -281,7 +305,7 @@ class PortfolioStorageRepository {
   }
 
   Future<File> _fxCacheFile() async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await _appRootDir();
     final dir = Directory(p.join(appDir.path, 'portfolio_pulse'));
     if (!await dir.exists()) await dir.create(recursive: true);
     return File(p.join(dir.path, 'fx_rates_cache.json'));
@@ -364,9 +388,7 @@ class PortfolioStorageRepository {
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
-    final decoded = await Isolate.run(
-      () => PortfolioXmlCodec.decodeBytes(bytes, password: password),
-    );
+    final decoded = await decodePortfolioInIsolate(bytes, password: password);
     await hydrateFxRatesCache(decoded.client);
     final dir = await _portfoliosDir();
     final id = _uuid.v4();
@@ -415,10 +437,13 @@ class PortfolioStorageRepository {
   Future<DecodedPortfolio> loadFromEntry(
     PortfolioFileEntry entry, {
     String? password,
+    bool createBackupBeforeSafOverwrite = false,
+    bool resetUnsyncedOnSafReload = false,
   }) async {
     Uint8List bytes;
     // If linked to an Android SAF document URI (Syncthing, Nextcloud, Drive app, etc.),
     // read the latest bytes directly from the SAF URI and keep local cache + baseline hash in sync.
+    String? updatedSafHash;
     if (entry.safUri != null) {
       Uint8List? safBytes;
       try {
@@ -429,6 +454,12 @@ class PortfolioStorageRepository {
       if (safBytes != null && safBytes.isNotEmpty) {
         bytes = safBytes;
         final safHash = sha256.convert(bytes).toString();
+        updatedSafHash = safHash;
+        final localFile = File(entry.localPath);
+        if ((createBackupBeforeSafOverwrite || safHash != entry.lastKnownSafSha256) &&
+            await localFile.exists()) {
+          await _createBackup(entry.id, localFile);
+        }
         final tmp = File('${entry.localPath}.${_uuid.v4()}.tmp');
         try {
           await tmp.writeAsBytes(bytes, flush: true);
@@ -437,22 +468,28 @@ class PortfolioStorageRepository {
           AppLogger.warn('Storage', 'Failed to refresh local cache from SAF', e);
           if (await tmp.exists()) await tmp.delete();
         }
-        if (safHash != entry.lastKnownSafSha256) {
-          await updateEntryMetadata(
-            entry.id,
-            (curr) => curr.copyWith(lastKnownSafSha256: safHash),
-          );
-        }
       } else {
         bytes = await File(entry.localPath).readAsBytes();
       }
     } else {
       bytes = await File(entry.localPath).readAsBytes();
     }
-    final decoded = await Isolate.run(
-      () => PortfolioXmlCodec.decodeBytes(bytes, password: password),
-    );
+    final decoded = await decodePortfolioInIsolate(bytes, password: password);
     await hydrateFxRatesCache(decoded.client);
+    if (updatedSafHash != null &&
+        (updatedSafHash != entry.lastKnownSafSha256 ||
+            resetUnsyncedOnSafReload ||
+            decoded.format != entry.format)) {
+      await updateEntryMetadata(
+        entry.id,
+        (curr) => curr.copyWith(
+          format: decoded.format,
+          lastKnownSafSha256: updatedSafHash,
+          hasUnsyncedChanges: resetUnsyncedOnSafReload ? false : curr.hasUnsyncedChanges,
+          lastModifiedLocal: resetUnsyncedOnSafReload ? DateTime.now() : curr.lastModifiedLocal,
+        ),
+      );
+    }
     return decoded;
   }
 
@@ -534,12 +571,10 @@ class PortfolioStorageRepository {
       }
 
       final format = entry.format;
-      final bytes = await Isolate.run(
-        () => PortfolioXmlCodec.encodeBytes(
-          client,
-          format: format,
-          password: password,
-        ),
+      final bytes = await encodePortfolioInIsolate(
+        client,
+        format,
+        password: password,
       );
       await saveFxRatesCache(client);
       // Atomic-style write via unique temp file then rename (race-free)
@@ -580,9 +615,24 @@ class PortfolioStorageRepository {
             }
           }
         }
-        syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, bytes);
-        if (syncedViaSaf) {
-          newSafHash = sha256.convert(bytes).toString();
+        try {
+          syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, bytes);
+          if (syncedViaSaf) {
+            newSafHash = sha256.convert(bytes).toString();
+          }
+        } catch (e) {
+          // Local file was already saved atomically; persist unsynced state in registry
+          // so the UI accurately reflects pending local changes before rethrowing.
+          final unsyncedEntry = entry.copyWith(
+            lastModifiedLocal: DateTime.now(),
+            hasUnsyncedChanges: true,
+          );
+          await _mutateRegistry((entries) {
+            final idx = entries.indexWhere((x) => x.id == entry.id);
+            if (idx >= 0) entries[idx] = unsyncedEntry;
+            return entries;
+          });
+          rethrow;
         }
       }
 
@@ -668,9 +718,7 @@ class PortfolioStorageRepository {
     return _enqueueWrite(entry.id, () async {
       final backupBytes = await backupFile.readAsBytes();
       // Validate backup decodes cleanly off the UI thread before touching active file
-      final decoded = await Isolate.run(
-        () => PortfolioXmlCodec.decodeBytes(backupBytes, password: password),
-      );
+      final decoded = await decodePortfolioInIsolate(backupBytes, password: password);
       await hydrateFxRatesCache(decoded.client);
 
       final targetFile = File(entry.localPath);

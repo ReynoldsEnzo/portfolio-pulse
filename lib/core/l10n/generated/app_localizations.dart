@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
 
+import 'app_localizations_de.dart';
 import 'app_localizations_en.dart';
 import 'app_localizations_fr.dart';
 
@@ -91,6 +92,7 @@ abstract class AppLocalizations {
 
   /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[
+    Locale('de'),
     Locale('en'),
     Locale('fr'),
   ];
@@ -194,7 +196,7 @@ abstract class AppLocalizations {
   /// No description provided for @monthlyHeatmap.
   ///
   /// In fr, this message translates to:
-  /// **'Rendements mensuels'**
+  /// **'Heatmap des rendements mensuels (%)'**
   String get monthlyHeatmap;
 
   /// No description provided for @comparativeChart.
@@ -418,6 +420,312 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Fichiers .portfolio'**
   String get activePortfolios;
+
+  /// No description provided for @allFilter.
+  ///
+  /// In fr, this message translates to:
+  /// **'Tous'**
+  String get allFilter;
+
+  /// No description provided for @statusLocal.
+  ///
+  /// In fr, this message translates to:
+  /// **'Local'**
+  String get statusLocal;
+
+  /// No description provided for @statusSynced.
+  ///
+  /// In fr, this message translates to:
+  /// **'Synchronisé'**
+  String get statusSynced;
+
+  /// No description provided for @statusUnsynced.
+  ///
+  /// In fr, this message translates to:
+  /// **'Modifications locales non synchronisées'**
+  String get statusUnsynced;
+
+  /// No description provided for @statusSafLinked.
+  ///
+  /// In fr, this message translates to:
+  /// **'Lié via Android SAF'**
+  String get statusSafLinked;
+
+  /// No description provided for @riskAssets.
+  ///
+  /// In fr, this message translates to:
+  /// **'Actifs à risque'**
+  String get riskAssets;
+
+  /// No description provided for @cashLiquidity.
+  ///
+  /// In fr, this message translates to:
+  /// **'Liquidités'**
+  String get cashLiquidity;
+
+  /// No description provided for @sinceDatePrefix.
+  ///
+  /// In fr, this message translates to:
+  /// **'Depuis le'**
+  String get sinceDatePrefix;
+
+  /// No description provided for @quickDcaTooltip.
+  ///
+  /// In fr, this message translates to:
+  /// **'DCA Express (2 taps)'**
+  String get quickDcaTooltip;
+
+  /// No description provided for @globalSearchHint.
+  ///
+  /// In fr, this message translates to:
+  /// **'Chercher un ETF, ISIN, ticker, opération...'**
+  String get globalSearchHint;
+
+  /// No description provided for @filterAll.
+  ///
+  /// In fr, this message translates to:
+  /// **'Toutes'**
+  String get filterAll;
+
+  /// No description provided for @filterTrades.
+  ///
+  /// In fr, this message translates to:
+  /// **'Achats / Ventes'**
+  String get filterTrades;
+
+  /// No description provided for @filterDividendsInterest.
+  ///
+  /// In fr, this message translates to:
+  /// **'Dividendes & Intérêts'**
+  String get filterDividendsInterest;
+
+  /// No description provided for @filterCashFlows.
+  ///
+  /// In fr, this message translates to:
+  /// **'Flux espèces'**
+  String get filterCashFlows;
+
+  /// No description provided for @toolsAndAnalytics.
+  ///
+  /// In fr, this message translates to:
+  /// **'Outils & Analyses'**
+  String get toolsAndAnalytics;
+
+  /// No description provided for @holdingsDetailedTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'État du patrimoine détaillé (FIFO)'**
+  String get holdingsDetailedTitle;
+
+  /// No description provided for @holdingsDetailedSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Répartition graphique, PRU FIFO, recherche & comptes espèces'**
+  String get holdingsDetailedSubtitle;
+
+  /// No description provided for @dividendsIncomeTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Dividendes & Revenus'**
+  String get dividendsIncomeTitle;
+
+  /// No description provided for @dividendsIncomeSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Historique mensuel, annuel, rendement sur coût'**
+  String get dividendsIncomeSubtitle;
+
+  /// No description provided for @taxonomiesSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Allocation cible vs réel & rééquilibrage'**
+  String get taxonomiesSubtitle;
+
+  /// No description provided for @allSecuritiesTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Tous les titres'**
+  String get allSecuritiesTitle;
+
+  /// No description provided for @allSecuritiesSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Cours, fiches, création & notes'**
+  String get allSecuritiesSubtitle;
+
+  /// No description provided for @accountsAndPlansTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Comptes, Portefeuilles, Plans & Watchlists'**
+  String get accountsAndPlansTitle;
+
+  /// No description provided for @pdfImportTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Importer un relevé PDF courtier'**
+  String get pdfImportTitle;
+
+  /// No description provided for @pdfImportSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'BoursoBank, Fortuneo, Bourse Direct, Trade Republic, Saxo, IBKR, Degiro'**
+  String get pdfImportSubtitle;
+
+  /// No description provided for @fireSimulatorTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Simulateur FIRE & Intérêts composés'**
+  String get fireSimulatorTitle;
+
+  /// No description provided for @fireSimulatorSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Projection 3 scénarios basée sur votre patrimoine et épargne réelle'**
+  String get fireSimulatorSubtitle;
+
+  /// No description provided for @riskMetricsTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Risques, Devises & Frais cumulés'**
+  String get riskMetricsTitle;
+
+  /// No description provided for @riskMetricsSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Sharpe, Sortino, corrélation d\'actifs, exposition FX & impôts'**
+  String get riskMetricsSubtitle;
+
+  /// No description provided for @alertsTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Alertes de cours & Rappels DCA'**
+  String get alertsTitle;
+
+  /// No description provided for @alertsSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Notifications locales 100 % privées + vérifications en arrière-plan'**
+  String get alertsSubtitle;
+
+  /// No description provided for @settingsSecurityTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Sécurité AES-256, Cloud Sync & Paramètres'**
+  String get settingsSecurityTitle;
+
+  /// No description provided for @settingsSecuritySubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Chiffrement .portfolio, SAF, Google Drive, WebDAV, biométrie'**
+  String get settingsSecuritySubtitle;
+
+  /// No description provided for @supportProjectTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Soutenir le projet (Faire un don)'**
+  String get supportProjectTitle;
+
+  /// No description provided for @supportProjectSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Bitcoin (BTC), Ethereum (ETH) & Monero (XMR)'**
+  String get supportProjectSubtitle;
+
+  /// No description provided for @updatesGithubSection.
+  ///
+  /// In fr, this message translates to:
+  /// **'Mises à jour (GitHub)'**
+  String get updatesGithubSection;
+
+  /// No description provided for @checkForUpdates.
+  ///
+  /// In fr, this message translates to:
+  /// **'Vérifier les mises à jour'**
+  String get checkForUpdates;
+
+  /// No description provided for @securitySection.
+  ///
+  /// In fr, this message translates to:
+  /// **'Sécurité & Confidentialité'**
+  String get securitySection;
+
+  /// No description provided for @biometricLockTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Verrouillage biométrique'**
+  String get biometricLockTitle;
+
+  /// No description provided for @screenshotProtectionTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Bloquer captures d\'écran'**
+  String get screenshotProtectionTitle;
+
+  /// No description provided for @appearanceSection.
+  ///
+  /// In fr, this message translates to:
+  /// **'Apparence & Langue'**
+  String get appearanceSection;
+
+  /// No description provided for @diagnosticsLogTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Journal diagnostic local'**
+  String get diagnosticsLogTitle;
+
+  /// No description provided for @diagnosticsLogSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucun montant ni mot de passe enregistré'**
+  String get diagnosticsLogSubtitle;
+
+  /// No description provided for @openSafDocument.
+  ///
+  /// In fr, this message translates to:
+  /// **'Lier un fichier en direct (Android SAF)'**
+  String get openSafDocument;
+
+  /// No description provided for @safConflictTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Conflit fichier Android SAF'**
+  String get safConflictTitle;
+
+  /// No description provided for @driveConflictTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Conflit Google Drive détecté'**
+  String get driveConflictTitle;
+
+  /// No description provided for @keepRemotePc.
+  ///
+  /// In fr, this message translates to:
+  /// **'Prendre version PC'**
+  String get keepRemotePc;
+
+  /// No description provided for @overwriteWithMobile.
+  ///
+  /// In fr, this message translates to:
+  /// **'Écraser avec mobile'**
+  String get overwriteWithMobile;
+
+  /// No description provided for @holdingsTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'État du patrimoine'**
+  String get holdingsTitle;
+
+  /// No description provided for @volatility.
+  ///
+  /// In fr, this message translates to:
+  /// **'Volatilité'**
+  String get volatility;
+
+  /// No description provided for @maxDrawdown.
+  ///
+  /// In fr, this message translates to:
+  /// **'Drawdown max'**
+  String get maxDrawdown;
 }
 
 class _AppLocalizationsDelegate
@@ -431,7 +739,7 @@ class _AppLocalizationsDelegate
 
   @override
   bool isSupported(Locale locale) =>
-      <String>['en', 'fr'].contains(locale.languageCode);
+      <String>['de', 'en', 'fr'].contains(locale.languageCode);
 
   @override
   bool shouldReload(_AppLocalizationsDelegate old) => false;
@@ -440,6 +748,8 @@ class _AppLocalizationsDelegate
 AppLocalizations lookupAppLocalizations(Locale locale) {
   // Lookup logic when only language code is specified.
   switch (locale.languageCode) {
+    case 'de':
+      return AppLocalizationsDe();
     case 'en':
       return AppLocalizationsEn();
     case 'fr':

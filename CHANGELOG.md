@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.8.0 — Production Grade (Analytique Isolate, Découpage complet, i18n FR/EN/DE, WorkManager & Zéro bug)
+
+### Correctifs critiques
+- **Correction du crash au lancement en allemand (`de_DE`)** : initialisation de `initializeDateFormatting('de_DE')` au démarrage dans `main.dart` + support complet de l'allemand (`app_de.arb`).
+- **Android SAF anti-`ESPIPE` & sécurité de conflit** : isolation de `channel.truncate(0)` / `fd.sync()` sur descripteurs non-seekable (Drive/Nextcloud streaming), création automatique d'un backup `.bak` avant tout rechargement SAF externe, remise à zéro propre de `hasUnsyncedChanges` et mise à jour du `format` lors d'un rechargement SAF, et persistance de `hasUnsyncedChanges: true` même si `writeSafUri` échoue hors ligne.
+- **Protobuf `LocalDateTime` vs UTC `Instant`** : séparation stricte entre `PTransaction.date` (LocalDateTime) et `updatedAt` (UTC Instant) conforme byte-for-byte à `client.proto`.
+- **WebDAV PROPFIND sécurisé** : plafond 10 Mo sur le XML PROPFIND, message explicite sur redirection HTTP `30x` avec vidange de flux, et normalisation/encodage URI des noms de fichiers (plus de double extension `.portfolio.portfolio`).
+
+### Architecture, Performance & Fonctionnalités
+- **Analytique asynchrone sur `Isolate.run`** : `statementOfAssetsProvider` et `performanceReportProvider` s'exécutent désormais hors du thread UI avec conservation de l'état précédent (zéro freeze, zéro clignotement) et annulation des calculs obsolètes.
+- **Découpage complet des 5 derniers gros fichiers** : `portfolio_xml_codec.dart`, `portfolio_protobuf_codec.dart`, `portfolio_providers.dart`, `dashboard_screen.dart` et `settings_and_sync_screen.dart` modularisés en fichiers dédiés (aucun fichier > 730 lignes dans tout le dépôt).
+- **Vraie internationalisation FR / EN / DE** : plus de 100 clés traduites en français, anglais et **allemand (`app_de.arb`)**, sélecteur `Auto / FR / EN / DE` dans Paramètres et écrans principaux câblés sur `AppLocalizations`.
+- **Android `WorkManager` en arrière-plan** (`PortfolioPulseBackgroundWorker.kt`) : vérification périodique toutes les 6h (réseau + batterie non faible) des alertes de cours (Yahoo / CoinGecko HTTPS) et rappels DCA avec notifications locales natives même app fermée (cooldown 12h anti-spam).
+- **Supply chain & Qualité** : actions GitHub épinglées par commit SHA dans `ci.yml` et `release.yml`, `strict-inference: true` + `cancel_subscriptions: true` dans `analysis_options.yaml`, et suite de tests d'intégration disque/Isolate (`v1_8_integration_test.dart`).
+
+---
+
 ## v1.7.0 — Zéro corruption Protobuf/SAF/WebDAV/Drive, Modularisation & Rigueur Dart Strict
 
 ### Intégrité Protobuf (`PPPBV1`)

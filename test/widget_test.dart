@@ -20,6 +20,7 @@ void main() {
   setUpAll(() async {
     await initializeDateFormatting('fr_FR');
     await initializeDateFormatting('en_US');
+    await initializeDateFormatting('de_DE');
   });
 
   testWidgets('Core Fintech screens render demo portfolio cleanly without errors',
@@ -44,6 +45,7 @@ void main() {
     Widget wrap(Widget child) {
       return ProviderScope(
         overrides: [
+          useIsolateAnalyticsProvider.overrideWithValue(false),
           portfolioProvider.overrideWith((ref) {
             final ctrl = PortfolioController(
               ref.read(storageRepositoryProvider),

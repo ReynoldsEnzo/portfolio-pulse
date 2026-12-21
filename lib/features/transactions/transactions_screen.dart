@@ -73,25 +73,25 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                   child: Row(
                     children: [
                       _FilterChipBtn(
-                        label: 'Toutes',
+                        label: l10n?.filterAll ?? 'Toutes',
                         selected: _filter == _TxFilter.all,
                         onTap: () => setState(() => _filter = _TxFilter.all),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
-                        label: 'Achats / Ventes',
+                        label: l10n?.filterTrades ?? 'Achats / Ventes',
                         selected: _filter == _TxFilter.trades,
                         onTap: () => setState(() => _filter = _TxFilter.trades),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
-                        label: 'Dividendes & Intérêts',
+                        label: l10n?.filterDividendsInterest ?? 'Dividendes & Intérêts',
                         selected: _filter == _TxFilter.dividends,
                         onTap: () => setState(() => _filter = _TxFilter.dividends),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
-                        label: 'Flux espèces',
+                        label: l10n?.filterCashFlows ?? 'Flux espèces',
                         selected: _filter == _TxFilter.cash,
                         onTap: () => setState(() => _filter = _TxFilter.cash),
                       ),
@@ -115,7 +115,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                         discreet: discreet,
                         theme: theme,
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
+                          MaterialPageRoute<void>(
                             builder: (_) => TransactionEditorScreen(existing: tx),
                           ),
                         ),

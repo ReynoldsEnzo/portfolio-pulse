@@ -340,7 +340,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
     final targetCtrl =
         TextEditingController(text: (cls.targetWeightRatio * 100).toStringAsFixed(1));
     try {
-      await showModalBottomSheet(
+      await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(

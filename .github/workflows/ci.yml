@@ -16,10 +16,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: '3.50.3'
           channel: stable
@@ -34,5 +34,10 @@ jobs:
       - name: Run static analysis
         run: flutter analyze
 
-      - name: Run unit & widget tests
+      - name: Run unit, widget & integration tests
         run: flutter test
+
+      - name: Verify Protobuf LocalDateTime & Instant west of UTC
+        env:
+          TZ: America/New_York
+        run: flutter test test/v1_7_hardening_test.dart test/v1_8_integration_test.dart

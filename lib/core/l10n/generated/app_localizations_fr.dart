@@ -58,7 +58,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get irr => 'TRI (IRR)';
 
   @override
-  String get monthlyHeatmap => 'Rendements mensuels';
+  String get monthlyHeatmap => 'Heatmap des rendements mensuels (%)';
 
   @override
   String get comparativeChart => 'Évolution comparée';
@@ -170,4 +170,168 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get activePortfolios => 'Fichiers .portfolio';
+
+  @override
+  String get allFilter => 'Tous';
+
+  @override
+  String get statusLocal => 'Local';
+
+  @override
+  String get statusSynced => 'Synchronisé';
+
+  @override
+  String get statusUnsynced => 'Modifications locales non synchronisées';
+
+  @override
+  String get statusSafLinked => 'Lié via Android SAF';
+
+  @override
+  String get riskAssets => 'Actifs à risque';
+
+  @override
+  String get cashLiquidity => 'Liquidités';
+
+  @override
+  String get sinceDatePrefix => 'Depuis le';
+
+  @override
+  String get quickDcaTooltip => 'DCA Express (2 taps)';
+
+  @override
+  String get globalSearchHint => 'Chercher un ETF, ISIN, ticker, opération...';
+
+  @override
+  String get filterAll => 'Toutes';
+
+  @override
+  String get filterTrades => 'Achats / Ventes';
+
+  @override
+  String get filterDividendsInterest => 'Dividendes & Intérêts';
+
+  @override
+  String get filterCashFlows => 'Flux espèces';
+
+  @override
+  String get toolsAndAnalytics => 'Outils & Analyses';
+
+  @override
+  String get holdingsDetailedTitle => 'État du patrimoine détaillé (FIFO)';
+
+  @override
+  String get holdingsDetailedSubtitle =>
+      'Répartition graphique, PRU FIFO, recherche & comptes espèces';
+
+  @override
+  String get dividendsIncomeTitle => 'Dividendes & Revenus';
+
+  @override
+  String get dividendsIncomeSubtitle =>
+      'Historique mensuel, annuel, rendement sur coût';
+
+  @override
+  String get taxonomiesSubtitle => 'Allocation cible vs réel & rééquilibrage';
+
+  @override
+  String get allSecuritiesTitle => 'Tous les titres';
+
+  @override
+  String get allSecuritiesSubtitle => 'Cours, fiches, création & notes';
+
+  @override
+  String get accountsAndPlansTitle =>
+      'Comptes, Portefeuilles, Plans & Watchlists';
+
+  @override
+  String get pdfImportTitle => 'Importer un relevé PDF courtier';
+
+  @override
+  String get pdfImportSubtitle =>
+      'BoursoBank, Fortuneo, Bourse Direct, Trade Republic, Saxo, IBKR, Degiro';
+
+  @override
+  String get fireSimulatorTitle => 'Simulateur FIRE & Intérêts composés';
+
+  @override
+  String get fireSimulatorSubtitle =>
+      'Projection 3 scénarios basée sur votre patrimoine et épargne réelle';
+
+  @override
+  String get riskMetricsTitle => 'Risques, Devises & Frais cumulés';
+
+  @override
+  String get riskMetricsSubtitle =>
+      'Sharpe, Sortino, corrélation d\'actifs, exposition FX & impôts';
+
+  @override
+  String get alertsTitle => 'Alertes de cours & Rappels DCA';
+
+  @override
+  String get alertsSubtitle =>
+      'Notifications locales 100 % privées + vérifications en arrière-plan';
+
+  @override
+  String get settingsSecurityTitle =>
+      'Sécurité AES-256, Cloud Sync & Paramètres';
+
+  @override
+  String get settingsSecuritySubtitle =>
+      'Chiffrement .portfolio, SAF, Google Drive, WebDAV, biométrie';
+
+  @override
+  String get supportProjectTitle => 'Soutenir le projet (Faire un don)';
+
+  @override
+  String get supportProjectSubtitle =>
+      'Bitcoin (BTC), Ethereum (ETH) & Monero (XMR)';
+
+  @override
+  String get updatesGithubSection => 'Mises à jour (GitHub)';
+
+  @override
+  String get checkForUpdates => 'Vérifier les mises à jour';
+
+  @override
+  String get securitySection => 'Sécurité & Confidentialité';
+
+  @override
+  String get biometricLockTitle => 'Verrouillage biométrique';
+
+  @override
+  String get screenshotProtectionTitle => 'Bloquer captures d\'écran';
+
+  @override
+  String get appearanceSection => 'Apparence & Langue';
+
+  @override
+  String get diagnosticsLogTitle => 'Journal diagnostic local';
+
+  @override
+  String get diagnosticsLogSubtitle =>
+      'Aucun montant ni mot de passe enregistré';
+
+  @override
+  String get openSafDocument => 'Lier un fichier en direct (Android SAF)';
+
+  @override
+  String get safConflictTitle => 'Conflit fichier Android SAF';
+
+  @override
+  String get driveConflictTitle => 'Conflit Google Drive détecté';
+
+  @override
+  String get keepRemotePc => 'Prendre version PC';
+
+  @override
+  String get overwriteWithMobile => 'Écraser avec mobile';
+
+  @override
+  String get holdingsTitle => 'État du patrimoine';
+
+  @override
+  String get volatility => 'Volatilité';
+
+  @override
+  String get maxDrawdown => 'Drawdown max';
 }

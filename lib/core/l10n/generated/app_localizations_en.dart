@@ -58,7 +58,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get irr => 'IRR';
 
   @override
-  String get monthlyHeatmap => 'Monthly Returns';
+  String get monthlyHeatmap => 'Monthly Returns Heatmap (%)';
 
   @override
   String get comparativeChart => 'Comparative Chart';
@@ -112,7 +112,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get watchlists => 'Watchlists';
 
   @override
-  String get investmentPlans => 'Investment Plans';
+  String get investmentPlans => 'Savings Plans';
 
   @override
   String get settings => 'Settings';
@@ -170,4 +170,166 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get activePortfolios => '.portfolio Files';
+
+  @override
+  String get allFilter => 'All';
+
+  @override
+  String get statusLocal => 'Local';
+
+  @override
+  String get statusSynced => 'Synced';
+
+  @override
+  String get statusUnsynced => 'Unsynced local changes';
+
+  @override
+  String get statusSafLinked => 'Linked via Android SAF';
+
+  @override
+  String get riskAssets => 'Risk Assets';
+
+  @override
+  String get cashLiquidity => 'Cash & Liquidity';
+
+  @override
+  String get sinceDatePrefix => 'Since';
+
+  @override
+  String get quickDcaTooltip => 'Quick DCA (2 taps)';
+
+  @override
+  String get globalSearchHint => 'Search ETF, ISIN, ticker, transaction...';
+
+  @override
+  String get filterAll => 'All';
+
+  @override
+  String get filterTrades => 'Buys / Sells';
+
+  @override
+  String get filterDividendsInterest => 'Dividends & Interest';
+
+  @override
+  String get filterCashFlows => 'Cash Flows';
+
+  @override
+  String get toolsAndAnalytics => 'Tools & Analytics';
+
+  @override
+  String get holdingsDetailedTitle => 'Statement of Assets (FIFO)';
+
+  @override
+  String get holdingsDetailedSubtitle =>
+      'Allocation chart, FIFO cost basis, search & cash accounts';
+
+  @override
+  String get dividendsIncomeTitle => 'Dividends & Income';
+
+  @override
+  String get dividendsIncomeSubtitle =>
+      'Monthly & yearly history, yield on cost';
+
+  @override
+  String get taxonomiesSubtitle => 'Target vs actual allocation & rebalancing';
+
+  @override
+  String get allSecuritiesTitle => 'All Securities';
+
+  @override
+  String get allSecuritiesSubtitle => 'Quotes, detail sheets, creation & notes';
+
+  @override
+  String get accountsAndPlansTitle =>
+      'Accounts, Portfolios, Plans & Watchlists';
+
+  @override
+  String get pdfImportTitle => 'Import Broker PDF Statement';
+
+  @override
+  String get pdfImportSubtitle =>
+      'BoursoBank, Fortuneo, Bourse Direct, Trade Republic, Saxo, IBKR, Degiro';
+
+  @override
+  String get fireSimulatorTitle => 'FIRE & Compound Interest Simulator';
+
+  @override
+  String get fireSimulatorSubtitle =>
+      '3-scenario projection based on your real wealth and savings';
+
+  @override
+  String get riskMetricsTitle => 'Risk, Currencies & Cumulative Fees';
+
+  @override
+  String get riskMetricsSubtitle =>
+      'Sharpe, Sortino, asset correlation, FX exposure & taxes';
+
+  @override
+  String get alertsTitle => 'Price Alerts & DCA Reminders';
+
+  @override
+  String get alertsSubtitle =>
+      '100% private local notifications + background checks';
+
+  @override
+  String get settingsSecurityTitle => 'AES-256 Security, Cloud Sync & Settings';
+
+  @override
+  String get settingsSecuritySubtitle =>
+      '.portfolio encryption, SAF, Google Drive, WebDAV, biometrics';
+
+  @override
+  String get supportProjectTitle => 'Support the Project (Donate)';
+
+  @override
+  String get supportProjectSubtitle =>
+      'Bitcoin (BTC), Ethereum (ETH) & Monero (XMR)';
+
+  @override
+  String get updatesGithubSection => 'Updates (GitHub)';
+
+  @override
+  String get checkForUpdates => 'Check for Updates';
+
+  @override
+  String get securitySection => 'Security & Privacy';
+
+  @override
+  String get biometricLockTitle => 'Biometric Lock';
+
+  @override
+  String get screenshotProtectionTitle => 'Block Screenshots';
+
+  @override
+  String get appearanceSection => 'Appearance & Language';
+
+  @override
+  String get diagnosticsLogTitle => 'Local Diagnostics Log';
+
+  @override
+  String get diagnosticsLogSubtitle => 'No amounts or passwords ever recorded';
+
+  @override
+  String get openSafDocument => 'Link Live File (Android SAF)';
+
+  @override
+  String get safConflictTitle => 'Android SAF File Conflict';
+
+  @override
+  String get driveConflictTitle => 'Google Drive Sync Conflict';
+
+  @override
+  String get keepRemotePc => 'Keep PC Version';
+
+  @override
+  String get overwriteWithMobile => 'Overwrite with Mobile';
+
+  @override
+  String get holdingsTitle => 'Statement of Assets';
+
+  @override
+  String get volatility => 'Volatility';
+
+  @override
+  String get maxDrawdown => 'Max Drawdown';
 }

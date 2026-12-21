@@ -3,6 +3,7 @@ include: package:flutter_lints/flutter.yaml
 analyzer:
   language:
     strict-casts: true
+    strict-inference: true
     strict-raw-types: true
   exclude:
     - build/**
@@ -12,5 +13,6 @@ analyzer:
 
 linter:
   rules:
+    cancel_subscriptions: true
     unawaited_futures: true
     use_build_context_synchronously: true

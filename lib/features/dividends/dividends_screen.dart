@@ -3,6 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../state/portfolio_providers.dart';
@@ -32,6 +33,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
 
     // Prepare bar chart data
     final bars = <(String, double)>[];
@@ -66,7 +68,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
       ..sort((a, b) => b.value.compareTo(a.value));
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Dividendes & Revenus')),
+      appBar: AppBar(title: Text(l10n?.dividendsIncomeTitle ?? 'Dividendes & Revenus')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 60),
         children: [

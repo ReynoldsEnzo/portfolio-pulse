@@ -59,7 +59,7 @@ class SecurityDetailScreen extends ConsumerWidget {
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => TransactionEditorScreen(preselectedSecurityUuid: sec.uuid),
           ),
         ),
@@ -209,7 +209,7 @@ class SecurityDetailScreen extends ConsumerWidget {
                     if (i > 0) const Divider(indent: 16, endIndent: 16),
                     ListTile(
                       onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
+                        MaterialPageRoute<void>(
                           builder: (_) => TransactionEditorScreen(existing: secTxs[i]),
                         ),
                       ),

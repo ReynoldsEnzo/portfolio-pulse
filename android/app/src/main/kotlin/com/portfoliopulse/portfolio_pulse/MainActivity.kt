@@ -228,6 +228,20 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                         }
                     }
                 }
+                "scheduleBackgroundAlerts" -> {
+                    val alertsJson = call.argument<String>("alertsJson") ?: "[]"
+                    val dcaJson = call.argument<String>("dcaJson") ?: "[]"
+                    try {
+                        PortfolioPulseBackgroundWorker.scheduleOrCancel(
+                            applicationContext,
+                            alertsJson,
+                            dcaJson
+                        )
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("WORKMANAGER_ERROR", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -396,10 +410,20 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             ?: throw IOException("Impossible d'ouvrir le document SAF en écriture.")
         pfd.use { descriptor ->
             FileOutputStream(descriptor.fileDescriptor).use { fos ->
-                fos.channel.truncate(0)
+                // Some cloud DocumentsProviders (Drive, Nextcloud streaming) return
+                // a non-seekable pipe/socket descriptor where truncate() throws ESPIPE.
+                try {
+                    fos.channel.truncate(0)
+                } catch (_: IOException) {
+                    // Non-seekable descriptor: proceed directly with sequential write.
+                }
                 fos.write(bytes)
                 fos.flush()
-                fos.fd.sync()
+                try {
+                    fos.fd.sync()
+                } catch (_: IOException) {
+                    // Ignore sync() failure on pipe/socket-backed descriptors.
+                }
             }
         }
     }

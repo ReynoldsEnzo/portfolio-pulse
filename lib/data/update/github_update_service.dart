@@ -39,7 +39,7 @@ class GitHubReleaseInfo {
 class GitHubUpdateService {
   /// Fallback version (used on non-Android platforms or tests); on Android,
   /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
-  static const String currentVersion = '1.7.0';
+  static const String currentVersion = '1.8.0';
   static const String repoOwner = String.fromEnvironment(
     'GITHUB_REPO_OWNER',
     defaultValue: 'ReynoldsEnzo',

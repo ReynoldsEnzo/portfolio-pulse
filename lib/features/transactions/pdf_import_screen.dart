@@ -232,7 +232,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
 
     if (!mounted) return;
     Navigator.of(context).push(
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => TransactionEditorScreen(
           preselectedSecurityUuid: targetSec?.uuid,
           prefilledFromPdf: p,

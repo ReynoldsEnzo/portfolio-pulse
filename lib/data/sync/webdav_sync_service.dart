@@ -28,6 +28,7 @@ class WebDavFileEntry {
 /// Synology NAS, and standard WebDAV servers.
 class WebDavSyncService {
   static const int maxDownloadBytes = 100 * 1024 * 1024; // 100 MB safety cap
+  static const int maxPropfindBytes = 10 * 1024 * 1024; // 10 MB XML listing cap
   final http.Client _http;
 
   WebDavSyncService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
@@ -38,8 +39,19 @@ class WebDavSyncService {
     final token = base64Encode(utf8.encode('$username:$password'));
     return {
       'Authorization': 'Basic $token',
-      'User-Agent': 'PortfolioPulse/1.7',
+      'User-Agent': 'PortfolioPulse/1.8',
     };
+  }
+
+  /// Builds a clean, URL-encoded WebDAV filename without duplicate extensions.
+  static String normalizeRemoteFileName(String rawName, {required String extension}) {
+    final ext = extension.startsWith('.') ? extension : '.$extension';
+    final cleanBase = rawName.trim().replaceAll(
+          RegExp(r'\.(portfolio|xml)$', caseSensitive: false),
+          '',
+        );
+    final finalName = '${cleanBase.isEmpty ? 'portfolio' : cleanBase}$ext';
+    return Uri.encodeComponent(finalName);
   }
 
   void _validateHttpsUrl(String url) {
@@ -76,10 +88,26 @@ class WebDavSyncService {
 </D:propfind>''';
 
     final streamed = await _http.send(req).timeout(const Duration(seconds: 15));
-    final body = await streamed.stream.bytesToString();
+    if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      await streamed.stream.drain<void>();
+      throw const FormatException(
+        'Sécurité WebDAV : redirection HTTP bloquée lors du listage PROPFIND.',
+      );
+    }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      await streamed.stream.drain<void>();
       throw Exception('Erreur WebDAV PROPFIND (${streamed.statusCode})');
     }
+    final builder = BytesBuilder(copy: false);
+    int total = 0;
+    await for (final chunk in streamed.stream) {
+      total += chunk.length;
+      if (total > maxPropfindBytes) {
+        throw const FormatException('Réponse WebDAV PROPFIND trop volumineuse (> 10 Mo).');
+      }
+      builder.add(chunk);
+    }
+    final body = utf8.decode(builder.toBytes(), allowMalformed: true);
 
     final doc = XmlDocument.parse(body);
     final entries = <WebDavFileEntry>[];
