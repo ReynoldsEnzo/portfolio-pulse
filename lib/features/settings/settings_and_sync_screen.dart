@@ -803,16 +803,20 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
   }
 
   Future<void> _importLocalFile() async {
+    // Use FileType.any because Android has no registered MIME type for `.portfolio`,
+    // which causes FileType.custom(allowedExtensions: ['portfolio']) to gray out .portfolio files!
     final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['portfolio', 'xml'],
+      type: FileType.any,
       withData: true,
     );
     if (result == null || result.files.isEmpty) return;
     final picked = result.files.first;
     final bytes = picked.bytes ??
         (picked.path != null ? await File(picked.path!).readAsBytes() : null);
-    if (bytes == null) return;
+    if (bytes == null) {
+      _snack('Impossible de lire le fichier sélectionné.');
+      return;
+    }
 
     final name = p.basenameWithoutExtension(picked.name);
     await _importBytesWithOptionalPassword(name, bytes);

@@ -131,6 +131,30 @@ class PortfolioProtobufCodec {
       _decodeAndAttachTransaction(client, txBytes);
     }
 
+    // Fix vehicleType (account vs security) on taxonomy assignments using parsed account UUIDs
+    final accountUuids = client.accounts.map((a) => a.uuid).toSet();
+    void fixClassificationVehicles(Classification cls) {
+      for (int i = 0; i < cls.assignments.length; i++) {
+        final a = cls.assignments[i];
+        if (accountUuids.contains(a.vehicleUuid) &&
+            a.vehicleType != InvestmentVehicleType.account) {
+          cls.assignments[i] = ClassificationAssignment(
+            vehicleType: InvestmentVehicleType.account,
+            vehicleUuid: a.vehicleUuid,
+            weight: a.weight,
+            rank: a.rank,
+          );
+        }
+      }
+      for (final c in cls.children) {
+        fixClassificationVehicles(c);
+      }
+    }
+
+    for (final tax in client.taxonomies) {
+      fixClassificationVehicles(tax.root);
+    }
+
     return client;
   }
 

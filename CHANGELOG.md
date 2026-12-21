@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.2 — Correctif sélection des fichiers `.portfolio` sur Android
+
+### Corrections
+- **Import local `.portfolio` sur Android** : passage du sélecteur de fichiers en `FileType.any` (Android ne connaissant pas de type MIME pour `.portfolio`, le filtre par extension grisait les fichiers `.portfolio` et empêchait de cliquer dessus).
+- **Taxonomies Protobuf (`PPPBV1`)** : distinction automatique entre comptes espèces (`account`) et titres (`security`) dans les affectations de taxonomies.
+
+---
+
 ## v1.1.1 — Correctif majeur lecture des portefeuilles titres (PEA / CTO)
 
 ### Corrections
