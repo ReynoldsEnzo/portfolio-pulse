@@ -1,0 +1,27 @@
+# Changelog
+
+## v1.1.0 — Sécurité Niveau PC & Fonctions Avancées
+
+### Sécurité & Durcissement (Parité & Au-delà de Portfolio Performance PC)
+- **Chiffrement natif AES-256 compatible Portfolio Performance Desktop** (`PORTFOLIO\x01`, PBKDF2-HMAC-SHA1 65 536 itérations, AES-256-CBC/PKCS7) : ouvrez, modifiez et chiffrez vos fichiers `.portfolio` (XML & Protobuf) en toute transparence entre PC et Mobile.
+- **Coffre matériel (Android Keystore / iOS Keychain)** via `flutter_secure_storage` pour stocker les mots de passe `.portfolio` et identifiants WebDAV.
+- **Durcissement Android/iOS complet** :
+  - `android:allowBackup="false"`, `android:fullBackupContent="false"` et `android:usesCleartextTraffic="false"` (HTTPS obligatoire).
+  - **`FLAG_SECURE` activable** (bloque les captures d'écran et masque l'aperçu dans les apps récentes) + **voile de confidentialité** instantané sur `AppLifecycleState.inactive`.
+  - **Verrouillage automatique par inactivité** configurable (`1 min`, `5 min`, `15 min`, `Jamais`) et mode **biométrie stricte** (sans repli code PIN).
+  - **Protection anti-Zip-Bomb** à l'import (plafond 100 Mo / 50 entrées).
+  - **Obfuscation Dart + minification R8** (`isMinifyEnabled = true`, `isShrinkResources = true`, `--obfuscate`) et script [generate_release_keystore.sh](scripts/generate_release_keystore.sh).
+
+### Nouvelles fonctionnalités majeures
+- **Support complet du format binaire Protobuf (`PPPBV1`)** de Portfolio Performance (lecture/écriture rapide, clair et chiffré AES-256).
+- **Import de relevés PDF courtiers** : extraction automatique (BoursoBank, Trade Republic, Interactive Brokers, Degiro, Scalable Capital, générique) vers l'éditeur de transaction pré-rempli.
+- **Superposition de Benchmarks & Alpha** dans l'écran Performance (Livret A 3 %, Inflation 2 %, ou n'importe quel titre/ETF du portefeuille).
+- **Synchronisation WebDAV / Nextcloud / kDrive** (HTTPS strict + détection de conflits ETag `412`) en alternative sans Google.
+- **Widget écran d'accueil Android natif** (`PortfolioPulseWidgetProvider`) affichant le patrimoine total et le TTWROR.
+- **Alertes de cours locales & rappels DCA** (notifications Android 100 % locales sans serveur).
+- **Écran Risques, Devises & Frais cumulés** : Ratios de **Sharpe** & **Sortino**, matrice de **corrélation entre actifs**, **exposition par devise** et cumul annuel des frais et impôts.
+
+---
+
+## v1.0.0 — Release initiale
+- Moteur `.portfolio` XStream XML & ZIP, analytique financière complète (FIFO, TTWROR, TRI/IRR, Heatmap, Dividendes, Taxonomies & Rééquilibrage), CRUD complet, cours en direct Yahoo Finance / CoinGecko, Google Drive Sync et verrouillage par empreinte digitale.

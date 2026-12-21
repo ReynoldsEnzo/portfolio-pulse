@@ -1,0 +1,159 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:http/http.dart' as http;
+import 'package:xml/xml.dart';
+
+class WebDavFileEntry {
+  final String href;
+  final String name;
+  final String? etag;
+  final int? sizeBytes;
+
+  WebDavFileEntry({
+    required this.href,
+    required this.name,
+    this.etag,
+    this.sizeBytes,
+  });
+}
+
+/// HTTPS-enforced WebDAV client compatible with Nextcloud, OwnCloud, kDrive,
+/// Synology NAS, and standard WebDAV servers.
+class WebDavSyncService {
+  final http.Client _http;
+
+  WebDavSyncService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
+
+  Map<String, String> _authHeaders(String username, String password) {
+    final token = base64Encode(utf8.encode('$username:$password'));
+    return {
+      'Authorization': 'Basic $token',
+      'User-Agent': 'PortfolioPulse/1.1',
+    };
+  }
+
+  void _validateHttpsUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme.toLowerCase() != 'https') {
+      throw const FormatException(
+        'Sécurité : seules les URLs WebDAV chiffrées (https://) sont autorisées.',
+      );
+    }
+  }
+
+  /// Lists `.portfolio` and `.xml` files in the target WebDAV folder using PROPFIND.
+  Future<List<WebDavFileEntry>> listPortfolioFiles({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) async {
+    _validateHttpsUrl(baseUrl);
+    final cleanBase = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
+    final req = http.Request('PROPFIND', Uri.parse(cleanBase))
+      ..headers.addAll({
+        ..._authHeaders(username, password),
+        'Depth': '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+      })
+      ..body = '''<?xml version="1.0" encoding="utf-8" ?>
+<D:propfind xmlns:D="DAV:">
+  <D:prop>
+    <D:displayname/>
+    <D:getetag/>
+    <D:getcontentlength/>
+  </D:prop>
+</D:propfind>''';
+
+    final streamed = await _http.send(req).timeout(const Duration(seconds: 15));
+    final body = await streamed.stream.bytesToString();
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw Exception('Erreur WebDAV PROPFIND (${streamed.statusCode})');
+    }
+
+    final doc = XmlDocument.parse(body);
+    final entries = <WebDavFileEntry>[];
+    for (final resp in doc.findAllElements('response', namespace: '*')) {
+      final href = resp.findAllElements('href', namespace: '*').firstOrNull?.innerText.trim();
+      if (href == null || href.isEmpty) continue;
+      final decodedHref = Uri.decodeFull(href);
+      final name = decodedHref.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
+      final lower = name.toLowerCase();
+      if (!lower.endsWith('.portfolio') && !lower.endsWith('.xml')) continue;
+
+      final etag = resp.findAllElements('getetag', namespace: '*').firstOrNull?.innerText.trim();
+      final lenStr =
+          resp.findAllElements('getcontentlength', namespace: '*').firstOrNull?.innerText.trim();
+
+      entries.add(
+        WebDavFileEntry(
+          href: href,
+          name: name,
+          etag: etag,
+          sizeBytes: int.tryParse(lenStr ?? ''),
+        ),
+      );
+    }
+    return entries;
+  }
+
+  /// Downloads a file from WebDAV and returns `(bytes, etag)`.
+  Future<(Uint8List, String?)> downloadFile({
+    required String baseUrl,
+    required String fileHrefOrName,
+    required String username,
+    required String password,
+  }) async {
+    _validateHttpsUrl(baseUrl);
+    final targetUri = _resolveFileUri(baseUrl, fileHrefOrName);
+    final res = await _http
+        .get(targetUri, headers: _authHeaders(username, password))
+        .timeout(const Duration(seconds: 25));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Erreur téléchargement WebDAV (${res.statusCode})');
+    }
+    return (res.bodyBytes, res.headers['etag']);
+  }
+
+  /// Uploads a `.portfolio` file via HTTP PUT.
+  Future<String?> uploadFile({
+    required String baseUrl,
+    required String fileName,
+    required Uint8List bytes,
+    required String username,
+    required String password,
+    String? expectedEtag,
+  }) async {
+    _validateHttpsUrl(baseUrl);
+    final targetUri = _resolveFileUri(baseUrl, fileName);
+    final headers = <String, String>{
+      ..._authHeaders(username, password),
+      'Content-Type': 'application/octet-stream',
+      if (expectedEtag != null && expectedEtag.isNotEmpty) 'If-Match': expectedEtag,
+    };
+
+    final res = await _http
+        .put(targetUri, headers: headers, body: bytes)
+        .timeout(const Duration(seconds: 25));
+
+    if (res.statusCode == 412) {
+      throw const FormatException(
+        'Conflit WebDAV (412) : le fichier distant a été modifié par un autre appareil.',
+      );
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Erreur upload WebDAV (${res.statusCode})');
+    }
+    return res.headers['etag'];
+  }
+
+  Uri _resolveFileUri(String baseUrl, String hrefOrName) {
+    final base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
+    if (hrefOrName.startsWith('http://') || hrefOrName.startsWith('https://')) {
+      return Uri.parse(hrefOrName);
+    }
+    if (hrefOrName.startsWith('/')) {
+      return base.replace(path: hrefOrName);
+    }
+    return base.resolve(hrefOrName);
+  }
+}

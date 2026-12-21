@@ -1,0 +1,583 @@
+import 'dart:math';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../domain/engine/portfolio_analytics.dart';
+import '../formatting/formatters.dart';
+import '../theme/app_theme.dart';
+
+class FintechCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+
+  const FintechCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final card = Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(padding: padding, child: child),
+      ),
+    );
+    return card;
+  }
+}
+
+class GainPill extends StatelessWidget {
+  final double ratio;
+  final String? overrideText;
+  final bool compact;
+
+  const GainPill({
+    super.key,
+    required this.ratio,
+    this.overrideText,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isPos = ratio >= 0;
+    final color = isPos ? AppColors.gain : AppColors.loss;
+    final bg = isPos ? AppColors.gainSoft : AppColors.lossSoft;
+    final text = overrideText ?? AppFormatters.percent(ratio, signed: true);
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 7 : 10,
+        vertical: compact ? 3 : 5,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isPos ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+            size: compact ? 12 : 14,
+            color: color,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontSize: compact ? 11 : 12.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class PeriodSelectorBar extends StatelessWidget {
+  final ReportingPeriod selected;
+  final ValueChanged<ReportingPeriod> onChanged;
+
+  const PeriodSelectorBar({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  static const _labels = <(ReportingPeriod, String)>[
+    (ReportingPeriod.p1M, '1M'),
+    (ReportingPeriod.p3M, '3M'),
+    (ReportingPeriod.p6M, '6M'),
+    (ReportingPeriod.ytd, 'YTD'),
+    (ReportingPeriod.p1Y, '1A'),
+    (ReportingPeriod.p3Y, '3A'),
+    (ReportingPeriod.p5Y, '5A'),
+    (ReportingPeriod.max, 'Max'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: _labels.map((item) {
+          final isSelected = item.$1 == selected;
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: GestureDetector(
+              onTap: () => onChanged(item.$1),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? AppColors.primary
+                      : theme.colorScheme.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isSelected
+                        ? AppColors.primary
+                        : theme.colorScheme.outline,
+                  ),
+                ),
+                child: Text(
+                  item.$2,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isSelected
+                        ? Colors.white
+                        : theme.textTheme.bodySmall?.color,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class KpiMetricTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? valueColor;
+  final String? subtitle;
+  final IconData? icon;
+
+  const KpiMetricTile({
+    super.key,
+    required this.label,
+    required this.value,
+    this.valueColor,
+    this.subtitle,
+    this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return FintechCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 15, color: theme.textTheme.bodySmall?.color),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleLarge?.copyWith(
+              color: valueColor ?? theme.textTheme.titleLarge?.color,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 3),
+            Text(
+              subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Interactive Fintech line chart for Wealth vs Invested Capital or Cumulative TTWROR %.
+class InteractivePortfolioChart extends StatelessWidget {
+  final List<DailyValuationPoint> series;
+  final String baseCurrency;
+  final bool discreet;
+  final bool showInvestedLine;
+  final bool percentageMode;
+  final List<double>? benchmarkCumulativeReturns;
+  final String? benchmarkLabel;
+  final double height;
+
+  const InteractivePortfolioChart({
+    super.key,
+    required this.series,
+    required this.baseCurrency,
+    this.discreet = false,
+    this.showInvestedLine = true,
+    this.percentageMode = false,
+    this.benchmarkCumulativeReturns,
+    this.benchmarkLabel,
+    this.height = 220,
+  });
+
+  List<DailyValuationPoint> _downsample(List<DailyValuationPoint> raw, int maxPoints) {
+    if (raw.length <= maxPoints) return raw;
+    final step = (raw.length - 1) / (maxPoints - 1);
+    return List.generate(maxPoints, (i) => raw[(i * step).round()]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (series.length < 2) {
+      return SizedBox(
+        height: height,
+        child: const Center(child: Text('Pas assez de données pour afficher le graphique')),
+      );
+    }
+
+    final pts = _downsample(series, 90);
+    final isPositive = percentageMode
+        ? pts.last.cumulativeTtwror >= 0
+        : (pts.last.totalWealth - pts.first.totalWealth) >= 0;
+    final lineColor = isPositive ? AppColors.gain : AppColors.loss;
+
+    final primarySpots = <FlSpot>[];
+    final investedSpots = <FlSpot>[];
+    final benchmarkSpots = <FlSpot>[];
+    double minY = double.infinity;
+    double maxY = double.negativeInfinity;
+
+    final hasBench = percentageMode &&
+        benchmarkCumulativeReturns != null &&
+        benchmarkCumulativeReturns!.length == series.length;
+
+    for (int i = 0; i < pts.length; i++) {
+      final y = percentageMode ? pts[i].cumulativeTtwror * 100.0 : pts[i].totalWealth;
+      primarySpots.add(FlSpot(i.toDouble(), y));
+      minY = min(minY, y);
+      maxY = max(maxY, y);
+
+      if (!percentageMode && showInvestedLine) {
+        final inv = pts[i].investedCapital;
+        investedSpots.add(FlSpot(i.toDouble(), inv));
+        minY = min(minY, inv);
+        maxY = max(maxY, inv);
+      }
+
+      if (hasBench) {
+        final origIdx = series.length <= 90
+            ? i
+            : ((i * (series.length - 1)) / (pts.length - 1)).round().clamp(0, series.length - 1);
+        final by = benchmarkCumulativeReturns![origIdx] * 100.0;
+        benchmarkSpots.add(FlSpot(i.toDouble(), by));
+        minY = min(minY, by);
+        maxY = max(maxY, by);
+      }
+    }
+
+    final pad = max(1.0, (maxY - minY) * 0.12);
+    final theme = Theme.of(context);
+
+    return SizedBox(
+      height: height,
+      child: LineChart(
+        LineChartData(
+          minY: minY - pad,
+          maxY: maxY + pad,
+          gridData: FlGridData(
+            show: true,
+            drawVerticalLine: false,
+            horizontalInterval: max(1.0, (maxY - minY) / 4),
+            getDrawingHorizontalLine: (_) => FlLine(
+              color: theme.colorScheme.outline.withValues(alpha: 0.35),
+              strokeWidth: 1,
+            ),
+          ),
+          borderData: FlBorderData(show: false),
+          titlesData: FlTitlesData(
+            topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            leftTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 56,
+                getTitlesWidget: (val, meta) {
+                  if (val == meta.min || val == meta.max) return const SizedBox.shrink();
+                  final text = percentageMode
+                      ? '${val.toStringAsFixed(0)}%'
+                      : AppFormatters.compactCurrency(
+                          val,
+                          currencyCode: baseCurrency,
+                          discreet: discreet,
+                        );
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Text(
+                      text,
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: theme.textTheme.bodySmall?.color,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            bottomTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                interval: max(1, (pts.length / 4).floorToDouble()),
+                getTitlesWidget: (val, meta) {
+                  final idx = val.round().clamp(0, pts.length - 1);
+                  final d = pts[idx].date;
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '${d.month.toString().padLeft(2, '0')}/${d.year.toString().substring(2)}',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: theme.textTheme.bodySmall?.color,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          lineTouchData: LineTouchData(
+            handleBuiltInTouches: true,
+            touchTooltipData: LineTouchTooltipData(
+              getTooltipColor: (_) => theme.colorScheme.surface,
+              tooltipBorder: BorderSide(color: theme.colorScheme.outline),
+              tooltipRoundedRadius: 12,
+              getTooltipItems: (touchedSpots) {
+                return touchedSpots.map((spot) {
+                  final idx = spot.x.round().clamp(0, pts.length - 1);
+                  final pt = pts[idx];
+                  if (spot.barIndex == 0) {
+                    final valStr = percentageMode
+                        ? AppFormatters.percent(pt.cumulativeTtwror)
+                        : AppFormatters.currency(
+                            pt.totalWealth,
+                            currencyCode: baseCurrency,
+                            discreet: discreet,
+                          );
+                    return LineTooltipItem(
+                      '${AppFormatters.dateShort(pt.date)}\n$valStr',
+                      TextStyle(
+                        color: lineColor,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    );
+                  } else if (hasBench) {
+                    return LineTooltipItem(
+                      '${benchmarkLabel ?? 'Benchmark'} : ${AppFormatters.percent(spot.y / 100.0)}',
+                      const TextStyle(
+                        color: AppColors.warning,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11,
+                      ),
+                    );
+                  } else {
+                    return LineTooltipItem(
+                      'Investi : ${AppFormatters.currency(pt.investedCapital, currencyCode: baseCurrency, discreet: discreet)}',
+                      TextStyle(
+                        color: AppColors.primaryLight,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11,
+                      ),
+                    );
+                  }
+                }).toList();
+              },
+            ),
+          ),
+          lineBarsData: [
+            LineChartBarData(
+              spots: primarySpots,
+              isCurved: true,
+              curveSmoothness: 0.2,
+              color: lineColor,
+              barWidth: 2.6,
+              dotData: const FlDotData(show: false),
+              belowBarData: BarAreaData(
+                show: true,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    lineColor.withValues(alpha: 0.28),
+                    lineColor.withValues(alpha: 0.0),
+                  ],
+                ),
+              ),
+            ),
+            if (!percentageMode && showInvestedLine && investedSpots.isNotEmpty)
+              LineChartBarData(
+                spots: investedSpots,
+                isCurved: false,
+                color: AppColors.primaryLight.withValues(alpha: 0.75),
+                barWidth: 1.8,
+                dashArray: [6, 4],
+                dotData: const FlDotData(show: false),
+              ),
+            if (hasBench && benchmarkSpots.isNotEmpty)
+              LineChartBarData(
+                spots: benchmarkSpots,
+                isCurved: true,
+                curveSmoothness: 0.2,
+                color: AppColors.warning,
+                barWidth: 2.0,
+                dashArray: [5, 4],
+                dotData: const FlDotData(show: false),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Monthly Returns Heatmap (Portfolio Performance signature feature).
+class MonthlyReturnsHeatmap extends StatelessWidget {
+  final Map<int, Map<int, double>> heatmap;
+  final Map<int, double> yearlyReturns;
+
+  const MonthlyReturnsHeatmap({
+    super.key,
+    required this.heatmap,
+    required this.yearlyReturns,
+  });
+
+  static const _months = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+
+  Color _cellColor(double? r, BuildContext context) {
+    if (r == null) return Theme.of(context).colorScheme.surface;
+    final clamped = r.clamp(-0.12, 0.12);
+    final intensity = (clamped.abs() / 0.12).clamp(0.14, 0.85);
+    return r >= 0
+        ? AppColors.gain.withValues(alpha: intensity)
+        : AppColors.loss.withValues(alpha: intensity);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final years = heatmap.keys.toList()..sort((a, b) => b.compareTo(a));
+    if (years.isEmpty) {
+      return const Center(child: Text('Aucune donnée mensuelle'));
+    }
+
+    final theme = Theme.of(context);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 44),
+              ..._months.map(
+                (m) => SizedBox(
+                  width: 46,
+                  child: Center(
+                    child: Text(
+                      m,
+                      style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 58,
+                child: Center(
+                  child: Text(
+                    'Total',
+                    style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...years.map((year) {
+            final row = heatmap[year] ?? const {};
+            final yTot = yearlyReturns[year];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      '$year',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                    ),
+                  ),
+                  for (int m = 1; m <= 12; m++)
+                    Container(
+                      width: 42,
+                      height: 30,
+                      margin: const EdgeInsets.symmetric(horizontal: 2),
+                      decoration: BoxDecoration(
+                        color: _cellColor(row[m], context),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        row[m] != null ? (row[m]! * 100).toStringAsFixed(1) : '·',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: row[m] != null
+                              ? Colors.white
+                              : theme.textTheme.bodySmall?.color,
+                        ),
+                      ),
+                    ),
+                  Container(
+                    width: 54,
+                    height: 30,
+                    margin: const EdgeInsets.only(left: 4),
+                    decoration: BoxDecoration(
+                      color: _cellColor(yTot != null ? yTot / 2.5 : null, context),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: (yTot ?? 0) >= 0 ? AppColors.gain : AppColors.loss,
+                        width: 1,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      yTot != null ? '${(yTot * 100).toStringAsFixed(1)}%' : '—',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}

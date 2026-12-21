@@ -1,0 +1,396 @@
+import 'package:fl_chart/fl_chart.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/formatting/formatters.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/fintech_widgets.dart';
+import '../../domain/engine/portfolio_analytics.dart';
+import '../../domain/models/portfolio_models.dart';
+import '../../state/portfolio_providers.dart';
+
+class TaxonomiesScreen extends ConsumerStatefulWidget {
+  const TaxonomiesScreen({super.key});
+
+  @override
+  ConsumerState<TaxonomiesScreen> createState() => _TaxonomiesScreenState();
+}
+
+class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
+  int _selectedIdx = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = ref.watch(portfolioProvider).client;
+    final stmt = ref.watch(statementOfAssetsProvider);
+    final discreet = ref.watch(appSettingsProvider).discreetMode;
+
+    if (client == null || stmt == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final curr = client.baseCurrency;
+    final theme = Theme.of(context);
+    final taxonomies = client.taxonomies;
+
+    if (_selectedIdx >= taxonomies.length) _selectedIdx = 0;
+    final activeTax = taxonomies.isNotEmpty ? taxonomies[_selectedIdx] : null;
+    final report = activeTax != null
+        ? PortfolioAnalyticsEngine.computeTaxonomyReport(client, activeTax, statement: stmt)
+        : null;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Taxonomies & Rééquilibrage'),
+        actions: [
+          IconButton(
+            tooltip: 'Nouvelle taxonomie',
+            icon: const Icon(Icons.add_rounded),
+            onPressed: () => _showCreateTaxonomyDialog(context, ref),
+          ),
+        ],
+      ),
+      body: activeTax == null || report == null
+          ? Center(
+              child: FilledButton.icon(
+                onPressed: () => _showCreateTaxonomyDialog(context, ref),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Créer une taxonomie'),
+              ),
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+              children: [
+                // Taxonomy switcher chips
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (int i = 0; i < taxonomies.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(taxonomies[i].name),
+                            selected: i == _selectedIdx,
+                            onSelected: (_) => setState(() => _selectedIdx = i),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Donut Chart Card
+                FintechCard(
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: 200,
+                        child: PieChart(
+                          PieChartData(
+                            sectionsSpace: 3,
+                            centerSpaceRadius: 48,
+                            sections: [
+                              for (int i = 0; i < report.root.children.length; i++)
+                                PieChartSectionData(
+                                  value: report.root.children[i].actualValueBase,
+                                  color: _parseColor(
+                                    report.root.children[i].classification.colorHex,
+                                    i,
+                                  ),
+                                  radius: 30,
+                                  title:
+                                      '${(report.root.children[i].actualWeightRatio * 100).toStringAsFixed(0)}%',
+                                  titleStyle: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (report.unassignedBase > 1.0) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Non classé : ${AppFormatters.currency(report.unassignedBase, currencyCode: curr, discreet: discreet)}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Rééquilibrage (Réel vs Cible)', style: theme.textTheme.titleLarge),
+                    TextButton.icon(
+                      onPressed: () => _showAddCategoryDialog(context, ref, activeTax),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Catégorie'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+
+                ...report.root.children.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final node = entry.value;
+                  final color = _parseColor(node.classification.colorHex, idx);
+                  final delta = node.rebalanceDeltaBase;
+                  final isBuy = delta >= 0;
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: FintechCard(
+                      padding: const EdgeInsets.all(14),
+                      onTap: () => _showEditCategorySheet(context, ref, node.classification),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 12,
+                                height: 12,
+                                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  node.classification.name,
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                              ),
+                              Text(
+                                AppFormatters.currency(
+                                  node.actualValueBase,
+                                  currencyCode: curr,
+                                  discreet: discreet,
+                                ),
+                                style: const TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Réel : ${(node.actualWeightRatio * 100).toStringAsFixed(1)} %',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                              Text(
+                                'Cible : ${(node.targetWeightRatio * 100).toStringAsFixed(1)} %',
+                                style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: isBuy ? AppColors.gainSoft : AppColors.lossSoft,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${isBuy ? 'Acheter ' : 'Vendre '}${AppFormatters.currency(delta.abs(), currencyCode: curr, discreet: discreet)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: isBuy ? AppColors.gain : AppColors.loss,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: node.actualWeightRatio.clamp(0.0, 1.0),
+                              minHeight: 7,
+                              color: color,
+                              backgroundColor: theme.colorScheme.outline.withValues(alpha: 0.25),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+    );
+  }
+
+  Color _parseColor(String? hex, int fallbackIndex) {
+    if (hex != null && hex.startsWith('#') && (hex.length == 7 || hex.length == 9)) {
+      final parsed = int.tryParse(hex.substring(1), radix: 16);
+      if (parsed != null) {
+        return Color(hex.length == 7 ? (0xFF000000 | parsed) : parsed);
+      }
+    }
+    return AppColors.chartPalette[fallbackIndex % AppColors.chartPalette.length];
+  }
+
+  Future<void> _showCreateTaxonomyDialog(BuildContext context, WidgetRef ref) async {
+    final nameCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nouvelle taxonomie'),
+        content: TextField(
+          controller: nameCtrl,
+          decoration: const InputDecoration(labelText: 'Nom (ex: Secteurs, Devises)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Créer')),
+        ],
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      final name = nameCtrl.text.trim();
+      await ref.read(portfolioProvider.notifier).saveTaxonomy(
+            Taxonomy(
+              name: name,
+              dimensions: [name],
+              root: Classification(name: name, weight: 10000),
+            ),
+          );
+    }
+  }
+
+  Future<void> _showAddCategoryDialog(BuildContext context, WidgetRef ref, Taxonomy tax) async {
+    final nameCtrl = TextEditingController();
+    final targetCtrl = TextEditingController(text: '20');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nouvelle catégorie'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Nom de la catégorie'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: targetCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Poids cible (%)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ajouter')),
+        ],
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
+      tax.root.children.add(
+        Classification(
+          name: nameCtrl.text.trim(),
+          weight: (pct * 100).round().clamp(0, 10000),
+          rank: tax.root.children.length,
+        ),
+      );
+      await ref.read(portfolioProvider.notifier).saveTaxonomy(tax);
+    }
+  }
+
+  Future<void> _showEditCategorySheet(
+    BuildContext context,
+    WidgetRef ref,
+    Classification cls,
+  ) async {
+    final client = ref.read(portfolioProvider).client;
+    if (client == null) return;
+    final targetCtrl =
+        TextEditingController(text: (cls.targetWeightRatio * 100).toStringAsFixed(1));
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          builder: (_, scrollCtrl) => Padding(
+            padding: const EdgeInsets.all(16),
+            child: ListView(
+              controller: scrollCtrl,
+              children: [
+                Text(cls.name, style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: targetCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Allocation cible (%)'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton(
+                      onPressed: () async {
+                        final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
+                        await ref
+                            .read(portfolioProvider.notifier)
+                            .updateClassificationTargetWeight(cls, (pct * 100).round());
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      child: const Text('Valider %'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text('Titres assignés', style: Theme.of(context).textTheme.titleMedium),
+                ...client.securities.map((s) {
+                  final assigned = cls.assignments.any(
+                    (a) => a.vehicleType == InvestmentVehicleType.security && a.vehicleUuid == s.uuid,
+                  );
+                  return CheckboxListTile(
+                    value: assigned,
+                    title: Text(s.name),
+                    onChanged: (_) async {
+                      await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
+                            cls,
+                            InvestmentVehicleType.security,
+                            s.uuid,
+                          );
+                      setLocal(() {});
+                    },
+                  );
+                }),
+                const SizedBox(height: 10),
+                Text('Comptes espèces assignés', style: Theme.of(context).textTheme.titleMedium),
+                ...client.accounts.map((a) {
+                  final assigned = cls.assignments.any(
+                    (x) => x.vehicleType == InvestmentVehicleType.account && x.vehicleUuid == a.uuid,
+                  );
+                  return CheckboxListTile(
+                    value: assigned,
+                    title: Text(a.name),
+                    onChanged: (_) async {
+                      await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
+                            cls,
+                            InvestmentVehicleType.account,
+                            a.uuid,
+                          );
+                      setLocal(() {});
+                    },
+                  );
+                }),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

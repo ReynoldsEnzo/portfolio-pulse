@@ -1,0 +1,138 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/fintech_widgets.dart';
+import '../../state/portfolio_providers.dart';
+
+class MoreHubScreen extends ConsumerWidget {
+  const MoreHubScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pState = ref.watch(portfolioProvider);
+    final client = pState.client;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Outils & Analyses')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+        children: [
+          _HubTile(
+            icon: Icons.payments_rounded,
+            color: AppColors.gain,
+            title: 'Dividendes & Revenus',
+            subtitle: 'Historique mensuel, annuel, rendement sur coût',
+            onTap: () => context.push('/dividends'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.pie_chart_rounded,
+            color: AppColors.primaryLight,
+            title: 'Taxonomies & Rééquilibrage',
+            subtitle: '${client?.taxonomies.length ?? 0} taxonomies • Allocation cible vs réel',
+            onTap: () => context.push('/taxonomies'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.candlestick_chart_rounded,
+            color: AppColors.secondary,
+            title: 'Tous les titres',
+            subtitle: '${client?.securities.length ?? 0} titres • Cours, fiches, création & notes',
+            onTap: () => context.push('/securities'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.account_balance_rounded,
+            color: AppColors.warning,
+            title: 'Comptes, Portefeuilles, Plans & Watchlists',
+            subtitle:
+                '${client?.accounts.length ?? 0} comptes • ${client?.portfolios.length ?? 0} portefeuilles • ${client?.plans.length ?? 0} plans DCA',
+            onTap: () => context.push('/accounts'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.picture_as_pdf_rounded,
+            color: AppColors.loss,
+            title: 'Importer un relevé PDF courtier',
+            subtitle: 'BoursoBank, Trade Republic, IBKR, Degiro, Scalable Capital',
+            onTap: () => context.push('/pdf-import'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.analytics_rounded,
+            color: Colors.purpleAccent,
+            title: 'Risques, Devises & Frais cumulés',
+            subtitle: 'Sharpe, Sortino, corrélation d\'actifs, exposition FX & impôts',
+            onTap: () => context.push('/risk'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.notifications_active_rounded,
+            color: AppColors.warning,
+            title: 'Alertes de cours & Rappels DCA',
+            subtitle: 'Notifications locales 100 % privées sans serveur',
+            onTap: () => context.push('/alerts'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.cloud_sync_rounded,
+            color: Colors.lightBlueAccent,
+            title: 'Sécurité AES-256, Cloud Sync & Paramètres',
+            subtitle: 'Chiffrement .portfolio, Google Drive, WebDAV/Nextcloud, biométrie',
+            onTap: () => context.push('/settings'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HubTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _HubTile({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FintechCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, color: color, size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 2),
+                Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          ),
+          const Icon(Icons.chevron_right_rounded),
+        ],
+      ),
+    );
+  }
+}

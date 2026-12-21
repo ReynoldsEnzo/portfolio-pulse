@@ -1,0 +1,323 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+import '../../domain/models/portfolio_models.dart';
+import '../../domain/parser/demo_portfolio_generator.dart';
+import '../../domain/parser/portfolio_xml_codec.dart';
+
+const _uuid = Uuid();
+
+class PortfolioFileEntry {
+  final String id;
+  final String name;
+  final String localPath;
+  final PortfolioFileFormat format;
+  final String? driveFileId;
+  final String? lastSyncedMd5;
+  final DateTime? lastSyncedRemoteModified;
+  final DateTime lastModifiedLocal;
+  final bool hasUnsyncedChanges;
+
+  PortfolioFileEntry({
+    required this.id,
+    required this.name,
+    required this.localPath,
+    required this.format,
+    this.driveFileId,
+    this.lastSyncedMd5,
+    this.lastSyncedRemoteModified,
+    required this.lastModifiedLocal,
+    this.hasUnsyncedChanges = false,
+  });
+
+  PortfolioFileEntry copyWith({
+    String? name,
+    String? localPath,
+    PortfolioFileFormat? format,
+    String? driveFileId,
+    String? lastSyncedMd5,
+    DateTime? lastSyncedRemoteModified,
+    DateTime? lastModifiedLocal,
+    bool? hasUnsyncedChanges,
+  }) {
+    return PortfolioFileEntry(
+      id: id,
+      name: name ?? this.name,
+      localPath: localPath ?? this.localPath,
+      format: format ?? this.format,
+      driveFileId: driveFileId ?? this.driveFileId,
+      lastSyncedMd5: lastSyncedMd5 ?? this.lastSyncedMd5,
+      lastSyncedRemoteModified: lastSyncedRemoteModified ?? this.lastSyncedRemoteModified,
+      lastModifiedLocal: lastModifiedLocal ?? this.lastModifiedLocal,
+      hasUnsyncedChanges: hasUnsyncedChanges ?? this.hasUnsyncedChanges,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'localPath': localPath,
+        'format': format.name,
+        'driveFileId': driveFileId,
+        'lastSyncedMd5': lastSyncedMd5,
+        'lastSyncedRemoteModified': lastSyncedRemoteModified?.toIso8601String(),
+        'lastModifiedLocal': lastModifiedLocal.toIso8601String(),
+        'hasUnsyncedChanges': hasUnsyncedChanges,
+      };
+
+  factory PortfolioFileEntry.fromJson(Map<String, dynamic> j) => PortfolioFileEntry(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        localPath: j['localPath'] as String,
+        format: PortfolioFileFormat.values.firstWhere(
+          (f) => f.name == (j['format'] as String?),
+          orElse: () => PortfolioFileFormat.zip,
+        ),
+        driveFileId: j['driveFileId'] as String?,
+        lastSyncedMd5: j['lastSyncedMd5'] as String?,
+        lastSyncedRemoteModified: j['lastSyncedRemoteModified'] != null
+            ? DateTime.tryParse(j['lastSyncedRemoteModified'] as String)
+            : null,
+        lastModifiedLocal:
+            DateTime.tryParse(j['lastModifiedLocal'] as String? ?? '') ?? DateTime.now(),
+        hasUnsyncedChanges: j['hasUnsyncedChanges'] as bool? ?? false,
+      );
+}
+
+/// Manages local `.portfolio` storage, multi-portfolio registry, and automatic `.bak` backups.
+class PortfolioStorageRepository {
+  static const _entriesKey = 'pp_portfolio_entries_v1';
+  static const _activeIdKey = 'pp_active_portfolio_id_v1';
+  static const int maxBackupsPerFile = 5;
+
+  Future<Directory> _portfoliosDir() async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory(p.join(appDir.path, 'portfolio_pulse', 'files'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<Directory> _backupsDir() async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory(p.join(appDir.path, 'portfolio_pulse', 'backups'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<List<PortfolioFileEntry>> listEntries() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_entriesKey);
+    if (raw == null) return [];
+    final list = (jsonDecode(raw) as List<dynamic>)
+        .map((e) => PortfolioFileEntry.fromJson(e as Map<String, dynamic>))
+        .toList();
+    // Filter out missing files
+    final existing = <PortfolioFileEntry>[];
+    for (final e in list) {
+      if (await File(e.localPath).exists()) existing.add(e);
+    }
+    return existing;
+  }
+
+  Future<void> saveEntries(List<PortfolioFileEntry> entries) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _entriesKey,
+      jsonEncode(entries.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<String?> getActivePortfolioId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_activeIdKey);
+  }
+
+  Future<void> setActivePortfolioId(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_activeIdKey, id);
+  }
+
+  Future<(PortfolioFileEntry, PortfolioClient)> createDemoPortfolio() async {
+    final dir = await _portfoliosDir();
+    final id = _uuid.v4();
+    final filePath = p.join(dir.path, 'demo_$id.portfolio');
+    final client = DemoPortfolioGenerator.generate();
+    final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
+    await File(filePath).writeAsBytes(bytes, flush: true);
+
+    final entry = PortfolioFileEntry(
+      id: id,
+      name: 'Portefeuille Démo',
+      localPath: filePath,
+      format: PortfolioFileFormat.zip,
+      lastModifiedLocal: DateTime.now(),
+    );
+
+    final entries = await listEntries();
+    entries.add(entry);
+    await saveEntries(entries);
+    await setActivePortfolioId(entry.id);
+    return (entry, client);
+  }
+
+  Future<(PortfolioFileEntry, PortfolioClient)> createBlankPortfolio(
+    String name, {
+    String baseCurrency = 'EUR',
+  }) async {
+    final dir = await _portfoliosDir();
+    final id = _uuid.v4();
+    final safeName = name.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
+    final filePath = p.join(dir.path, '${safeName}_$id.portfolio');
+
+    final defaultAcc = Account(name: 'Compte Espèces', currencyCode: baseCurrency);
+    final defaultPort = Portfolio(
+      name: 'Portefeuille Principal',
+      referenceAccountUuid: defaultAcc.uuid,
+    );
+    final client = PortfolioClient(
+      baseCurrency: baseCurrency,
+      accounts: [defaultAcc],
+      portfolios: [defaultPort],
+    );
+
+    final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
+    await File(filePath).writeAsBytes(bytes, flush: true);
+
+    final entry = PortfolioFileEntry(
+      id: id,
+      name: name,
+      localPath: filePath,
+      format: PortfolioFileFormat.zip,
+      lastModifiedLocal: DateTime.now(),
+    );
+    final entries = await listEntries();
+    entries.add(entry);
+    await saveEntries(entries);
+    await setActivePortfolioId(entry.id);
+    return (entry, client);
+  }
+
+  Future<(PortfolioFileEntry, PortfolioClient)> importBytes({
+    required String displayName,
+    required Uint8List bytes,
+    String? password,
+    String? driveFileId,
+    String? driveMd5,
+    DateTime? driveModifiedTime,
+  }) async {
+    final decoded = PortfolioXmlCodec.decodeBytes(bytes, password: password);
+    final dir = await _portfoliosDir();
+    final id = _uuid.v4();
+    final ext = decoded.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+    final filePath = p.join(dir.path, 'pp_$id$ext');
+    await File(filePath).writeAsBytes(bytes, flush: true);
+
+    final entry = PortfolioFileEntry(
+      id: id,
+      name: displayName,
+      localPath: filePath,
+      format: decoded.format,
+      driveFileId: driveFileId,
+      lastSyncedMd5: driveMd5 ?? md5.convert(bytes).toString(),
+      lastSyncedRemoteModified: driveModifiedTime,
+      lastModifiedLocal: DateTime.now(),
+      hasUnsyncedChanges: false,
+    );
+
+    final entries = await listEntries();
+    entries.add(entry);
+    await saveEntries(entries);
+    await setActivePortfolioId(entry.id);
+    return (entry, decoded.client);
+  }
+
+  Future<DecodedPortfolio> loadFromEntry(
+    PortfolioFileEntry entry, {
+    String? password,
+  }) async {
+    final bytes = await File(entry.localPath).readAsBytes();
+    return PortfolioXmlCodec.decodeBytes(bytes, password: password);
+  }
+
+  /// Writes the updated [PortfolioClient] to disk after creating a rotating `.bak` backup.
+  Future<PortfolioFileEntry> saveClient(
+    PortfolioFileEntry entry,
+    PortfolioClient client, {
+    String? password,
+    bool markUnsynced = true,
+  }) async {
+    final targetFile = File(entry.localPath);
+    if (await targetFile.exists()) {
+      await _createBackup(entry.id, targetFile);
+    }
+
+    final bytes = PortfolioXmlCodec.encodeBytes(
+      client,
+      format: entry.format,
+      password: password,
+    );
+    // Atomic-style write via temp file then rename
+    final tmpFile = File('${entry.localPath}.tmp');
+    await tmpFile.writeAsBytes(bytes, flush: true);
+    await tmpFile.rename(entry.localPath);
+
+    final updated = entry.copyWith(
+      lastModifiedLocal: DateTime.now(),
+      hasUnsyncedChanges: markUnsynced ? true : entry.hasUnsyncedChanges,
+    );
+
+    final entries = await listEntries();
+    final idx = entries.indexWhere((e) => e.id == entry.id);
+    if (idx >= 0) {
+      entries[idx] = updated;
+    } else {
+      entries.add(updated);
+    }
+    await saveEntries(entries);
+    return updated;
+  }
+
+  Future<void> deleteEntry(PortfolioFileEntry entry) async {
+    final entries = await listEntries();
+    entries.removeWhere((e) => e.id == entry.id);
+    await saveEntries(entries);
+    final f = File(entry.localPath);
+    if (await f.exists()) await f.delete();
+  }
+
+  Future<String> computeLocalMd5(PortfolioFileEntry entry) async {
+    final bytes = await File(entry.localPath).readAsBytes();
+    return md5.convert(bytes).toString();
+  }
+
+  Future<List<File>> listBackupsFor(String entryId) async {
+    final bDir = await _backupsDir();
+    final files = await bDir
+        .list()
+        .where((e) => e is File && p.basename(e.path).startsWith('${entryId}_'))
+        .cast<File>()
+        .toList();
+    files.sort((a, b) => b.path.compareTo(a.path));
+    return files;
+  }
+
+  Future<void> _createBackup(String entryId, File source) async {
+    final bDir = await _backupsDir();
+    final ts = DateTime.now().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
+    final backupPath = p.join(bDir.path, '${entryId}_$ts.bak');
+    await source.copy(backupPath);
+
+    // Rotate old backups
+    final existing = await listBackupsFor(entryId);
+    if (existing.length > maxBackupsPerFile) {
+      for (final old in existing.sublist(maxBackupsPerFile)) {
+        if (await old.exists()) await old.delete();
+      }
+    }
+  }
+}

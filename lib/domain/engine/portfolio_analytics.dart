@@ -1,0 +1,1307 @@
+import 'dart:math';
+import '../models/portfolio_models.dart';
+
+enum ReportingPeriod {
+  p1M,
+  p3M,
+  p6M,
+  ytd,
+  p1Y,
+  p3Y,
+  p5Y,
+  max,
+}
+
+class SecurityPosition {
+  final Security security;
+  final double shares;
+  final double latestPriceNative;
+  final double marketValueBase;
+  final double fifoCostBasisBase;
+  final double realizedGainBase;
+  final double dividendsBase;
+  final double feesBase;
+  final double taxesBase;
+  final double weightInPortfolio;
+  final DateTime? firstTransactionDate;
+
+  SecurityPosition({
+    required this.security,
+    required this.shares,
+    required this.latestPriceNative,
+    required this.marketValueBase,
+    required this.fifoCostBasisBase,
+    required this.realizedGainBase,
+    required this.dividendsBase,
+    required this.feesBase,
+    required this.taxesBase,
+    required this.weightInPortfolio,
+    this.firstTransactionDate,
+  });
+
+  double get averageCostBase => shares > 1e-9 ? fifoCostBasisBase / shares : 0.0;
+  double get unrealizedGainBase => marketValueBase - fifoCostBasisBase;
+  double get unrealizedGainRatio =>
+      fifoCostBasisBase > 1e-6 ? unrealizedGainBase / fifoCostBasisBase : 0.0;
+  double get totalGainBase => unrealizedGainBase + realizedGainBase + dividendsBase;
+}
+
+class AccountBalanceItem {
+  final Account account;
+  final double balanceNative;
+  final double balanceBase;
+  final double weightInPortfolio;
+
+  AccountBalanceItem({
+    required this.account,
+    required this.balanceNative,
+    required this.balanceBase,
+    required this.weightInPortfolio,
+  });
+}
+
+class StatementOfAssets {
+  final DateTime asOfDate;
+  final String baseCurrency;
+  final List<SecurityPosition> positions;
+  final List<AccountBalanceItem> cashAccounts;
+  final double totalSecuritiesBase;
+  final double totalCashBase;
+  final double totalCostBasisBase;
+  final double totalUnrealizedGainBase;
+  final double totalRealizedGainBase;
+  final double totalDividendsBase;
+  final double totalInterestBase;
+  final double totalFeesBase;
+  final double totalTaxesBase;
+
+  StatementOfAssets({
+    required this.asOfDate,
+    required this.baseCurrency,
+    required this.positions,
+    required this.cashAccounts,
+    required this.totalSecuritiesBase,
+    required this.totalCashBase,
+    required this.totalCostBasisBase,
+    required this.totalUnrealizedGainBase,
+    required this.totalRealizedGainBase,
+    required this.totalDividendsBase,
+    required this.totalInterestBase,
+    required this.totalFeesBase,
+    required this.totalTaxesBase,
+  });
+
+  double get totalWealthBase => totalSecuritiesBase + totalCashBase;
+  double get unrealizedGainRatio =>
+      totalCostBasisBase > 1e-6 ? totalUnrealizedGainBase / totalCostBasisBase : 0.0;
+}
+
+class DailyValuationPoint {
+  final DateTime date;
+  final double totalWealth;
+  final double securitiesValue;
+  final double cashValue;
+  final double investedCapital;
+  final double externalFlow;
+  final double cumulativeTtwror;
+
+  DailyValuationPoint({
+    required this.date,
+    required this.totalWealth,
+    required this.securitiesValue,
+    required this.cashValue,
+    required this.investedCapital,
+    required this.externalFlow,
+    required this.cumulativeTtwror,
+  });
+}
+
+class PerformanceReport {
+  final DateTime startDate;
+  final DateTime endDate;
+  final double startWealth;
+  final double endWealth;
+  final double netExternalFlows;
+  final double absoluteGain;
+  final double ttwror;
+  final double ttwrorAnnualized;
+  final double irr;
+  final double dividendsInPeriod;
+  final double interestInPeriod;
+  final double feesInPeriod;
+  final double taxesInPeriod;
+  final double maxDrawdown;
+  final double volatilityAnnualized;
+  final double sharpeRatio;
+  final double sortinoRatio;
+  final List<DailyValuationPoint> series;
+
+  /// Year -> (Month 1..12 -> monthly TTWROR return)
+  final Map<int, Map<int, double>> monthlyHeatmap;
+
+  /// Year -> annual TTWROR return
+  final Map<int, double> yearlyReturns;
+
+  PerformanceReport({
+    required this.startDate,
+    required this.endDate,
+    required this.startWealth,
+    required this.endWealth,
+    required this.netExternalFlows,
+    required this.absoluteGain,
+    required this.ttwror,
+    required this.ttwrorAnnualized,
+    required this.irr,
+    required this.dividendsInPeriod,
+    required this.interestInPeriod,
+    required this.feesInPeriod,
+    required this.taxesInPeriod,
+    required this.maxDrawdown,
+    required this.volatilityAnnualized,
+    this.sharpeRatio = 0.0,
+    this.sortinoRatio = 0.0,
+    required this.series,
+    required this.monthlyHeatmap,
+    required this.yearlyReturns,
+  });
+}
+
+class DividendAnalytics {
+  final double totalAllTime;
+  final double trailing12Months;
+  final double currentYearTotal;
+  final double averageMonthlyTtm;
+  final double yieldOnCost;
+  final Map<int, double> byYear; // year -> amount
+  final Map<String, double> byYearMonth; // "YYYY-MM" -> amount
+  final Map<String, double> bySecurityUuid; // securityUuid -> total all time
+
+  DividendAnalytics({
+    required this.totalAllTime,
+    required this.trailing12Months,
+    required this.currentYearTotal,
+    required this.averageMonthlyTtm,
+    required this.yieldOnCost,
+    required this.byYear,
+    required this.byYearMonth,
+    required this.bySecurityUuid,
+  });
+}
+
+class ClassificationReportNode {
+  final Classification classification;
+  final double actualValueBase;
+  final double actualWeightRatio;
+  final double targetWeightRatio;
+  final double targetValueBase;
+  final double rebalanceDeltaBase; // positive = buy, negative = sell
+  final List<ClassificationReportNode> children;
+
+  ClassificationReportNode({
+    required this.classification,
+    required this.actualValueBase,
+    required this.actualWeightRatio,
+    required this.targetWeightRatio,
+    required this.targetValueBase,
+    required this.rebalanceDeltaBase,
+    required this.children,
+  });
+}
+
+class TaxonomyReport {
+  final Taxonomy taxonomy;
+  final double totalAssignedBase;
+  final double unassignedBase;
+  final double totalPortfolioBase;
+  final ClassificationReportNode root;
+
+  TaxonomyReport({
+    required this.taxonomy,
+    required this.totalAssignedBase,
+    required this.unassignedBase,
+    required this.totalPortfolioBase,
+    required this.root,
+  });
+}
+
+class UnifiedTransaction {
+  final String id;
+  final DateTime date;
+  final String title;
+  final String typeLabelKey;
+  final double amountNative;
+  final String currencyCode;
+  final double amountBase;
+  final double shares;
+  final double fees;
+  final double taxes;
+  final String? note;
+  final Security? security;
+  final Account? account;
+  final Portfolio? portfolio;
+  final PortfolioTransaction? portfolioTx;
+  final AccountTransaction? accountTx;
+  final bool isPositiveCashflow;
+
+  UnifiedTransaction({
+    required this.id,
+    required this.date,
+    required this.title,
+    required this.typeLabelKey,
+    required this.amountNative,
+    required this.currencyCode,
+    required this.amountBase,
+    required this.shares,
+    required this.fees,
+    required this.taxes,
+    this.note,
+    this.security,
+    this.account,
+    this.portfolio,
+    this.portfolioTx,
+    this.accountTx,
+    required this.isPositiveCashflow,
+  });
+}
+
+class _FifoLot {
+  double shares;
+  double costBasisBase;
+  _FifoLot(this.shares, this.costBasisBase);
+}
+
+class PortfolioAnalyticsEngine {
+  /// Determines earliest activity date in the client.
+  static DateTime getFirstActivityDate(PortfolioClient client, DateTime fallback) {
+    DateTime? earliest;
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (earliest == null || tx.date.isBefore(earliest)) earliest = tx.date;
+      }
+    }
+    for (final port in client.portfolios) {
+      for (final tx in port.transactions) {
+        if (earliest == null || tx.date.isBefore(earliest)) earliest = tx.date;
+      }
+    }
+    if (earliest == null) return _dayOnly(fallback);
+    return _dayOnly(earliest);
+  }
+
+  static DateTime resolvePeriodStart(
+    PortfolioClient client,
+    ReportingPeriod period,
+    DateTime endDate,
+  ) {
+    final end = _dayOnly(endDate);
+    final first = getFirstActivityDate(client, end);
+    DateTime candidate;
+    switch (period) {
+      case ReportingPeriod.p1M:
+        candidate = DateTime(end.year, end.month - 1, end.day);
+      case ReportingPeriod.p3M:
+        candidate = DateTime(end.year, end.month - 3, end.day);
+      case ReportingPeriod.p6M:
+        candidate = DateTime(end.year, end.month - 6, end.day);
+      case ReportingPeriod.ytd:
+        candidate = DateTime(end.year, 1, 1);
+      case ReportingPeriod.p1Y:
+        candidate = DateTime(end.year - 1, end.month, end.day);
+      case ReportingPeriod.p3Y:
+        candidate = DateTime(end.year - 3, end.month, end.day);
+      case ReportingPeriod.p5Y:
+        candidate = DateTime(end.year - 5, end.month, end.day);
+      case ReportingPeriod.max:
+        return first;
+    }
+    return candidate.isBefore(first) ? first : candidate;
+  }
+
+  /// Computes complete Statement of Assets (Holdings + Cash + FIFO Cost Basis + Realized/Unrealized Gains).
+  static StatementOfAssets computeStatementOfAssets(
+    PortfolioClient client, {
+    DateTime? asOfDate,
+  }) {
+    final end = _dayOnly(asOfDate ?? DateTime.now());
+    final endOfDay = DateTime(end.year, end.month, end.day, 23, 59, 59);
+
+    // 1. Collect all portfolio transactions chronologically for FIFO lots
+    final allPortTxs = <PortfolioTransaction>[];
+    for (final p in client.portfolios) {
+      for (final tx in p.transactions) {
+        if (!tx.date.isAfter(endOfDay)) allPortTxs.add(tx);
+      }
+    }
+    allPortTxs.sort((a, b) => a.date.compareTo(b.date));
+
+    final lotsBySec = <String, List<_FifoLot>>{};
+    final realizedBySec = <String, double>{};
+    final feesBySec = <String, double>{};
+    final taxesBySec = <String, double>{};
+    final firstTxBySec = <String, DateTime>{};
+
+    double totalFees = 0.0;
+    double totalTaxes = 0.0;
+
+    for (final tx in allPortTxs) {
+      final secUuid = tx.securityUuid;
+      firstTxBySec.putIfAbsent(secUuid, () => tx.date);
+      final lots = lotsBySec.putIfAbsent(secUuid, () => []);
+
+      final amountBase = client.convertCurrency(
+        tx.amount,
+        tx.currencyCode,
+        client.baseCurrency,
+        tx.date,
+      );
+      final feeBase = client.convertCurrency(
+        tx.fees,
+        tx.currencyCode,
+        client.baseCurrency,
+        tx.date,
+      );
+      final taxBase = client.convertCurrency(
+        tx.taxes,
+        tx.currencyCode,
+        client.baseCurrency,
+        tx.date,
+      );
+
+      feesBySec[secUuid] = (feesBySec[secUuid] ?? 0.0) + feeBase;
+      taxesBySec[secUuid] = (taxesBySec[secUuid] ?? 0.0) + taxBase;
+      totalFees += feeBase;
+      totalTaxes += taxBase;
+
+      switch (tx.type) {
+        case PortfolioTransactionType.buy:
+        case PortfolioTransactionType.deliveryInbound:
+          if (tx.shares > 0) {
+            lots.add(_FifoLot(tx.shares, amountBase));
+          }
+        case PortfolioTransactionType.sell:
+        case PortfolioTransactionType.deliveryOutbound:
+          double remainingToSell = tx.shares;
+          double consumedCost = 0.0;
+          while (remainingToSell > 1e-9 && lots.isNotEmpty) {
+            final lot = lots.first;
+            if (lot.shares <= remainingToSell + 1e-9) {
+              consumedCost += lot.costBasisBase;
+              remainingToSell -= lot.shares;
+              lots.removeAt(0);
+            } else {
+              final ratio = remainingToSell / lot.shares;
+              final costPart = lot.costBasisBase * ratio;
+              consumedCost += costPart;
+              lot.shares -= remainingToSell;
+              lot.costBasisBase -= costPart;
+              remainingToSell = 0.0;
+            }
+          }
+          final realized = amountBase - consumedCost;
+          realizedBySec[secUuid] = (realizedBySec[secUuid] ?? 0.0) + realized;
+        case PortfolioTransactionType.transferIn:
+        case PortfolioTransactionType.transferOut:
+          // Internal portfolio transfers cancel out across the total client FIFO pool
+          break;
+      }
+    }
+
+    // 2. Account transactions for dividends, interest, fees, taxes, and cash balances
+    final dividendsBySec = <String, double>{};
+    double totalDividends = 0.0;
+    double totalInterest = 0.0;
+
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (tx.date.isAfter(endOfDay)) continue;
+        final amountBase = client.convertCurrency(
+          tx.amount,
+          tx.currencyCode,
+          client.baseCurrency,
+          tx.date,
+        );
+        final feeBase = client.convertCurrency(
+          tx.fees,
+          tx.currencyCode,
+          client.baseCurrency,
+          tx.date,
+        );
+        final taxBase = client.convertCurrency(
+          tx.taxes,
+          tx.currencyCode,
+          client.baseCurrency,
+          tx.date,
+        );
+
+        switch (tx.type) {
+          case AccountTransactionType.dividends:
+            totalDividends += amountBase;
+            if (tx.securityUuid != null) {
+              dividendsBySec[tx.securityUuid!] =
+                  (dividendsBySec[tx.securityUuid!] ?? 0.0) + amountBase;
+            }
+            totalTaxes += taxBase;
+            totalFees += feeBase;
+          case AccountTransactionType.interest:
+            totalInterest += amountBase;
+            totalTaxes += taxBase;
+          case AccountTransactionType.interestCharge:
+            totalInterest -= amountBase;
+          case AccountTransactionType.fees:
+            totalFees += amountBase;
+          case AccountTransactionType.feesRefund:
+            totalFees -= amountBase;
+          case AccountTransactionType.taxes:
+            totalTaxes += amountBase;
+          case AccountTransactionType.taxRefund:
+            totalTaxes -= amountBase;
+          default:
+            break;
+        }
+      }
+    }
+
+    // 3. Cash account balances
+    double totalCashBase = 0.0;
+    final rawCash = <(Account, double, double)>[];
+    for (final acc in client.accounts) {
+      final nativeBal = acc.balanceOn(end);
+      final baseBal = client.convertCurrency(
+        nativeBal,
+        acc.currencyCode,
+        client.baseCurrency,
+        end,
+      );
+      totalCashBase += baseBal;
+      if (!acc.isRetired || baseBal.abs() > 0.01) {
+        rawCash.add((acc, nativeBal, baseBal));
+      }
+    }
+
+    // 4. Security positions
+    double totalSecBase = 0.0;
+    double totalCostBasis = 0.0;
+    double totalRealized = 0.0;
+    final tempPositions = <SecurityPosition>[];
+
+    for (final sec in client.securities) {
+      final lots = lotsBySec[sec.uuid] ?? const [];
+      final shares = lots.fold(0.0, (s, l) => s + l.shares);
+      final costBasis = lots.fold(0.0, (s, l) => s + l.costBasisBase);
+      final realized = realizedBySec[sec.uuid] ?? 0.0;
+      totalRealized += realized;
+
+      if (shares <= 1e-8) continue;
+
+      final priceNative = sec.getPriceOn(end);
+      final valueNative = shares * priceNative;
+      final valueBase = client.convertCurrency(
+        valueNative,
+        sec.currencyCode,
+        client.baseCurrency,
+        end,
+      );
+
+      totalSecBase += valueBase;
+      totalCostBasis += costBasis;
+
+      tempPositions.add(
+        SecurityPosition(
+          security: sec,
+          shares: shares,
+          latestPriceNative: priceNative,
+          marketValueBase: valueBase,
+          fifoCostBasisBase: costBasis,
+          realizedGainBase: realized,
+          dividendsBase: dividendsBySec[sec.uuid] ?? 0.0,
+          feesBase: feesBySec[sec.uuid] ?? 0.0,
+          taxesBase: taxesBySec[sec.uuid] ?? 0.0,
+          weightInPortfolio: 0.0, // filled below
+          firstTransactionDate: firstTxBySec[sec.uuid],
+        ),
+      );
+    }
+
+    final totalWealth = totalSecBase + totalCashBase;
+    final positions = tempPositions
+        .map(
+          (p) => SecurityPosition(
+            security: p.security,
+            shares: p.shares,
+            latestPriceNative: p.latestPriceNative,
+            marketValueBase: p.marketValueBase,
+            fifoCostBasisBase: p.fifoCostBasisBase,
+            realizedGainBase: p.realizedGainBase,
+            dividendsBase: p.dividendsBase,
+            feesBase: p.feesBase,
+            taxesBase: p.taxesBase,
+            weightInPortfolio: totalWealth > 1e-6 ? p.marketValueBase / totalWealth : 0.0,
+            firstTransactionDate: p.firstTransactionDate,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => b.marketValueBase.compareTo(a.marketValueBase));
+
+    final cashItems = rawCash
+        .map(
+          (e) => AccountBalanceItem(
+            account: e.$1,
+            balanceNative: e.$2,
+            balanceBase: e.$3,
+            weightInPortfolio: totalWealth > 1e-6 ? e.$3 / totalWealth : 0.0,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => b.balanceBase.compareTo(a.balanceBase));
+
+    return StatementOfAssets(
+      asOfDate: end,
+      baseCurrency: client.baseCurrency,
+      positions: positions,
+      cashAccounts: cashItems,
+      totalSecuritiesBase: totalSecBase,
+      totalCashBase: totalCashBase,
+      totalCostBasisBase: totalCostBasis,
+      totalUnrealizedGainBase: totalSecBase - totalCostBasis,
+      totalRealizedGainBase: totalRealized,
+      totalDividendsBase: totalDividends,
+      totalInterestBase: totalInterest,
+      totalFeesBase: totalFees,
+      totalTaxesBase: totalTaxes,
+    );
+  }
+
+  /// Computes full daily performance report: TTWROR, annualized TTWROR, IRR/TRI,
+  /// daily valuation & invested capital curve, volatility, max drawdown, and monthly heatmap.
+  static PerformanceReport computePerformance(
+    PortfolioClient client, {
+    required DateTime startDate,
+    DateTime? endDate,
+  }) {
+    final end = _dayOnly(endDate ?? DateTime.now());
+    var start = _dayOnly(startDate);
+    if (start.isAfter(end)) start = end;
+
+    final firstActivity = getFirstActivityDate(client, start);
+    final simStart = firstActivity.isBefore(start) ? firstActivity : start;
+
+    // Index all transactions by day for O(N + D) incremental daily replay!
+    final accTxByDay = <DateTime, List<(Account, AccountTransaction)>>{};
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        final d = _dayOnly(tx.date);
+        if (!d.isAfter(end)) {
+          accTxByDay.putIfAbsent(d, () => []).add((acc, tx));
+        }
+      }
+    }
+
+    final portTxByDay = <DateTime, List<PortfolioTransaction>>{};
+    for (final port in client.portfolios) {
+      for (final tx in port.transactions) {
+        final d = _dayOnly(tx.date);
+        if (!d.isAfter(end)) {
+          portTxByDay.putIfAbsent(d, () => []).add(tx);
+        }
+      }
+    }
+
+    final securityByUuid = {for (final s in client.securities) s.uuid: s};
+    final accountByUuid = {for (final a in client.accounts) a.uuid: a};
+
+    final sharesBySec = <String, double>{};
+    final cashByAcc = <String, double>{};
+
+    // State tracked across the whole history for heatmap + requested period
+    double cumulativeInvested = 0.0;
+    double ttwrorFactor = 1.0;
+    double prevWealth = 0.0;
+
+    final periodSeries = <DailyValuationPoint>[];
+    final dailyReturnsInPeriod = <double>[];
+    final irrCashFlows = <(DateTime, double)>[];
+
+    double startWealth = 0.0;
+    double netExternalFlowsInPeriod = 0.0;
+    double dividendsInPeriod = 0.0;
+    double interestInPeriod = 0.0;
+    double feesInPeriod = 0.0;
+    double taxesInPeriod = 0.0;
+
+    // Monthly & yearly TTWROR accumulators (over full history for rich heatmap!)
+    final monthlyFactor = <int, Map<int, double>>{};
+    final yearlyFactor = <int, double>{};
+
+    bool periodStarted = false;
+    double periodPeakFactor = 1.0;
+    double maxDrawdown = 0.0;
+
+    var cur = simStart;
+    while (!cur.isAfter(end)) {
+      double dayExternalFlow = 0.0;
+
+      // Apply account transactions for cur
+      final dayAccTxs = accTxByDay[cur];
+      if (dayAccTxs != null) {
+        for (final (acc, tx) in dayAccTxs) {
+          final signedNative = tx.type.isCredit ? tx.amount : -tx.amount;
+          cashByAcc[acc.uuid] = (cashByAcc[acc.uuid] ?? 0.0) + signedNative;
+
+          final baseAmt = client.convertCurrency(
+            tx.amount,
+            tx.currencyCode,
+            client.baseCurrency,
+            cur,
+          );
+          if (tx.type == AccountTransactionType.deposit) {
+            dayExternalFlow += baseAmt;
+          } else if (tx.type == AccountTransactionType.removal) {
+            dayExternalFlow -= baseAmt;
+          }
+
+          if (!cur.isBefore(start)) {
+            if (tx.type == AccountTransactionType.dividends) {
+              dividendsInPeriod += baseAmt;
+              taxesInPeriod += client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, cur);
+            } else if (tx.type == AccountTransactionType.interest) {
+              interestInPeriod += baseAmt;
+            } else if (tx.type == AccountTransactionType.interestCharge) {
+              interestInPeriod -= baseAmt;
+            } else if (tx.type == AccountTransactionType.fees) {
+              feesInPeriod += baseAmt;
+            } else if (tx.type == AccountTransactionType.feesRefund) {
+              feesInPeriod -= baseAmt;
+            } else if (tx.type == AccountTransactionType.taxes) {
+              taxesInPeriod += baseAmt;
+            } else if (tx.type == AccountTransactionType.taxRefund) {
+              taxesInPeriod -= baseAmt;
+            }
+          }
+        }
+      }
+
+      // Apply portfolio transactions for cur
+      final dayPortTxs = portTxByDay[cur];
+      if (dayPortTxs != null) {
+        for (final tx in dayPortTxs) {
+          final deltaShares = tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares;
+          sharesBySec[tx.securityUuid] = (sharesBySec[tx.securityUuid] ?? 0.0) + deltaShares;
+
+          final baseAmt = client.convertCurrency(
+            tx.amount,
+            tx.currencyCode,
+            client.baseCurrency,
+            cur,
+          );
+          // Inbound/outbound deliveries are external flows (they don't touch a cash account)
+          if (tx.type == PortfolioTransactionType.deliveryInbound) {
+            dayExternalFlow += baseAmt;
+          } else if (tx.type == PortfolioTransactionType.deliveryOutbound) {
+            dayExternalFlow -= baseAmt;
+          }
+
+          if (!cur.isBefore(start)) {
+            feesInPeriod += client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, cur);
+            taxesInPeriod += client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, cur);
+          }
+        }
+      }
+
+      cumulativeInvested += dayExternalFlow;
+
+      // Compute end-of-day valuation
+      double secVal = 0.0;
+      sharesBySec.forEach((secUuid, shares) {
+        if (shares.abs() > 1e-8) {
+          final sec = securityByUuid[secUuid];
+          if (sec != null) {
+            final nativeVal = shares * sec.getPriceOn(cur);
+            secVal += client.convertCurrency(nativeVal, sec.currencyCode, client.baseCurrency, cur);
+          }
+        }
+      });
+
+      double cashVal = 0.0;
+      cashByAcc.forEach((accUuid, bal) {
+        if (bal.abs() > 1e-6) {
+          final acc = accountByUuid[accUuid];
+          if (acc != null) {
+            cashVal += client.convertCurrency(bal, acc.currencyCode, client.baseCurrency, cur);
+          }
+        }
+      });
+
+      final totalWealth = secVal + cashVal;
+
+      // Compute daily TTWROR return (Modified Dietz / Portfolio Performance exact daily formula)
+      double dailyReturn = 0.0;
+      final denom = prevWealth + (dayExternalFlow > 0 ? dayExternalFlow : 0.0);
+      if (prevWealth > 1e-4) {
+        dailyReturn = (totalWealth - dayExternalFlow) / prevWealth - 1.0;
+      } else if (denom > 1e-4) {
+        dailyReturn = (totalWealth - dayExternalFlow) / denom;
+      }
+      // Guard against extreme division artifacts when portfolio empties completely
+      if (dailyReturn.isNaN || dailyReturn.isInfinite || dailyReturn < -0.99 || dailyReturn > 5.0) {
+        dailyReturn = 0.0;
+      }
+
+      // Accumulate global monthly & yearly heatmap factors
+      if (totalWealth > 1e-4 || prevWealth > 1e-4) {
+        final yMap = monthlyFactor.putIfAbsent(cur.year, () => {});
+        yMap[cur.month] = (yMap[cur.month] ?? 1.0) * (1.0 + dailyReturn);
+        yearlyFactor[cur.year] = (yearlyFactor[cur.year] ?? 1.0) * (1.0 + dailyReturn);
+      }
+
+      // Track requested reporting period
+      if (!cur.isBefore(start)) {
+        if (!periodStarted) {
+          periodStarted = true;
+          startWealth = prevWealth;
+          ttwrorFactor = 1.0;
+          periodPeakFactor = 1.0;
+          if (startWealth > 1e-4) {
+            irrCashFlows.add((cur.subtract(const Duration(days: 1)), -startWealth));
+          }
+        }
+
+        if (dayExternalFlow.abs() > 1e-6) {
+          netExternalFlowsInPeriod += dayExternalFlow;
+          irrCashFlows.add((cur, -dayExternalFlow));
+        }
+
+        ttwrorFactor *= (1.0 + dailyReturn);
+        dailyReturnsInPeriod.add(dailyReturn);
+
+        if (ttwrorFactor > periodPeakFactor) {
+          periodPeakFactor = ttwrorFactor;
+        } else if (periodPeakFactor > 0) {
+          final dd = (ttwrorFactor - periodPeakFactor) / periodPeakFactor;
+          if (dd < maxDrawdown) maxDrawdown = dd;
+        }
+
+        periodSeries.add(
+          DailyValuationPoint(
+            date: cur,
+            totalWealth: totalWealth,
+            securitiesValue: secVal,
+            cashValue: cashVal,
+            investedCapital: cumulativeInvested,
+            externalFlow: dayExternalFlow,
+            cumulativeTtwror: ttwrorFactor - 1.0,
+          ),
+        );
+      }
+
+      prevWealth = totalWealth;
+      cur = cur.add(const Duration(days: 1));
+    }
+
+    final endWealth = periodSeries.isNotEmpty ? periodSeries.last.totalWealth : 0.0;
+    if (endWealth > 1e-4) {
+      irrCashFlows.add((end, endWealth));
+    }
+
+    final ttwror = ttwrorFactor - 1.0;
+    final totalDays = max(1, end.difference(start).inDays);
+    final ttwrorAnnualized = (1.0 + ttwror) > 0
+        ? pow(1.0 + ttwror, 365.25 / totalDays).toDouble() - 1.0
+        : -1.0;
+
+    final irr = _solveIrr(irrCashFlows);
+    final volatility = _computeAnnualizedVolatility(dailyReturnsInPeriod);
+    final (sharpe, sortino) = _computeSharpeAndSortino(
+      dailyReturnsInPeriod,
+      annualizedReturn: ttwrorAnnualized,
+      annualizedVolatility: volatility,
+      riskFreeRate: 0.03,
+    );
+
+    final heatmap = <int, Map<int, double>>{};
+    monthlyFactor.forEach((year, months) {
+      heatmap[year] = months.map((m, factor) => MapEntry(m, factor - 1.0));
+    });
+    final yearlyReturns = yearlyFactor.map((y, f) => MapEntry(y, f - 1.0));
+
+    final absoluteGain = endWealth - startWealth - netExternalFlowsInPeriod;
+
+    return PerformanceReport(
+      startDate: start,
+      endDate: end,
+      startWealth: startWealth,
+      endWealth: endWealth,
+      netExternalFlows: netExternalFlowsInPeriod,
+      absoluteGain: absoluteGain,
+      ttwror: ttwror,
+      ttwrorAnnualized: ttwrorAnnualized,
+      irr: irr,
+      dividendsInPeriod: dividendsInPeriod,
+      interestInPeriod: interestInPeriod,
+      feesInPeriod: feesInPeriod,
+      taxesInPeriod: taxesInPeriod,
+      maxDrawdown: maxDrawdown,
+      volatilityAnnualized: volatility,
+      sharpeRatio: sharpe,
+      sortinoRatio: sortino,
+      series: periodSeries,
+      monthlyHeatmap: heatmap,
+      yearlyReturns: yearlyReturns,
+    );
+  }
+
+  /// Computes dividend & interest analytics across all accounts.
+  static DividendAnalytics computeDividends(
+    PortfolioClient client, {
+    DateTime? asOfDate,
+    StatementOfAssets? statement,
+  }) {
+    final end = _dayOnly(asOfDate ?? DateTime.now());
+    final ttmStart = DateTime(end.year - 1, end.month, end.day);
+    final stmt = statement ?? computeStatementOfAssets(client, asOfDate: end);
+
+    double totalAll = 0.0;
+    double ttm = 0.0;
+    double ytd = 0.0;
+    final byYear = <int, double>{};
+    final byYearMonth = <String, double>{};
+    final bySec = <String, double>{};
+
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (tx.date.isAfter(end.add(const Duration(days: 1)))) continue;
+        if (tx.type != AccountTransactionType.dividends &&
+            tx.type != AccountTransactionType.interest) {
+          continue;
+        }
+        final baseAmt = client.convertCurrency(
+          tx.amount,
+          tx.currencyCode,
+          client.baseCurrency,
+          tx.date,
+        );
+        totalAll += baseAmt;
+        if (!tx.date.isBefore(ttmStart)) ttm += baseAmt;
+        if (tx.date.year == end.year) ytd += baseAmt;
+
+        byYear[tx.date.year] = (byYear[tx.date.year] ?? 0.0) + baseAmt;
+        final ymKey = '${tx.date.year}-${tx.date.month.toString().padLeft(2, '0')}';
+        byYearMonth[ymKey] = (byYearMonth[ymKey] ?? 0.0) + baseAmt;
+
+        final secKey = tx.securityUuid ?? 'account:${acc.uuid}';
+        bySec[secKey] = (bySec[secKey] ?? 0.0) + baseAmt;
+      }
+    }
+
+    final yieldOnCost = stmt.totalCostBasisBase > 1e-6 ? ttm / stmt.totalCostBasisBase : 0.0;
+
+    return DividendAnalytics(
+      totalAllTime: totalAll,
+      trailing12Months: ttm,
+      currentYearTotal: ytd,
+      averageMonthlyTtm: ttm / 12.0,
+      yieldOnCost: yieldOnCost,
+      byYear: byYear,
+      byYearMonth: byYearMonth,
+      bySecurityUuid: bySec,
+    );
+  }
+
+  /// Computes recursive Taxonomy allocations & rebalancing amounts.
+  static TaxonomyReport computeTaxonomyReport(
+    PortfolioClient client,
+    Taxonomy taxonomy, {
+    StatementOfAssets? statement,
+  }) {
+    final stmt = statement ?? computeStatementOfAssets(client);
+    final secValMap = {for (final p in stmt.positions) p.security.uuid: p.marketValueBase};
+    final accValMap = {for (final a in stmt.cashAccounts) a.account.uuid: a.balanceBase};
+
+    double sumRawValue(Classification cls) {
+      double val = 0.0;
+      for (final a in cls.assignments) {
+        final baseVal = a.vehicleType == InvestmentVehicleType.account
+            ? (accValMap[a.vehicleUuid] ?? 0.0)
+            : (secValMap[a.vehicleUuid] ?? 0.0);
+        val += baseVal * a.weightRatio;
+      }
+      for (final c in cls.children) {
+        val += sumRawValue(c);
+      }
+      return val;
+    }
+
+    final totalAssigned = sumRawValue(taxonomy.root);
+    final totalBasis = totalAssigned > 1e-6 ? totalAssigned : stmt.totalWealthBase;
+
+    ClassificationReportNode buildNode(Classification cls, double parentTargetValue) {
+      final actual = sumRawValue(cls);
+      final targetWeight = cls.targetWeightRatio;
+      final targetValue = parentTargetValue * targetWeight;
+      final children = cls.children.map((c) => buildNode(c, targetValue)).toList()
+        ..sort((a, b) => a.classification.rank.compareTo(b.classification.rank));
+
+      return ClassificationReportNode(
+        classification: cls,
+        actualValueBase: actual,
+        actualWeightRatio: totalBasis > 1e-6 ? actual / totalBasis : 0.0,
+        targetWeightRatio: targetWeight,
+        targetValueBase: targetValue,
+        rebalanceDeltaBase: targetValue - actual,
+        children: children,
+      );
+    }
+
+    final rootNode = buildNode(taxonomy.root, totalBasis);
+    final unassigned = max(0.0, stmt.totalWealthBase - totalAssigned);
+
+    return TaxonomyReport(
+      taxonomy: taxonomy,
+      totalAssignedBase: totalAssigned,
+      unassignedBase: unassigned,
+      totalPortfolioBase: stmt.totalWealthBase,
+      root: rootNode,
+    );
+  }
+
+  /// Builds a unified, deduplicated chronological transaction feed (newest first).
+  static List<UnifiedTransaction> buildUnifiedTransactions(PortfolioClient client) {
+    final result = <UnifiedTransaction>[];
+    final linkedAccountTxUuids = <String>{};
+
+    // 1. Portfolio transactions first (and track linked account tx so Buy/Sell isn't duplicated)
+    for (final port in client.portfolios) {
+      for (final tx in port.transactions) {
+        Account? linkedAcc;
+        AccountTransaction? linkedAccTx;
+        if (tx.crossEntry?.type == CrossEntryType.buySell &&
+            tx.crossEntry?.accountTransactionUuid != null) {
+          linkedAccountTxUuids.add(tx.crossEntry!.accountTransactionUuid!);
+          linkedAcc = client.findAccountByUuid(tx.crossEntry!.accountUuid);
+          if (linkedAcc != null) {
+            for (final atx in linkedAcc.transactions) {
+              if (atx.uuid == tx.crossEntry!.accountTransactionUuid) {
+                linkedAccTx = atx;
+                break;
+              }
+            }
+          }
+        }
+        final sec = client.findSecurityByUuid(tx.securityUuid);
+        final baseAmt = client.convertCurrency(
+          tx.amount,
+          tx.currencyCode,
+          client.baseCurrency,
+          tx.date,
+        );
+        result.add(
+          UnifiedTransaction(
+            id: tx.uuid,
+            date: tx.date,
+            title: sec?.name ?? 'Titre inconnu',
+            typeLabelKey: tx.type.xmlName,
+            amountNative: tx.amount,
+            currencyCode: tx.currencyCode,
+            amountBase: baseAmt,
+            shares: tx.shares,
+            fees: tx.fees,
+            taxes: tx.taxes,
+            note: tx.note,
+            security: sec,
+            account: linkedAcc,
+            portfolio: port,
+            portfolioTx: tx,
+            accountTx: linkedAccTx,
+            isPositiveCashflow: !tx.type.isPurchaseOrInbound,
+          ),
+        );
+      }
+    }
+
+    // 2. Standalone account transactions
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (linkedAccountTxUuids.contains(tx.uuid)) continue;
+        final sec = client.findSecurityByUuid(tx.securityUuid);
+        final baseAmt = client.convertCurrency(
+          tx.amount,
+          tx.currencyCode,
+          client.baseCurrency,
+          tx.date,
+        );
+        result.add(
+          UnifiedTransaction(
+            id: tx.uuid,
+            date: tx.date,
+            title: sec != null ? sec.name : acc.name,
+            typeLabelKey: tx.type.xmlName,
+            amountNative: tx.amount,
+            currencyCode: tx.currencyCode,
+            amountBase: baseAmt,
+            shares: tx.shares,
+            fees: tx.fees,
+            taxes: tx.taxes,
+            note: tx.note,
+            security: sec,
+            account: acc,
+            accountTx: tx,
+            isPositiveCashflow: tx.type.isCredit,
+          ),
+        );
+      }
+    }
+
+    result.sort((a, b) => b.date.compareTo(a.date));
+    return result;
+  }
+
+  /// Solves annualized XIRR using Newton-Raphson with guaranteed Bisection fallback.
+  static double _solveIrr(List<(DateTime, double)> cashFlows) {
+    if (cashFlows.length < 2) return 0.0;
+    final hasPos = cashFlows.any((e) => e.$2 > 0);
+    final hasNeg = cashFlows.any((e) => e.$2 < 0);
+    if (!hasPos || !hasNeg) return 0.0;
+
+    final t0 = cashFlows.first.$1;
+    final times = cashFlows.map((e) => e.$1.difference(t0).inDays / 365.25).toList();
+    final amounts = cashFlows.map((e) => e.$2).toList();
+
+    if (times.last <= 1e-6) return 0.0;
+
+    double npv(double r) {
+      double sum = 0.0;
+      for (int i = 0; i < amounts.length; i++) {
+        sum += amounts[i] / pow(1.0 + r, times[i]);
+      }
+      return sum;
+    }
+
+    double dNpv(double r) {
+      double sum = 0.0;
+      for (int i = 0; i < amounts.length; i++) {
+        if (times[i] == 0) continue;
+        sum -= times[i] * amounts[i] / pow(1.0 + r, times[i] + 1.0);
+      }
+      return sum;
+    }
+
+    // 1. Newton-Raphson from r = 0.08
+    double r = 0.08;
+    for (int iter = 0; iter < 50; iter++) {
+      final f = npv(r);
+      if (f.abs() < 1e-6) return r;
+      final df = dNpv(r);
+      if (df.abs() < 1e-12) break;
+      final next = r - f / df;
+      if (next.isNaN || next.isInfinite || next <= -0.99 || next > 50.0) break;
+      if ((next - r).abs() < 1e-7) return next;
+      r = next;
+    }
+
+    // 2. Bisection fallback on [-0.95, 10.0]
+    double low = -0.95;
+    double high = 10.0;
+    double fLow = npv(low);
+    final fHigh = npv(high);
+    if (fLow * fHigh > 0) return 0.0;
+
+    for (int i = 0; i < 80; i++) {
+      final mid = (low + high) * 0.5;
+      final fMid = npv(mid);
+      if (fMid.abs() < 1e-6 || (high - low) < 1e-7) return mid;
+      if (fLow * fMid <= 0) {
+        high = mid;
+      } else {
+        low = mid;
+        fLow = fMid;
+      }
+    }
+    return (low + high) * 0.5;
+  }
+
+  static double _computeAnnualizedVolatility(List<double> dailyReturns) {
+    if (dailyReturns.length < 2) return 0.0;
+    final mean = dailyReturns.reduce((a, b) => a + b) / dailyReturns.length;
+    double variance = 0.0;
+    for (final r in dailyReturns) {
+      final diff = r - mean;
+      variance += diff * diff;
+    }
+    variance /= (dailyReturns.length - 1);
+    return sqrt(variance) * sqrt(252.0);
+  }
+
+  static (double, double) _computeSharpeAndSortino(
+    List<double> dailyReturns, {
+    required double annualizedReturn,
+    required double annualizedVolatility,
+    double riskFreeRate = 0.03,
+  }) {
+    if (dailyReturns.length < 5) return (0.0, 0.0);
+    final excess = annualizedReturn - riskFreeRate;
+    final sharpe = annualizedVolatility > 1e-6 ? excess / annualizedVolatility : 0.0;
+
+    final dailyRf = riskFreeRate / 252.0;
+    double downsideSqSum = 0.0;
+    for (final r in dailyReturns) {
+      final diff = r - dailyRf;
+      if (diff < 0) downsideSqSum += diff * diff;
+    }
+    final downsideDev = sqrt(downsideSqSum / dailyReturns.length) * sqrt(252.0);
+    final sortino = downsideDev > 1e-6 ? excess / downsideDev : 0.0;
+    return (sharpe, sortino);
+  }
+
+  /// Generates a normalized cumulative return series (matching [dates]) for either
+  /// a constant annualized benchmark (e.g. Livret A 3%, Inflation 2%) or a Security.
+  static List<double> computeBenchmarkCumulativeReturns({
+    required List<DateTime> dates,
+    Security? security,
+    double? constantAnnualRate,
+  }) {
+    if (dates.isEmpty) return const [];
+    final start = dates.first;
+    if (security != null) {
+      final basePrice = security.getPriceOn(start);
+      if (basePrice <= 1e-9) return List.filled(dates.length, 0.0);
+      return dates.map((d) => security.getPriceOn(d) / basePrice - 1.0).toList();
+    }
+    final rate = constantAnnualRate ?? 0.03;
+    return dates.map((d) {
+      final years = d.difference(start).inDays / 365.25;
+      return pow(1.0 + rate, years).toDouble() - 1.0;
+    }).toList();
+  }
+
+  /// Computes currency exposure (currencyCode -> value in baseCurrency).
+  static Map<String, double> computeCurrencyExposure(
+    PortfolioClient client, {
+    StatementOfAssets? statement,
+  }) {
+    final stmt = statement ?? computeStatementOfAssets(client);
+    final exposure = <String, double>{};
+    for (final p in stmt.positions) {
+      final c = p.security.currencyCode.toUpperCase();
+      exposure[c] = (exposure[c] ?? 0.0) + p.marketValueBase;
+    }
+    for (final a in stmt.cashAccounts) {
+      final c = a.account.currencyCode.toUpperCase();
+      exposure[c] = (exposure[c] ?? 0.0) + a.balanceBase;
+    }
+    return exposure;
+  }
+
+  /// Computes Pearson correlation matrix across top securities over the last year.
+  static ({List<Security> securities, List<List<double>> matrix}) computeCorrelationMatrix(
+    PortfolioClient client, {
+    StatementOfAssets? statement,
+    int maxAssets = 6,
+  }) {
+    final stmt = statement ?? computeStatementOfAssets(client);
+    final topSecs = stmt.positions
+        .map((p) => p.security)
+        .where((s) => s.prices.length >= 10)
+        .take(maxAssets)
+        .toList();
+    final n = topSecs.length;
+    if (n == 0) return (securities: const [], matrix: const []);
+
+    final now = DateTime.now();
+    final sampleDates = List<DateTime>.generate(
+      52,
+      (i) => _dayOnly(now.subtract(Duration(days: (51 - i) * 7))),
+    );
+
+    final returnsByAsset = <List<double>>[];
+    for (final sec in topSecs) {
+      final rets = <double>[];
+      for (int i = 1; i < sampleDates.length; i++) {
+        final p0 = sec.getPriceOn(sampleDates[i - 1]);
+        final p1 = sec.getPriceOn(sampleDates[i]);
+        rets.add(p0 > 1e-6 ? (p1 / p0 - 1.0) : 0.0);
+      }
+      returnsByAsset.add(rets);
+    }
+
+    double pearson(List<double> x, List<double> y) {
+      final m = x.length;
+      if (m < 2) return 0.0;
+      final mx = x.reduce((a, b) => a + b) / m;
+      final my = y.reduce((a, b) => a + b) / m;
+      double num = 0, dx = 0, dy = 0;
+      for (int i = 0; i < m; i++) {
+        final a = x[i] - mx;
+        final b = y[i] - my;
+        num += a * b;
+        dx += a * a;
+        dy += b * b;
+      }
+      final denom = sqrt(dx * dy);
+      return denom > 1e-9 ? (num / denom).clamp(-1.0, 1.0) : 0.0;
+    }
+
+    final matrix = List.generate(
+      n,
+      (i) => List.generate(
+        n,
+        (j) => i == j ? 1.0 : pearson(returnsByAsset[i], returnsByAsset[j]),
+      ),
+    );
+    return (securities: topSecs, matrix: matrix);
+  }
+
+  /// Computes cumulative fees & taxes grouped by year.
+  static ({Map<int, double> feesByYear, Map<int, double> taxesByYear, double totalFees, double totalTaxes})
+      computeFeesAndTaxesByYear(PortfolioClient client) {
+    final feesByYear = <int, double>{};
+    final taxesByYear = <int, double>{};
+    double totalFees = 0.0;
+    double totalTaxes = 0.0;
+
+    for (final p in client.portfolios) {
+      for (final tx in p.transactions) {
+        final f = client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, tx.date);
+        final t = client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, tx.date);
+        if (f > 0) {
+          feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + f;
+          totalFees += f;
+        }
+        if (t > 0) {
+          taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + t;
+          totalTaxes += t;
+        }
+      }
+    }
+
+    for (final a in client.accounts) {
+      for (final tx in a.transactions) {
+        final amt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, tx.date);
+        final uFee = client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, tx.date);
+        final uTax = client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, tx.date);
+        if (uFee > 0) {
+          feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + uFee;
+          totalFees += uFee;
+        }
+        if (uTax > 0) {
+          taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + uTax;
+          totalTaxes += uTax;
+        }
+        if (tx.type == AccountTransactionType.fees) {
+          feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + amt;
+          totalFees += amt;
+        } else if (tx.type == AccountTransactionType.taxes) {
+          taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + amt;
+          totalTaxes += amt;
+        }
+      }
+    }
+
+    return (
+      feesByYear: feesByYear,
+      taxesByYear: taxesByYear,
+      totalFees: totalFees,
+      totalTaxes: totalTaxes,
+    );
+  }
+
+  static DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
+}
