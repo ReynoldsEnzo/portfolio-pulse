@@ -42,7 +42,7 @@ class GitHubUpdateService {
   static const String currentVersion = '1.6.0';
   static const String repoOwner = String.fromEnvironment(
     'GITHUB_REPO_OWNER',
-    defaultValue: 'reynoldsenzobeta-dotcom',
+    defaultValue: 'ReynoldsEnzo',
   );
   static const String repoName = String.fromEnvironment(
     'GITHUB_REPO_NAME',
