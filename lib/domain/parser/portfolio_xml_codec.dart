@@ -199,33 +199,47 @@ class PortfolioXmlCodec {
       baseCurrency: baseCurrency,
     );
 
-    // Maps from XmlElement identity -> domain UUIDs so XStream references resolve cleanly
+    // Build global ID lookup map for XStream ID_REFERENCES mode (id="42" -> XmlElement)
+    final idMap = <String, XmlElement>{};
+    for (final node in doc.descendants.whereType<XmlElement>()) {
+      final id = node.getAttribute('id');
+      if (id != null && id.isNotEmpty) {
+        idMap[id] = node;
+      }
+    }
+
+    // Maps from resolved XmlElement identity -> domain UUIDs
     final securityElementToUuid = <XmlElement, String>{};
     final accountElementToUuid = <XmlElement, String>{};
     final portfolioElementToUuid = <XmlElement, String>{};
     final accountTxElementToUuid = <XmlElement, String>{};
     final portfolioTxElementToUuid = <XmlElement, String>{};
 
-    // 1. Parse Securities
+    // 1. Parse Securities (resolving references on both <security> and <latest>)
     final securitiesEl = root.getElement('securities');
     if (securitiesEl != null) {
-      for (final secEl in securitiesEl.childElements.where((e) => e.name.local == 'security')) {
-        final sec = _parseSecurity(secEl);
+      for (final rawSecEl in securitiesEl.childElements.where((e) => e.name.local == 'security')) {
+        final secEl = _resolveXStreamRef(rawSecEl, idMap);
+        if (secEl == null) continue;
+        final sec = _parseSecurity(secEl, idMap);
         client.securities.add(sec);
         securityElementToUuid[secEl] = sec.uuid;
+        securityElementToUuid[rawSecEl] = sec.uuid;
       }
     }
 
     // 2. Parse Watchlists
     final watchlistsEl = root.getElement('watchlists');
     if (watchlistsEl != null) {
-      for (final wlEl in watchlistsEl.childElements.where((e) => e.name.local == 'watchlist')) {
+      for (final rawWlEl in watchlistsEl.childElements.where((e) => e.name.local == 'watchlist')) {
+        final wlEl = _resolveXStreamRef(rawWlEl, idMap);
+        if (wlEl == null) continue;
         final name = _childText(wlEl, 'name') ?? 'Watchlist';
         final secUuids = <String>[];
         final wlSecs = wlEl.getElement('securities');
         if (wlSecs != null) {
           for (final secRef in wlSecs.childElements.where((e) => e.name.local == 'security')) {
-            final resolved = _resolveXStreamRef(secRef);
+            final resolved = _resolveXStreamRef(secRef, idMap);
             final uuid = resolved != null ? securityElementToUuid[resolved] : null;
             if (uuid != null) secUuids.add(uuid);
           }
@@ -234,11 +248,17 @@ class PortfolioXmlCodec {
       }
     }
 
-    // 3. First pass on Accounts & Portfolios to register element->UUID mappings
+    // 3. First pass on Accounts & Portfolios: ALWAYS resolve XStream references on
+    // <account>, <account-transaction>, <portfolio>, and <portfolio-transaction>!
+    // (In real PP Desktop XML, <accounts> comes before <portfolios>, so BuySell
+    // crossEntries serialize <portfolio> inline inside <accounts> and <portfolios>
+    // contains `<portfolio reference="../../accounts/.../crossEntry/portfolio"/>`!)
     final accountsEl = root.getElement('accounts');
-    final rawAccounts = <(XmlElement, Account)>[];
+    final rawAccountTxs = <(XmlElement, AccountTransaction)>[];
     if (accountsEl != null) {
-      for (final accEl in accountsEl.childElements.where((e) => e.name.local == 'account')) {
+      for (final rawAccEl in accountsEl.childElements.where((e) => e.name.local == 'account')) {
+        final accEl = _resolveXStreamRef(rawAccEl, idMap);
+        if (accEl == null) continue;
         final acc = Account(
           uuid: _childText(accEl, 'uuid'),
           name: _childText(accEl, 'name') ?? 'Account',
@@ -249,28 +269,37 @@ class PortfolioXmlCodec {
         );
         client.accounts.add(acc);
         accountElementToUuid[accEl] = acc.uuid;
-        rawAccounts.add((accEl, acc));
+        accountElementToUuid[rawAccEl] = acc.uuid;
 
         final txsEl = accEl.getElement('transactions');
         if (txsEl != null) {
-          for (final txEl
+          for (final rawTxEl
               in txsEl.childElements.where((e) => e.name.local == 'account-transaction')) {
-            final tx = _parseAccountTransactionBase(txEl, baseCurrency, securityElementToUuid);
+            final txEl = _resolveXStreamRef(rawTxEl, idMap);
+            if (txEl == null) continue;
+            final tx =
+                _parseAccountTransactionBase(txEl, baseCurrency, securityElementToUuid, idMap);
             acc.transactions.add(tx);
             accountTxElementToUuid[txEl] = tx.uuid;
+            accountTxElementToUuid[rawTxEl] = tx.uuid;
+            rawAccountTxs.add((txEl, tx));
           }
         }
       }
     }
 
     final portfoliosEl = root.getElement('portfolios');
-    final rawPortfolios = <(XmlElement, Portfolio)>[];
+    final rawPortfolioTxs = <(XmlElement, PortfolioTransaction)>[];
     if (portfoliosEl != null) {
-      for (final portEl in portfoliosEl.childElements.where((e) => e.name.local == 'portfolio')) {
+      for (final rawPortEl
+          in portfoliosEl.childElements.where((e) => e.name.local == 'portfolio')) {
+        final portEl = _resolveXStreamRef(rawPortEl, idMap);
+        if (portEl == null) continue;
+
         String? refAccountUuid;
         final refAccEl = portEl.getElement('referenceAccount');
         if (refAccEl != null) {
-          final resolved = _resolveXStreamRef(refAccEl);
+          final resolved = _resolveXStreamRef(refAccEl, idMap);
           if (resolved != null) refAccountUuid = accountElementToUuid[resolved];
         }
         final port = Portfolio(
@@ -283,16 +312,21 @@ class PortfolioXmlCodec {
         );
         client.portfolios.add(port);
         portfolioElementToUuid[portEl] = port.uuid;
-        rawPortfolios.add((portEl, port));
+        portfolioElementToUuid[rawPortEl] = port.uuid;
 
         final txsEl = portEl.getElement('transactions');
         if (txsEl != null) {
-          for (final txEl
+          for (final rawTxEl
               in txsEl.childElements.where((e) => e.name.local == 'portfolio-transaction')) {
-            final tx = _parsePortfolioTransactionBase(txEl, baseCurrency, securityElementToUuid);
+            final txEl = _resolveXStreamRef(rawTxEl, idMap);
+            if (txEl == null) continue;
+            final tx =
+                _parsePortfolioTransactionBase(txEl, baseCurrency, securityElementToUuid, idMap);
             if (tx != null) {
               port.transactions.add(tx);
               portfolioTxElementToUuid[txEl] = tx.uuid;
+              portfolioTxElementToUuid[rawTxEl] = tx.uuid;
+              rawPortfolioTxs.add((txEl, tx));
             }
           }
         }
@@ -300,72 +334,55 @@ class PortfolioXmlCodec {
     }
 
     // 4. Second pass: resolve crossEntries on all Account & Portfolio transactions
-    for (final (accEl, acc) in rawAccounts) {
-      final txsEl = accEl.getElement('transactions');
-      if (txsEl == null) continue;
-      final txEls =
-          txsEl.childElements.where((e) => e.name.local == 'account-transaction').toList();
-      for (int i = 0; i < txEls.length && i < acc.transactions.length; i++) {
-        final crossEl = txEls[i].getElement('crossEntry');
-        if (crossEl != null) {
-          acc.transactions[i].crossEntry = _parseCrossEntry(
-            crossEl,
-            accountElementToUuid,
-            portfolioElementToUuid,
-            accountTxElementToUuid,
-            portfolioTxElementToUuid,
-          );
-        }
+    for (final (txEl, tx) in rawAccountTxs) {
+      final crossEl = txEl.getElement('crossEntry');
+      if (crossEl != null) {
+        tx.crossEntry = _parseCrossEntry(
+          crossEl,
+          accountElementToUuid,
+          portfolioElementToUuid,
+          accountTxElementToUuid,
+          portfolioTxElementToUuid,
+          idMap,
+        );
       }
     }
-    for (final (portEl, port) in rawPortfolios) {
-      final txsEl = portEl.getElement('transactions');
-      if (txsEl == null) continue;
-      final txEls =
-          txsEl.childElements.where((e) => e.name.local == 'portfolio-transaction').toList();
-      int txIdx = 0;
-      for (final txEl in txEls) {
-        final secEl = txEl.getElement('security');
-        final resolvedSec = secEl != null ? _resolveXStreamRef(secEl) : null;
-        if (resolvedSec == null || !securityElementToUuid.containsKey(resolvedSec)) {
-          continue;
-        }
-        if (txIdx < port.transactions.length) {
-          final crossEl = txEl.getElement('crossEntry');
-          if (crossEl != null) {
-            port.transactions[txIdx].crossEntry = _parseCrossEntry(
-              crossEl,
-              accountElementToUuid,
-              portfolioElementToUuid,
-              accountTxElementToUuid,
-              portfolioTxElementToUuid,
-            );
-          }
-        }
-        txIdx++;
+    for (final (txEl, tx) in rawPortfolioTxs) {
+      final crossEl = txEl.getElement('crossEntry');
+      if (crossEl != null) {
+        tx.crossEntry = _parseCrossEntry(
+          crossEl,
+          accountElementToUuid,
+          portfolioElementToUuid,
+          accountTxElementToUuid,
+          portfolioTxElementToUuid,
+          idMap,
+        );
       }
     }
 
     // 5. Parse Investment Plans
     final plansEl = root.getElement('plans');
     if (plansEl != null) {
-      for (final planEl in plansEl.childElements.where((e) => e.name.local == 'plan')) {
+      for (final rawPlanEl in plansEl.childElements.where((e) => e.name.local == 'plan')) {
+        final planEl = _resolveXStreamRef(rawPlanEl, idMap);
+        if (planEl == null) continue;
         String? secUuid;
         final secEl = planEl.getElement('security');
         if (secEl != null) {
-          final resolved = _resolveXStreamRef(secEl);
+          final resolved = _resolveXStreamRef(secEl, idMap);
           if (resolved != null) secUuid = securityElementToUuid[resolved];
         }
         String? portUuid;
         final portEl = planEl.getElement('portfolio');
         if (portEl != null) {
-          final resolved = _resolveXStreamRef(portEl);
+          final resolved = _resolveXStreamRef(portEl, idMap);
           if (resolved != null) portUuid = portfolioElementToUuid[resolved];
         }
         String? accUuid;
         final accEl = planEl.getElement('account');
         if (accEl != null) {
-          final resolved = _resolveXStreamRef(accEl);
+          final resolved = _resolveXStreamRef(accEl, idMap);
           if (resolved != null) accUuid = accountElementToUuid[resolved];
         }
 
@@ -373,7 +390,7 @@ class PortfolioXmlCodec {
         final txsEl = planEl.getElement('transactions');
         if (txsEl != null) {
           for (final refEl in txsEl.childElements) {
-            final resolved = _resolveXStreamRef(refEl);
+            final resolved = _resolveXStreamRef(refEl, idMap);
             if (resolved != null) {
               final id = portfolioTxElementToUuid[resolved] ?? accountTxElementToUuid[resolved];
               if (id != null) txUuids.add(id);
@@ -403,8 +420,11 @@ class PortfolioXmlCodec {
     // 6. Parse Taxonomies
     final taxonomiesEl = root.getElement('taxonomies');
     if (taxonomiesEl != null) {
-      for (final taxEl in taxonomiesEl.childElements.where((e) => e.name.local == 'taxonomy')) {
-        final rootEl = taxEl.getElement('root');
+      for (final rawTaxEl in taxonomiesEl.childElements.where((e) => e.name.local == 'taxonomy')) {
+        final taxEl = _resolveXStreamRef(rawTaxEl, idMap);
+        if (taxEl == null) continue;
+        final rawRootEl = taxEl.getElement('root');
+        final rootEl = rawRootEl != null ? _resolveXStreamRef(rawRootEl, idMap) : null;
         if (rootEl == null) continue;
         final dims = <String>[];
         final dimsEl = taxEl.getElement('dimensions');
@@ -423,6 +443,7 @@ class PortfolioXmlCodec {
               rootEl,
               securityElementToUuid,
               accountElementToUuid,
+              idMap,
             ),
           ),
         );
@@ -478,11 +499,13 @@ class PortfolioXmlCodec {
     return client;
   }
 
-  static Security _parseSecurity(XmlElement secEl) {
+  static Security _parseSecurity(XmlElement secEl, Map<String, XmlElement> idMap) {
     final prices = <SecurityPrice>[];
     final pricesEl = secEl.getElement('prices');
     if (pricesEl != null) {
-      for (final pEl in pricesEl.childElements.where((e) => e.name.local == 'price')) {
+      for (final rawPEl in pricesEl.childElements.where((e) => e.name.local == 'price')) {
+        final pEl = _resolveXStreamRef(rawPEl, idMap);
+        if (pEl == null) continue;
         final date = _parseDate(pEl.getAttribute('t'));
         final val = int.tryParse(pEl.getAttribute('v') ?? '');
         if (date != null && val != null) {
@@ -493,7 +516,8 @@ class PortfolioXmlCodec {
     }
 
     LatestSecurityPrice? latest;
-    final latestEl = secEl.getElement('latest');
+    final rawLatestEl = secEl.getElement('latest');
+    final latestEl = rawLatestEl != null ? _resolveXStreamRef(rawLatestEl, idMap) : null;
     if (latestEl != null) {
       final date = _parseDate(latestEl.getAttribute('t'));
       final val = int.tryParse(latestEl.getAttribute('v') ?? '');
@@ -558,11 +582,12 @@ class PortfolioXmlCodec {
     XmlElement txEl,
     String defaultCurrency,
     Map<XmlElement, String> securityElementToUuid,
+    Map<String, XmlElement> idMap,
   ) {
     String? secUuid;
     final secEl = txEl.getElement('security');
     if (secEl != null) {
-      final resolved = _resolveXStreamRef(secEl);
+      final resolved = _resolveXStreamRef(secEl, idMap);
       if (resolved != null) secUuid = securityElementToUuid[resolved];
     }
 
@@ -585,11 +610,12 @@ class PortfolioXmlCodec {
     XmlElement txEl,
     String defaultCurrency,
     Map<XmlElement, String> securityElementToUuid,
+    Map<String, XmlElement> idMap,
   ) {
     String? secUuid;
     final secEl = txEl.getElement('security');
     if (secEl != null) {
-      final resolved = _resolveXStreamRef(secEl);
+      final resolved = _resolveXStreamRef(secEl, idMap);
       if (resolved != null) secUuid = securityElementToUuid[resolved];
     }
     if (secUuid == null) return null;
@@ -645,14 +671,15 @@ class PortfolioXmlCodec {
     Map<XmlElement, String> portfolioMap,
     Map<XmlElement, String> accountTxMap,
     Map<XmlElement, String> portfolioTxMap,
+    Map<String, XmlElement> idMap,
   ) {
-    final resolved = _resolveXStreamRef(crossEl);
+    final resolved = _resolveXStreamRef(crossEl, idMap);
     if (resolved == null) return null;
     final cls = (resolved.getAttribute('class') ?? crossEl.getAttribute('class') ?? '').toLowerCase();
 
     String? lookup(XmlElement? el, Map<XmlElement, String> map) {
       if (el == null) return null;
-      final r = _resolveXStreamRef(el);
+      final r = _resolveXStreamRef(el, idMap);
       return r != null ? map[r] : null;
     }
 
@@ -689,12 +716,16 @@ class PortfolioXmlCodec {
     XmlElement el,
     Map<XmlElement, String> securityMap,
     Map<XmlElement, String> accountMap,
+    Map<String, XmlElement> idMap,
   ) {
     final children = <Classification>[];
     final childrenEl = el.getElement('children');
     if (childrenEl != null) {
-      for (final cEl in childrenEl.childElements.where((e) => e.name.local == 'classification')) {
-        children.add(_parseClassification(cEl, securityMap, accountMap));
+      for (final rawCEl in childrenEl.childElements.where((e) => e.name.local == 'classification')) {
+        final cEl = _resolveXStreamRef(rawCEl, idMap);
+        if (cEl != null) {
+          children.add(_parseClassification(cEl, securityMap, accountMap, idMap));
+        }
       }
     }
 
@@ -705,7 +736,7 @@ class PortfolioXmlCodec {
         final ivEl = aEl.getElement('investmentVehicle');
         if (ivEl == null) continue;
         final cls = (ivEl.getAttribute('class') ?? 'security').toLowerCase();
-        final resolved = _resolveXStreamRef(ivEl);
+        final resolved = _resolveXStreamRef(ivEl, idMap);
         if (resolved == null) continue;
 
         final vehicleType =
@@ -737,14 +768,40 @@ class PortfolioXmlCodec {
     );
   }
 
-  /// Resolves XStream relative XPath `reference="..."` attributes (including chained refs).
-  static XmlElement? _resolveXStreamRef(XmlElement node, [int depth = 0]) {
-    if (depth > 8) return null;
+  /// Resolves ALL XStream reference styles:
+  /// - `ID_REFERENCES`: `reference="42"` -> looks up element with `id="42"`
+  /// - `XPATH_RELATIVE_REFERENCES`: `reference="../../accounts/.../portfolio"`
+  /// - `XPATH_ABSOLUTE_REFERENCES`: `reference="/client/securities/security[2]"`
+  /// Follows chained references recursively.
+  static XmlElement? _resolveXStreamRef(
+    XmlElement node,
+    Map<String, XmlElement> idMap, [
+    int depth = 0,
+  ]) {
+    if (depth > 12) return null;
     final ref = node.getAttribute('reference');
     if (ref == null || ref.isEmpty) return node;
 
+    // 1. Direct ID_REFERENCES lookup
+    if (idMap.containsKey(ref)) {
+      final target = idMap[ref]!;
+      return target.getAttribute('reference') != null
+          ? _resolveXStreamRef(target, idMap, depth + 1)
+          : target;
+    }
+
+    // 2. XPath absolute or relative resolution
     XmlElement? current = node;
-    for (final segment in ref.split('/')) {
+    var segments = ref.split('/');
+    if (ref.startsWith('/')) {
+      current = node.document?.rootElement;
+      segments = segments.where((s) => s.isNotEmpty).toList();
+      if (segments.isNotEmpty && current != null && segments.first == current.name.local) {
+        segments = segments.sublist(1);
+      }
+    }
+
+    for (final segment in segments) {
       if (segment.isEmpty || segment == '.') continue;
       if (segment == '..') {
         current = current?.parentElement;
@@ -773,7 +830,7 @@ class PortfolioXmlCodec {
     }
 
     if (current != null && current.getAttribute('reference') != null) {
-      return _resolveXStreamRef(current, depth + 1);
+      return _resolveXStreamRef(current, idMap, depth + 1);
     }
     return current;
   }

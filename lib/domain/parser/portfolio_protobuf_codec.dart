@@ -541,7 +541,7 @@ class PortfolioProtobufCodec {
 
   static void _decodeAndAttachTransaction(PortfolioClient client, Uint8List bytes) {
     final r = _ProtoReader(bytes);
-    String? uuid, accUuid, portUuid, otherAccUuid, otherUuid, curr, note, secUuid, source;
+    String? uuid, accUuid, portUuid, otherAccUuid, otherPortUuid, otherUuid, curr, note, secUuid, source;
     int typeInt = 0, amount = 0, shares = 0;
     DateTime date = DateTime.now();
     DateTime? updatedAt;
@@ -562,6 +562,8 @@ class PortfolioProtobufCodec {
           portUuid = r.readString();
         case 5:
           otherAccUuid = r.readString();
+        case 6:
+          otherPortUuid = r.readString();
         case 7:
           otherUuid = r.readString();
         case 9:
@@ -589,15 +591,16 @@ class PortfolioProtobufCodec {
 
     final currencyCode = curr ?? client.baseCurrency;
 
-    // Portfolio transactions (0..4)
-    if (typeInt <= 3 && portUuid != null && secUuid != null) {
+    // Portfolio transactions (0..4, including SECURITY_TRANSFER = 4)
+    if (typeInt <= 4 && portUuid != null && secUuid != null) {
       final port = client.findPortfolioByUuid(portUuid);
       if (port == null) return;
       final pType = switch (typeInt) {
         0 => PortfolioTransactionType.buy,
         1 => PortfolioTransactionType.sell,
         2 => PortfolioTransactionType.deliveryInbound,
-        _ => PortfolioTransactionType.deliveryOutbound,
+        3 => PortfolioTransactionType.deliveryOutbound,
+        _ => PortfolioTransactionType.transferOut,
       };
       final pTx = PortfolioTransaction(
         uuid: uuid,
@@ -612,7 +615,33 @@ class PortfolioProtobufCodec {
         units: units,
         updatedAt: updatedAt,
       );
-      if ((typeInt == 0 || typeInt == 1) && accUuid != null) {
+      if (typeInt == 4 && otherPortUuid != null) {
+        final targetPort = client.findPortfolioByUuid(otherPortUuid);
+        if (targetPort != null) {
+          final inTx = PortfolioTransaction(
+            uuid: otherUuid,
+            date: date,
+            currencyCode: currencyCode,
+            amountRaw: amount,
+            sharesRaw: shares,
+            type: PortfolioTransactionType.transferIn,
+            securityUuid: secUuid,
+            note: note,
+            source: source,
+            updatedAt: updatedAt,
+          );
+          final cross = CrossEntryRef(
+            type: CrossEntryType.portfolioTransfer,
+            portfolioFromUuid: port.uuid,
+            portfolioFromTxUuid: pTx.uuid,
+            portfolioToUuid: targetPort.uuid,
+            portfolioToTxUuid: inTx.uuid,
+          );
+          pTx.crossEntry = cross;
+          inTx.crossEntry = cross;
+          targetPort.transactions.add(inTx);
+        }
+      } else if ((typeInt == 0 || typeInt == 1) && accUuid != null) {
         final acc = client.findAccountByUuid(accUuid);
         if (acc != null) {
           final aTx = AccountTransaction(

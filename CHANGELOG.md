@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.1 — Correctif majeur lecture des portefeuilles titres (PEA / CTO)
+
+### Corrections
+- **Lecture complète des portefeuilles d'investissement (PEA, CTO, Crypto)** sur les vrais fichiers Portfolio Performance Desktop :
+  - Résolution des éléments `<portfolio reference="..."/>`, `<account reference="..."/>`, `<account-transaction reference="..."/>`, `<portfolio-transaction reference="..."/>` et `<latest reference="..."/>` lorsqu'XStream sérialise le portefeuille en imbriqué à l'intérieur d'un `<crossEntry class="buysell">` dans `<accounts>`.
+  - Support natif du mode **XStream `ID_REFERENCES`** (`id="12"` ↔ `reference="12"`) et des références XPath absolues en plus des références XPath relatives.
+  - Support des transferts de titres (`SECURITY_TRANSFER`) dans le décodeur binaire Protobuf `PPPBV1`.
+- Ajout de tests automatisés sur les fichiers XML officiels de Portfolio Performance Desktop (`kommer.xml`, `client69.xml`, `client_with_id_references.xml`, `client_with_relative_references.xml`).
+
+---
+
 ## v1.1.0 — Sécurité Niveau PC & Fonctions Avancées
 
 ### Sécurité & Durcissement (Parité & Au-delà de Portfolio Performance PC)
