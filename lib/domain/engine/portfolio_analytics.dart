@@ -585,23 +585,23 @@ class PortfolioAnalyticsEngine {
     final firstActivity = getFirstActivityDate(client, start);
     final simStart = firstActivity.isBefore(start) ? firstActivity : start;
 
-    // Index all transactions by day for O(N + D) incremental daily replay!
-    final accTxByDay = <DateTime, List<(Account, AccountTransaction)>>{};
+    // Index all transactions by integer YYYYMMDD day key (100% immune to DST timezone shifts!)
+    final accTxByDay = <int, List<(Account, AccountTransaction)>>{};
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
         final d = _dayOnly(tx.date);
         if (!d.isAfter(end)) {
-          accTxByDay.putIfAbsent(d, () => []).add((acc, tx));
+          accTxByDay.putIfAbsent(_dayKey(d), () => []).add((acc, tx));
         }
       }
     }
 
-    final portTxByDay = <DateTime, List<PortfolioTransaction>>{};
+    final portTxByDay = <int, List<PortfolioTransaction>>{};
     for (final port in client.portfolios) {
       for (final tx in port.transactions) {
         final d = _dayOnly(tx.date);
         if (!d.isAfter(end)) {
-          portTxByDay.putIfAbsent(d, () => []).add(tx);
+          portTxByDay.putIfAbsent(_dayKey(d), () => []).add(tx);
         }
       }
     }
@@ -639,9 +639,10 @@ class PortfolioAnalyticsEngine {
     var cur = simStart;
     while (!cur.isAfter(end)) {
       double dayExternalFlow = 0.0;
+      final curKey = _dayKey(cur);
 
       // Apply account transactions for cur
-      final dayAccTxs = accTxByDay[cur];
+      final dayAccTxs = accTxByDay[curKey];
       if (dayAccTxs != null) {
         for (final (acc, tx) in dayAccTxs) {
           final signedNative = tx.type.isCredit ? tx.amount : -tx.amount;
@@ -681,7 +682,7 @@ class PortfolioAnalyticsEngine {
       }
 
       // Apply portfolio transactions for cur
-      final dayPortTxs = portTxByDay[cur];
+      final dayPortTxs = portTxByDay[curKey];
       if (dayPortTxs != null) {
         for (final tx in dayPortTxs) {
           final deltaShares = tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares;
@@ -761,7 +762,7 @@ class PortfolioAnalyticsEngine {
           ttwrorFactor = 1.0;
           periodPeakFactor = 1.0;
           if (startWealth > 1e-4) {
-            irrCashFlows.add((cur.subtract(const Duration(days: 1)), -startWealth));
+            irrCashFlows.add((DateTime(cur.year, cur.month, cur.day - 1), -startWealth));
           }
         }
 
@@ -794,7 +795,8 @@ class PortfolioAnalyticsEngine {
       }
 
       prevWealth = totalWealth;
-      cur = cur.add(const Duration(days: 1));
+      // Calendar-day increment (NEVER Duration(days: 1) which shifts by +1h on DST spring forward!)
+      cur = DateTime(cur.year, cur.month, cur.day + 1);
     }
 
     final endWealth = periodSeries.isNotEmpty ? periodSeries.last.totalWealth : 0.0;
@@ -866,9 +868,10 @@ class PortfolioAnalyticsEngine {
     final byYearMonth = <String, double>{};
     final bySec = <String, double>{};
 
+    final endExclusive = DateTime(end.year, end.month, end.day + 1);
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
-        if (tx.date.isAfter(end.add(const Duration(days: 1)))) continue;
+        if (!tx.date.isBefore(endExclusive)) continue;
         if (tx.type != AccountTransactionType.dividends &&
             tx.type != AccountTransactionType.interest) {
           continue;
@@ -1304,4 +1307,5 @@ class PortfolioAnalyticsEngine {
   }
 
   static DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
+  static int _dayKey(DateTime dt) => dt.year * 10000 + dt.month * 100 + dt.day;
 }

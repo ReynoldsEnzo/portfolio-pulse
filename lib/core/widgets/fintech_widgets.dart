@@ -341,9 +341,15 @@ class InteractivePortfolioChart extends StatelessWidget {
             bottomTitles: AxisTitles(
               sideTitles: SideTitles(
                 showTitles: true,
-                interval: max(1, (pts.length / 4).floorToDouble()),
+                reservedSize: 24,
+                interval: max(1, ((pts.length - 1) / 4).ceilToDouble()),
                 getTitlesWidget: (val, meta) {
                   final idx = val.round().clamp(0, pts.length - 1);
+                  final step = max(1, ((pts.length - 1) / 4).ceil());
+                  // Prevent rightmost label overlapping the previous tick
+                  if (idx == pts.length - 1 && (pts.length - 1) % step < (step * 0.55)) {
+                    return const SizedBox.shrink();
+                  }
                   final d = pts[idx].date;
                   return Padding(
                     padding: const EdgeInsets.only(top: 6),

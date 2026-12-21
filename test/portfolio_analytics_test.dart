@@ -130,5 +130,50 @@ void main() {
       final sumWeights = tax.root.children.fold(0.0, (s, n) => s + n.actualWeightRatio);
       expect(sumWeights, closeTo(1.0, 1e-3));
     });
+
+    test('remains 100% accurate across Daylight Saving Time transitions (Spring & Fall)', () {
+      final client = PortfolioClient(baseCurrency: 'EUR');
+      final acc = Account(name: 'Cash', currencyCode: 'EUR');
+      // Before DST spring forward (2026-03-29 in Europe/Paris)
+      acc.transactions.add(AccountTransaction(
+        date: DateTime(2025, 12, 23),
+        currencyCode: 'EUR',
+        amountRaw: PpScale.doubleToAmount(1000.0),
+        type: AccountTransactionType.deposit,
+      ));
+      // During DST summer time (April & September)
+      acc.transactions.add(AccountTransaction(
+        date: DateTime(2026, 4, 7),
+        currencyCode: 'EUR',
+        amountRaw: PpScale.doubleToAmount(4400.0),
+        type: AccountTransactionType.deposit,
+      ));
+      acc.transactions.add(AccountTransaction(
+        date: DateTime(2026, 9, 20),
+        currencyCode: 'EUR',
+        amountRaw: PpScale.doubleToAmount(1000.0),
+        type: AccountTransactionType.deposit,
+      ));
+      // After DST fall back (December)
+      acc.transactions.add(AccountTransaction(
+        date: DateTime(2026, 12, 15),
+        currencyCode: 'EUR',
+        amountRaw: PpScale.doubleToAmount(600.0),
+        type: AccountTransactionType.deposit,
+      ));
+      client.accounts.add(acc);
+
+      final end = DateTime(2026, 12, 21);
+      final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: end);
+      final perf = PortfolioAnalyticsEngine.computePerformance(
+        client,
+        startDate: DateTime(2025, 12, 23),
+        endDate: end,
+      );
+
+      expect(stmt.totalWealthBase, closeTo(7000.0, 1e-2));
+      expect(perf.endWealth, closeTo(stmt.totalWealthBase, 1e-2));
+      expect(perf.netExternalFlows, closeTo(7000.0, 1e-2));
+    });
   });
 }

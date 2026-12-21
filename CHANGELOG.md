@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.3 — Correctif critique du graphique de patrimoine (changement d'heure DST)
+
+### Corrections
+- **Courbe d'évolution du patrimoine & TTWROR/TRI** : correction d'un bug lié au changement d'heure d'été (DST) où `DateTime.add(Duration(days: 1))` décalait la boucle journalière d'1 heure entre fin mars et fin octobre, ignorant les dépôts/achats d'été sur le graphique (remplacé par une arithmétique calendaire `DateTime(y, m, d + 1)` + clés entières `YYYYMMDD`).
+- **Axe des dates du graphique** : suppression du chevauchement des deux dernières dates tout à droite (`11/26` / `12/26`).
+
+---
+
 ## v1.1.2 — Correctif sélection des fichiers `.portfolio` sur Android
 
 ### Corrections
