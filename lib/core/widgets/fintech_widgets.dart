@@ -259,7 +259,8 @@ class KpiMetricTile extends StatelessWidget {
 }
 
 /// Interactive Fintech line chart for Wealth vs Invested Capital or Cumulative TTWROR %.
-class InteractivePortfolioChart extends StatelessWidget {
+/// Supports 1-finger scrubbing tooltip AND 2-finger date-range comparison!
+class InteractivePortfolioChart extends StatefulWidget {
   final List<DailyValuationPoint> series;
   final String baseCurrency;
   final bool discreet;
@@ -281,6 +282,13 @@ class InteractivePortfolioChart extends StatelessWidget {
     this.height = 220,
   });
 
+  @override
+  State<InteractivePortfolioChart> createState() => _InteractivePortfolioChartState();
+}
+
+class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
+  final Map<int, Offset> _activePointers = {};
+
   List<DailyValuationPoint> _downsample(List<DailyValuationPoint> raw, int maxPoints) {
     if (raw.length <= maxPoints) return raw;
     final step = (raw.length - 1) / (maxPoints - 1);
@@ -289,15 +297,15 @@ class InteractivePortfolioChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (series.length < 2) {
+    if (widget.series.length < 2) {
       return SizedBox(
-        height: height,
+        height: widget.height,
         child: const Center(child: Text('Pas assez de données pour afficher le graphique')),
       );
     }
 
-    final pts = _downsample(series, 90);
-    final isPositive = percentageMode
+    final pts = _downsample(widget.series, 90);
+    final isPositive = widget.percentageMode
         ? pts.last.cumulativeTtwror >= 0
         : (pts.last.totalWealth - pts.first.totalWealth) >= 0;
     final lineColor = isPositive ? AppColors.gain : AppColors.loss;
@@ -308,17 +316,17 @@ class InteractivePortfolioChart extends StatelessWidget {
     double minY = double.infinity;
     double maxY = double.negativeInfinity;
 
-    final hasBench = percentageMode &&
-        benchmarkCumulativeReturns != null &&
-        benchmarkCumulativeReturns!.length == series.length;
+    final hasBench = widget.percentageMode &&
+        widget.benchmarkCumulativeReturns != null &&
+        widget.benchmarkCumulativeReturns!.length == widget.series.length;
 
     for (int i = 0; i < pts.length; i++) {
-      final y = percentageMode ? pts[i].cumulativeTtwror * 100.0 : pts[i].totalWealth;
+      final y = widget.percentageMode ? pts[i].cumulativeTtwror * 100.0 : pts[i].totalWealth;
       primarySpots.add(FlSpot(i.toDouble(), y));
       minY = min(minY, y);
       maxY = max(maxY, y);
 
-      if (!percentageMode && showInvestedLine) {
+      if (!widget.percentageMode && widget.showInvestedLine) {
         final inv = pts[i].investedCapital;
         investedSpots.add(FlSpot(i.toDouble(), inv));
         minY = min(minY, inv);
@@ -326,10 +334,12 @@ class InteractivePortfolioChart extends StatelessWidget {
       }
 
       if (hasBench) {
-        final origIdx = series.length <= 90
+        final origIdx = widget.series.length <= 90
             ? i
-            : ((i * (series.length - 1)) / (pts.length - 1)).round().clamp(0, series.length - 1);
-        final by = benchmarkCumulativeReturns![origIdx] * 100.0;
+            : ((i * (widget.series.length - 1)) / (pts.length - 1))
+                .round()
+                .clamp(0, widget.series.length - 1);
+        final by = widget.benchmarkCumulativeReturns![origIdx] * 100.0;
         benchmarkSpots.add(FlSpot(i.toDouble(), by));
         minY = min(minY, by);
         maxY = max(maxY, by);
@@ -338,169 +348,278 @@ class InteractivePortfolioChart extends StatelessWidget {
 
     final pad = max(1.0, (maxY - minY) * 0.12);
     final theme = Theme.of(context);
+    const leftAxisWidth = 56.0;
+    const bottomAxisHeight = 24.0;
+    final isComparing = _activePointers.length >= 2;
 
     return SizedBox(
-      height: height,
-      child: LineChart(
-        LineChartData(
-          minY: minY - pad,
-          maxY: maxY + pad,
-          gridData: FlGridData(
-            show: true,
-            drawVerticalLine: false,
-            horizontalInterval: max(1.0, (maxY - minY) / 4),
-            getDrawingHorizontalLine: (_) => FlLine(
-              color: theme.colorScheme.outline.withValues(alpha: 0.35),
-              strokeWidth: 1,
-            ),
-          ),
-          borderData: FlBorderData(show: false),
-          titlesData: FlTitlesData(
-            topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            leftTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 56,
-                getTitlesWidget: (val, meta) {
-                  if (val == meta.min || val == meta.max) return const SizedBox.shrink();
-                  final text = percentageMode
-                      ? '${val.toStringAsFixed(0)}%'
-                      : AppFormatters.compactCurrency(
-                          val,
-                          currencyCode: baseCurrency,
-                          discreet: discreet,
-                        );
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: Text(
-                      text,
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: theme.textTheme.bodySmall?.color,
+      height: widget.height,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final plotWidth = max(1.0, constraints.maxWidth - leftAxisWidth);
+          int? idx1;
+          int? idx2;
+          double? x1;
+          double? x2;
+
+          if (isComparing) {
+            final xs = _activePointers.values
+                .map((o) => (o.dx - leftAxisWidth).clamp(0.0, plotWidth))
+                .toList()
+              ..sort();
+            x1 = leftAxisWidth + xs.first;
+            x2 = leftAxisWidth + xs.last;
+            idx1 = ((xs.first / plotWidth) * (pts.length - 1)).round().clamp(0, pts.length - 1);
+            idx2 = ((xs.last / plotWidth) * (pts.length - 1)).round().clamp(0, pts.length - 1);
+          }
+
+          Widget? compareBanner;
+          if (idx1 != null && idx2 != null) {
+            final p1 = pts[idx1];
+            final p2 = pts[idx2];
+            final wealthDelta = p2.totalWealth - p1.totalWealth;
+            final ttwrorRel = (1.0 + p1.cumulativeTtwror).abs() > 1e-6
+                ? ((1.0 + p2.cumulativeTtwror) / (1.0 + p1.cumulativeTtwror)) - 1.0
+                : (p2.cumulativeTtwror - p1.cumulativeTtwror);
+            final deltaPositive = widget.percentageMode ? ttwrorRel >= 0 : wealthDelta >= 0;
+            final deltaColor = deltaPositive ? AppColors.gain : AppColors.loss;
+
+            final metricText = widget.percentageMode
+                ? 'TTWROR ${AppFormatters.percent(ttwrorRel)}'
+                : '${AppFormatters.currency(wealthDelta, currencyCode: widget.baseCurrency, discreet: widget.discreet, signed: true)} (${AppFormatters.percent(ttwrorRel)})';
+
+            compareBanner = Positioned(
+              top: 0,
+              left: leftAxisWidth,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface.withValues(alpha: 0.96),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: deltaColor.withValues(alpha: 0.7)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.2),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
                       ),
+                    ],
+                  ),
+                  child: Text(
+                    '${AppFormatters.dateShort(p1.date)} → ${AppFormatters.dateShort(p2.date)} : $metricText',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: deltaColor,
                     ),
-                  );
-                },
-              ),
-            ),
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 24,
-                interval: max(1, ((pts.length - 1) / 4).ceilToDouble()),
-                getTitlesWidget: (val, meta) {
-                  final idx = val.round().clamp(0, pts.length - 1);
-                  final step = max(1, ((pts.length - 1) / 4).ceil());
-                  // Prevent rightmost label overlapping the previous tick
-                  if (idx == pts.length - 1 && (pts.length - 1) % step < (step * 0.55)) {
-                    return const SizedBox.shrink();
-                  }
-                  final d = pts[idx].date;
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      '${d.month.toString().padLeft(2, '0')}/${d.year.toString().substring(2)}',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: theme.textTheme.bodySmall?.color,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-          lineTouchData: LineTouchData(
-            handleBuiltInTouches: true,
-            touchTooltipData: LineTouchTooltipData(
-              getTooltipColor: (_) => theme.colorScheme.surface,
-              tooltipBorder: BorderSide(color: theme.colorScheme.outline),
-              tooltipRoundedRadius: 12,
-              getTooltipItems: (touchedSpots) {
-                return touchedSpots.map((spot) {
-                  final idx = spot.x.round().clamp(0, pts.length - 1);
-                  final pt = pts[idx];
-                  if (spot.barIndex == 0) {
-                    final valStr = percentageMode
-                        ? AppFormatters.percent(pt.cumulativeTtwror)
-                        : AppFormatters.currency(
-                            pt.totalWealth,
-                            currencyCode: baseCurrency,
-                            discreet: discreet,
-                          );
-                    return LineTooltipItem(
-                      '${AppFormatters.dateShort(pt.date)}\n$valStr',
-                      TextStyle(
-                        color: lineColor,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    );
-                  } else if (hasBench) {
-                    return LineTooltipItem(
-                      '${benchmarkLabel ?? 'Benchmark'} : ${AppFormatters.percent(spot.y / 100.0)}',
-                      const TextStyle(
-                        color: AppColors.warning,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 11,
-                      ),
-                    );
-                  } else {
-                    return LineTooltipItem(
-                      'Investi : ${AppFormatters.currency(pt.investedCapital, currencyCode: baseCurrency, discreet: discreet)}',
-                      TextStyle(
-                        color: AppColors.primaryLight,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 11,
-                      ),
-                    );
-                  }
-                }).toList();
-              },
-            ),
-          ),
-          lineBarsData: [
-            LineChartBarData(
-              spots: primarySpots,
-              isCurved: true,
-              curveSmoothness: 0.2,
-              color: lineColor,
-              barWidth: 2.6,
-              dotData: const FlDotData(show: false),
-              belowBarData: BarAreaData(
-                show: true,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    lineColor.withValues(alpha: 0.28),
-                    lineColor.withValues(alpha: 0.0),
-                  ],
+                  ),
                 ),
               ),
+            );
+          }
+
+          return Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (e) => setState(() => _activePointers[e.pointer] = e.localPosition),
+            onPointerMove: (e) {
+              if (_activePointers.containsKey(e.pointer)) {
+                setState(() => _activePointers[e.pointer] = e.localPosition);
+              }
+            },
+            onPointerUp: (e) => setState(() => _activePointers.remove(e.pointer)),
+            onPointerCancel: (e) => setState(() => _activePointers.remove(e.pointer)),
+            child: Stack(
+              children: [
+                if (x1 != null && x2 != null) ...[
+                  Positioned(
+                    left: x1,
+                    width: max(2.0, x2 - x1),
+                    top: 0,
+                    bottom: bottomAxisHeight,
+                    child: IgnorePointer(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.14),
+                          border: const Border.symmetric(
+                            vertical: BorderSide(color: AppColors.primaryLight, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                LineChart(
+                  LineChartData(
+                    minY: minY - pad,
+                    maxY: maxY + pad,
+                    gridData: FlGridData(
+                      show: true,
+                      drawVerticalLine: false,
+                      horizontalInterval: max(1.0, (maxY - minY) / 4),
+                      getDrawingHorizontalLine: (_) => FlLine(
+                        color: theme.colorScheme.outline.withValues(alpha: 0.35),
+                        strokeWidth: 1,
+                      ),
+                    ),
+                    borderData: FlBorderData(show: false),
+                    titlesData: FlTitlesData(
+                      topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                      rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                      leftTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: leftAxisWidth,
+                          getTitlesWidget: (val, meta) {
+                            if (val == meta.min || val == meta.max) return const SizedBox.shrink();
+                            final text = widget.percentageMode
+                                ? '${val.toStringAsFixed(0)}%'
+                                : AppFormatters.compactCurrency(
+                                    val,
+                                    currencyCode: widget.baseCurrency,
+                                    discreet: widget.discreet,
+                                  );
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: Text(
+                                text,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: theme.textTheme.bodySmall?.color,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: bottomAxisHeight,
+                          interval: max(1, ((pts.length - 1) / 4).ceilToDouble()),
+                          getTitlesWidget: (val, meta) {
+                            final idx = val.round().clamp(0, pts.length - 1);
+                            final step = max(1, ((pts.length - 1) / 4).ceil());
+                            if (idx == pts.length - 1 && (pts.length - 1) % step < (step * 0.55)) {
+                              return const SizedBox.shrink();
+                            }
+                            final d = pts[idx].date;
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text(
+                                '${d.month.toString().padLeft(2, '0')}/${d.year.toString().substring(2)}',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: theme.textTheme.bodySmall?.color,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    lineTouchData: LineTouchData(
+                      enabled: !isComparing,
+                      handleBuiltInTouches: !isComparing,
+                      touchTooltipData: LineTouchTooltipData(
+                        getTooltipColor: (_) => theme.colorScheme.surface,
+                        tooltipBorder: BorderSide(color: theme.colorScheme.outline),
+                        tooltipRoundedRadius: 12,
+                        getTooltipItems: (touchedSpots) {
+                          return touchedSpots.map((spot) {
+                            final idx = spot.x.round().clamp(0, pts.length - 1);
+                            final pt = pts[idx];
+                            if (spot.barIndex == 0) {
+                              final valStr = widget.percentageMode
+                                  ? AppFormatters.percent(pt.cumulativeTtwror)
+                                  : AppFormatters.currency(
+                                      pt.totalWealth,
+                                      currencyCode: widget.baseCurrency,
+                                      discreet: widget.discreet,
+                                    );
+                              return LineTooltipItem(
+                                '${AppFormatters.dateShort(pt.date)}\n$valStr',
+                                TextStyle(
+                                  color: lineColor,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                              );
+                            } else if (hasBench) {
+                              return LineTooltipItem(
+                                '${widget.benchmarkLabel ?? 'Benchmark'} : ${AppFormatters.percent(spot.y / 100.0)}',
+                                const TextStyle(
+                                  color: AppColors.warning,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 11,
+                                ),
+                              );
+                            } else {
+                              return LineTooltipItem(
+                                'Investi : ${AppFormatters.currency(pt.investedCapital, currencyCode: widget.baseCurrency, discreet: widget.discreet)}',
+                                const TextStyle(
+                                  color: AppColors.primaryLight,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 11,
+                                ),
+                              );
+                            }
+                          }).toList();
+                        },
+                      ),
+                    ),
+                    lineBarsData: [
+                      LineChartBarData(
+                        spots: primarySpots,
+                        isCurved: true,
+                        curveSmoothness: 0.2,
+                        color: lineColor,
+                        barWidth: 2.6,
+                        dotData: const FlDotData(show: false),
+                        belowBarData: BarAreaData(
+                          show: true,
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              lineColor.withValues(alpha: 0.28),
+                              lineColor.withValues(alpha: 0.0),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (!widget.percentageMode &&
+                          widget.showInvestedLine &&
+                          investedSpots.isNotEmpty)
+                        LineChartBarData(
+                          spots: investedSpots,
+                          isCurved: false,
+                          color: AppColors.primaryLight.withValues(alpha: 0.75),
+                          barWidth: 1.8,
+                          dashArray: [6, 4],
+                          dotData: const FlDotData(show: false),
+                        ),
+                      if (hasBench && benchmarkSpots.isNotEmpty)
+                        LineChartBarData(
+                          spots: benchmarkSpots,
+                          isCurved: true,
+                          curveSmoothness: 0.2,
+                          color: AppColors.warning,
+                          barWidth: 2.0,
+                          dashArray: [5, 4],
+                          dotData: const FlDotData(show: false),
+                        ),
+                    ],
+                  ),
+                ),
+                ?compareBanner,
+              ],
             ),
-            if (!percentageMode && showInvestedLine && investedSpots.isNotEmpty)
-              LineChartBarData(
-                spots: investedSpots,
-                isCurved: false,
-                color: AppColors.primaryLight.withValues(alpha: 0.75),
-                barWidth: 1.8,
-                dashArray: [6, 4],
-                dotData: const FlDotData(show: false),
-              ),
-            if (hasBench && benchmarkSpots.isNotEmpty)
-              LineChartBarData(
-                spots: benchmarkSpots,
-                isCurved: true,
-                curveSmoothness: 0.2,
-                color: AppColors.warning,
-                barWidth: 2.0,
-                dashArray: [5, 4],
-                dotData: const FlDotData(show: false),
-              ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

@@ -23,6 +23,7 @@ class SettingsAndSyncScreen extends ConsumerStatefulWidget {
 class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
   String? _driveUserEmail;
   String? _webDavUrl;
+  List<File> _snapshots = const [];
   bool _isCheckingUpdate = false;
   bool _isDownloadingUpdate = false;
   double _updateProgress = 0.0;
@@ -35,6 +36,12 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     final drive = ref.read(driveSyncServiceProvider);
     _driveUserEmail = drive.currentUser?.email;
     _loadWebDavStatus();
+    _loadSnapshots();
+  }
+
+  Future<void> _loadSnapshots() async {
+    final snaps = await ref.read(portfolioProvider.notifier).listSnapshotsForActive();
+    if (mounted) setState(() => _snapshots = snaps);
   }
 
   Future<void> _loadWebDavStatus() async {
@@ -325,6 +332,17 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                     ],
                   ],
                 ),
+                const Divider(height: 22),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-synchro au lancement'),
+                  subtitle: const Text(
+                    'Vérifie automatiquement si le fichier Drive (PC) a changé à l\'ouverture',
+                  ),
+                  value: settings.autoSyncDriveOnLaunch,
+                  onChanged: (v) =>
+                      ref.read(appSettingsProvider.notifier).setAutoSyncDriveOnLaunch(v),
+                ),
               ],
             ),
           ),
@@ -469,6 +487,60 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
 
           const SizedBox(height: 20),
 
+          // 4b. Local Snapshots & 1-Tap Restore
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Snapshots locaux (${_snapshots.length}/5)', style: theme.textTheme.titleLarge),
+              TextButton.icon(
+                onPressed: () async {
+                  await ref.read(portfolioProvider.notifier).createManualSnapshot();
+                  await _loadSnapshots();
+                  _snack('Snapshot local créé.');
+                },
+                icon: const Icon(Icons.save_alt_rounded, size: 18),
+                label: const Text('Sauvegarder'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          FintechCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: _snapshots.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'Les 5 dernières versions de ton fichier .portfolio sont archivées automatiquement avant chaque modification.',
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (int i = 0; i < _snapshots.length; i++) ...[
+                        if (i > 0) const Divider(indent: 16, endIndent: 16),
+                        Builder(builder: (_) {
+                          final snap = _snapshots[i];
+                          final stat = snap.statSync();
+                          final kb = (stat.size / 1024).toStringAsFixed(1);
+                          final mod = stat.modified;
+                          final label =
+                              '${mod.day.toString().padLeft(2, '0')}/${mod.month.toString().padLeft(2, '0')}/${mod.year} à ${mod.hour.toString().padLeft(2, '0')}:${mod.minute.toString().padLeft(2, '0')}';
+                          return ListTile(
+                            leading: const Icon(Icons.history_rounded, color: AppColors.primaryLight),
+                            title: Text('Snapshot du $label'),
+                            subtitle: Text('$kb Ko'),
+                            trailing: OutlinedButton(
+                              onPressed: () => _confirmRestoreSnapshot(snap, label),
+                              child: const Text('Restaurer'),
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
+                  ),
+          ),
+
+          const SizedBox(height: 20),
+
           // 5. Security, Appearance & Language
           Text('Sécurité, Apparence & Langue', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
@@ -530,9 +602,37 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Mode discret'),
-                  subtitle: const Text('Masque les montants financiers sur les écrans'),
+                  subtitle: const Text('Masque les montants en € (les % restent visibles)'),
                   value: settings.discreetMode,
                   onChanged: (_) => ref.read(appSettingsProvider.notifier).toggleDiscreetMode(),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mode discret au démarrage'),
+                  subtitle: const Text('Démarre toujours l\'application avec les € masqués'),
+                  value: settings.discreetOnLaunch,
+                  onChanged: (v) =>
+                      ref.read(appSettingsProvider.notifier).setDiscreetOnLaunch(v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Secouer pour masquer / afficher'),
+                  subtitle: const Text('Secouez le téléphone pour basculer le mode discret'),
+                  value: settings.shakeToToggleDiscreet,
+                  onChanged: (v) =>
+                      ref.read(appSettingsProvider.notifier).setShakeToToggleDiscreet(v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Widget Android discret (% uniquement)'),
+                  subtitle: const Text('Affiche la courbe sparkline et le % sans le montant en €'),
+                  value: settings.widgetDiscreetMode,
+                  onChanged: (v) async {
+                    await ref.read(appSettingsProvider.notifier).setWidgetDiscreetMode(v);
+                    await ref.read(portfolioProvider.notifier).refreshHomeWidgetNow(
+                          overrideDiscreet: v,
+                        );
+                  },
                 ),
                 const Divider(),
                 const SizedBox(height: 8),
@@ -1096,5 +1196,30 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _confirmRestoreSnapshot(File snap, String label) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restaurer ce snapshot ?'),
+        content: Text(
+          'Votre portefeuille actuel sera sauvegardé automatiquement avant de restaurer la version du $label.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restaurer')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await ref.read(portfolioProvider.notifier).restoreSnapshot(snap);
+        await _loadSnapshots();
+        _snack('Snapshot du $label restauré avec succès.');
+      } catch (e) {
+        _snack('Impossible de restaurer : $e');
+      }
+    }
   }
 }

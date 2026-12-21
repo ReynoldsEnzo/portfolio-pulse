@@ -322,11 +322,51 @@ class PortfolioStorageRepository {
     return files;
   }
 
-  Future<void> _createBackup(String entryId, File source) async {
+  /// Creates an explicit local snapshot backup of [entry] (same rotating pool of 5).
+  Future<File?> createManualBackup(PortfolioFileEntry entry) async {
+    final target = File(entry.localPath);
+    if (!await target.exists()) return null;
+    return _createBackup(entry.id, target);
+  }
+
+  /// Restores [backupFile] onto [entry.localPath] after safely backing up the current file first.
+  Future<(PortfolioFileEntry, DecodedPortfolio)> restoreBackup(
+    PortfolioFileEntry entry,
+    File backupFile, {
+    String? password,
+  }) async {
+    final backupBytes = await backupFile.readAsBytes();
+    // Validate backup decodes cleanly before touching active file
+    final decoded = PortfolioXmlCodec.decodeBytes(backupBytes, password: password);
+
+    final targetFile = File(entry.localPath);
+    if (await targetFile.exists()) {
+      await _createBackup(entry.id, targetFile);
+    }
+
+    final tmpFile = File('${entry.localPath}.tmp');
+    await tmpFile.writeAsBytes(backupBytes, flush: true);
+    await tmpFile.rename(entry.localPath);
+
+    final updated = entry.copyWith(
+      format: decoded.format,
+      lastModifiedLocal: DateTime.now(),
+      hasUnsyncedChanges: true,
+    );
+    final entries = await listEntries();
+    final idx = entries.indexWhere((e) => e.id == entry.id);
+    if (idx >= 0) {
+      entries[idx] = updated;
+      await saveEntries(entries);
+    }
+    return (updated, decoded);
+  }
+
+  Future<File> _createBackup(String entryId, File source) async {
     final bDir = await _backupsDir();
     final ts = DateTime.now().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
     final backupPath = p.join(bDir.path, '${entryId}_$ts.bak');
-    await source.copy(backupPath);
+    final copied = await source.copy(backupPath);
 
     // Rotate old backups
     final existing = await listBackupsFor(entryId);
@@ -335,5 +375,6 @@ class PortfolioStorageRepository {
         if (await old.exists()) await old.delete();
       }
     }
+    return copied;
   }
 }

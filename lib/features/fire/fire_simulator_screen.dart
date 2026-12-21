@@ -1,0 +1,498 @@
+import 'dart:math';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../core/formatting/formatters.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/fintech_widgets.dart';
+import '../../domain/engine/portfolio_analytics.dart';
+import '../../state/portfolio_providers.dart';
+
+class FireSimulatorScreen extends ConsumerStatefulWidget {
+  const FireSimulatorScreen({super.key});
+
+  @override
+  ConsumerState<FireSimulatorScreen> createState() => _FireSimulatorScreenState();
+}
+
+class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
+  bool _initialized = false;
+  double _initialCapital = 10000;
+  double _monthlySavings = 400;
+  double _expectedReturnPct = 7.0;
+  int _horizonYears = 20;
+  double _targetMonthlyIncome = 2000;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = ref.watch(filteredClientProvider);
+    final stmt = ref.watch(statementOfAssetsProvider);
+    final perf = ref.watch(performanceReportProvider);
+    final discreet = ref.watch(appSettingsProvider).discreetMode;
+
+    if (client == null || stmt == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    if (!_initialized) {
+      _initialized = true;
+      _initialCapital = stmt.totalWealthBase.clamp(0.0, 5000000.0);
+      final estMonthly = PortfolioAnalyticsEngine.estimateAverageMonthlySavings(client);
+      _monthlySavings = estMonthly > 10 ? (estMonthly / 10).round() * 10.0 : 300.0;
+      if (perf != null && perf.ttwrorAnnualized > 0.01 && perf.ttwrorAnnualized < 0.18) {
+        _expectedReturnPct = (perf.ttwrorAnnualized * 100 * 2).round() / 2.0;
+      }
+    }
+
+    final curr = stmt.baseCurrency;
+    final theme = Theme.of(context);
+    final report = PortfolioAnalyticsEngine.computeFireProjection(
+      currentWealth: _initialCapital,
+      monthlyContribution: _monthlySavings,
+      expectedAnnualReturn: _expectedReturnPct / 100.0,
+      horizonYears: _horizonYears,
+      targetMonthlyPassiveIncome: _targetMonthlyIncome,
+    );
+
+    final finalPt = report.points.last;
+    final totalGainMed = finalPt.medianWealth - finalPt.investedCapital;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Simulateur FIRE & Intérêts composés')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+        children: [
+          // KPI Summary
+          Row(
+            children: [
+              Expanded(
+                child: KpiMetricTile(
+                  label: 'Projection dans $_horizonYears ans',
+                  value: AppFormatters.compactCurrency(
+                    finalPt.medianWealth,
+                    currencyCode: curr,
+                    discreet: discreet,
+                  ),
+                  valueColor: AppColors.gain,
+                  subtitle:
+                      'Intérêts : +${AppFormatters.compactCurrency(totalGainMed, currencyCode: curr, discreet: discreet)}',
+                  icon: Icons.auto_graph_rounded,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: KpiMetricTile(
+                  label: 'Revenu passif (4 %)',
+                  value:
+                      '${AppFormatters.currency(report.finalMedianMonthlyPassive, currencyCode: curr, discreet: discreet)}/m',
+                  valueColor: AppColors.primaryLight,
+                  subtitle: report.fireYearMedian != null
+                      ? 'FIRE atteint en ${report.fireYearMedian}'
+                      : 'Cible : ${AppFormatters.compactCurrency(report.fireTargetCapital, currencyCode: curr, discreet: discreet)}',
+                  icon: Icons.local_fire_department_rounded,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // 3-Scenario Chart Card
+          FintechCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Trajectoires (3 scénarios)', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    _LegendDot(
+                      color: AppColors.gain,
+                      label: 'Optimiste (${(report.optimisticRate * 100).toStringAsFixed(1)} %)',
+                    ),
+                    _LegendDot(
+                      color: AppColors.primaryLight,
+                      label: 'Médian (${(report.medianRate * 100).toStringAsFixed(1)} %)',
+                    ),
+                    _LegendDot(
+                      color: AppColors.warning,
+                      label: 'Prudent (${(report.pessimisticRate * 100).toStringAsFixed(1)} %)',
+                    ),
+                    const _LegendDot(color: Colors.grey, label: 'Versé'),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                _FireChart(
+                  report: report,
+                  baseCurrency: curr,
+                  discreet: discreet,
+                ),
+                const SizedBox(height: 12),
+                // Scenario comparison strip
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ScenarioPill(
+                        label: 'Prudent',
+                        value: AppFormatters.compactCurrency(
+                          finalPt.pessimisticWealth,
+                          currencyCode: curr,
+                          discreet: discreet,
+                        ),
+                        fireYear: report.fireYearPessimistic,
+                        color: AppColors.warning,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _ScenarioPill(
+                        label: 'Médian',
+                        value: AppFormatters.compactCurrency(
+                          finalPt.medianWealth,
+                          currencyCode: curr,
+                          discreet: discreet,
+                        ),
+                        fireYear: report.fireYearMedian,
+                        color: AppColors.primaryLight,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _ScenarioPill(
+                        label: 'Optimiste',
+                        value: AppFormatters.compactCurrency(
+                          finalPt.optimisticWealth,
+                          currencyCode: curr,
+                          discreet: discreet,
+                        ),
+                        fireYear: report.fireYearOptimistic,
+                        color: AppColors.gain,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Interactive Sliders
+          FintechCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Paramètres de simulation', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 10),
+                _SliderRow(
+                  label: 'Patrimoine de départ',
+                  valueLabel: AppFormatters.currency(
+                    _initialCapital,
+                    currencyCode: curr,
+                    discreet: discreet,
+                  ),
+                  value: _initialCapital.clamp(0, max(100000, stmt.totalWealthBase * 2)),
+                  min: 0,
+                  max: max(100000, (stmt.totalWealthBase * 2 / 1000).ceil() * 1000.0),
+                  divisions: 100,
+                  onChanged: (v) => setState(() => _initialCapital = (v / 100).round() * 100.0),
+                ),
+                _SliderRow(
+                  label: 'Épargne mensuelle (DCA)',
+                  valueLabel:
+                      '${AppFormatters.currency(_monthlySavings, currencyCode: curr, discreet: discreet)}/mois',
+                  value: _monthlySavings.clamp(0, 5000),
+                  min: 0,
+                  max: 5000,
+                  divisions: 100,
+                  onChanged: (v) => setState(() => _monthlySavings = (v / 50).round() * 50.0),
+                ),
+                _SliderRow(
+                  label: 'Rendement annuel espéré',
+                  valueLabel: '${_expectedReturnPct.toStringAsFixed(1)} % / an',
+                  value: _expectedReturnPct.clamp(1.0, 15.0),
+                  min: 1.0,
+                  max: 15.0,
+                  divisions: 28,
+                  onChanged: (v) => setState(() => _expectedReturnPct = (v * 2).round() / 2.0),
+                ),
+                _SliderRow(
+                  label: 'Horizon de placement',
+                  valueLabel: '$_horizonYears ans',
+                  value: _horizonYears.toDouble(),
+                  min: 5,
+                  max: 40,
+                  divisions: 35,
+                  onChanged: (v) => setState(() => _horizonYears = v.round()),
+                ),
+                _SliderRow(
+                  label: 'Objectif FIRE (revenu passif / mois)',
+                  valueLabel:
+                      '${AppFormatters.currency(_targetMonthlyIncome, currencyCode: curr, discreet: discreet)}/mois',
+                  value: _targetMonthlyIncome.clamp(500, 10000),
+                  min: 500,
+                  max: 10000,
+                  divisions: 95,
+                  onChanged: (v) =>
+                      setState(() => _targetMonthlyIncome = (v / 100).round() * 100.0),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FireChart extends StatelessWidget {
+  final FireProjectionReport report;
+  final String baseCurrency;
+  final bool discreet;
+
+  const _FireChart({
+    required this.report,
+    required this.baseCurrency,
+    required this.discreet,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pts = report.points;
+    if (pts.length < 2) return const SizedBox(height: 180);
+    final theme = Theme.of(context);
+
+    final maxY = max(
+      pts.last.optimisticWealth,
+      report.fireTargetCapital > 0 && report.fireTargetCapital < pts.last.optimisticWealth * 1.4
+          ? report.fireTargetCapital
+          : 0.0,
+    );
+
+    return SizedBox(
+      height: 220,
+      child: LineChart(
+        LineChartData(
+          minY: 0,
+          maxY: max(1000.0, maxY * 1.1),
+          gridData: FlGridData(
+            show: true,
+            drawVerticalLine: false,
+            getDrawingHorizontalLine: (_) => FlLine(
+              color: theme.colorScheme.outline.withValues(alpha: 0.3),
+              strokeWidth: 1,
+            ),
+          ),
+          borderData: FlBorderData(show: false),
+          extraLinesData: ExtraLinesData(
+            horizontalLines: [
+              if (report.fireTargetCapital > 0 && report.fireTargetCapital <= maxY * 1.08)
+                HorizontalLine(
+                  y: report.fireTargetCapital,
+                  color: const Color(0xFFEC4899),
+                  strokeWidth: 1.4,
+                  dashArray: [6, 4],
+                  label: HorizontalLineLabel(
+                    show: true,
+                    alignment: Alignment.topRight,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFEC4899),
+                    ),
+                    labelResolver: (_) => 'Cible FIRE',
+                  ),
+                ),
+            ],
+          ),
+          titlesData: FlTitlesData(
+            topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            leftTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 56,
+                getTitlesWidget: (v, meta) {
+                  if (v == meta.max) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Text(
+                      AppFormatters.compactCurrency(v, currencyCode: baseCurrency, discreet: discreet),
+                      style: TextStyle(fontSize: 10, color: theme.textTheme.bodySmall?.color),
+                    ),
+                  );
+                },
+              ),
+            ),
+            bottomTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 22,
+                interval: max(1, (pts.length / 4).ceilToDouble()),
+                getTitlesWidget: (v, _) {
+                  final i = v.round().clamp(0, pts.length - 1);
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${pts[i].year}',
+                      style: TextStyle(fontSize: 10, color: theme.textTheme.bodySmall?.color),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          lineBarsData: [
+            LineChartBarData(
+              spots: [for (int i = 0; i < pts.length; i++) FlSpot(i.toDouble(), pts[i].optimisticWealth)],
+              isCurved: true,
+              color: AppColors.gain,
+              barWidth: 2,
+              dotData: const FlDotData(show: false),
+            ),
+            LineChartBarData(
+              spots: [for (int i = 0; i < pts.length; i++) FlSpot(i.toDouble(), pts[i].medianWealth)],
+              isCurved: true,
+              color: AppColors.primaryLight,
+              barWidth: 2.8,
+              dotData: const FlDotData(show: false),
+              belowBarData: BarAreaData(
+                show: true,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    AppColors.primaryLight.withValues(alpha: 0.22),
+                    AppColors.primaryLight.withValues(alpha: 0.0),
+                  ],
+                ),
+              ),
+            ),
+            LineChartBarData(
+              spots: [for (int i = 0; i < pts.length; i++) FlSpot(i.toDouble(), pts[i].pessimisticWealth)],
+              isCurved: true,
+              color: AppColors.warning,
+              barWidth: 1.8,
+              dotData: const FlDotData(show: false),
+            ),
+            LineChartBarData(
+              spots: [for (int i = 0; i < pts.length; i++) FlSpot(i.toDouble(), pts[i].investedCapital)],
+              isCurved: false,
+              color: Colors.grey,
+              barWidth: 1.5,
+              dashArray: [5, 4],
+              dotData: const FlDotData(show: false),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _LegendDot({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        const SizedBox(width: 5),
+        Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11)),
+      ],
+    );
+  }
+}
+
+class _ScenarioPill extends StatelessWidget {
+  final String label;
+  final String value;
+  final int? fireYear;
+  final Color color;
+
+  const _ScenarioPill({
+    required this.label,
+    required this.value,
+    required this.fireYear,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+          ),
+          Text(
+            fireYear != null ? 'FIRE $fireYear' : 'Hors horizon',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 10),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SliderRow extends StatelessWidget {
+  final String label;
+  final String valueLabel;
+  final double value;
+  final double min;
+  final double max;
+  final int divisions;
+  final ValueChanged<double> onChanged;
+
+  const _SliderRow({
+    required this.label,
+    required this.valueLabel,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(child: Text(label, style: Theme.of(context).textTheme.bodySmall)),
+            Text(
+              valueLabel,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+          ],
+        ),
+        Slider(
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          divisions: divisions,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+}

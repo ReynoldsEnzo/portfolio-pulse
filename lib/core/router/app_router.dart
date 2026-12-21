@@ -4,6 +4,7 @@ import '../../features/accounts/accounts_and_plans_screen.dart';
 import '../../features/alerts/alerts_screen.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/dividends/dividends_screen.dart';
+import '../../features/fire/fire_simulator_screen.dart';
 import '../../features/holdings/holdings_screen.dart';
 import '../../features/more/more_hub_screen.dart';
 import '../../features/more/support_screen.dart';
@@ -104,6 +105,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/support',
       builder: (_, _) => const SupportScreen(),
+    ),
+    GoRoute(
+      path: '/fire-simulator',
+      builder: (_, _) => const FireSimulatorScreen(),
     ),
   ],
 );

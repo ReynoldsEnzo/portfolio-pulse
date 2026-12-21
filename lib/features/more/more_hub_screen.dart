@@ -63,8 +63,16 @@ class MoreHubScreen extends ConsumerWidget {
             icon: Icons.picture_as_pdf_rounded,
             color: AppColors.loss,
             title: 'Importer un relevé PDF courtier',
-            subtitle: 'BoursoBank, Trade Republic, IBKR, Degiro, Scalable Capital',
+            subtitle: 'BoursoBank, Fortuneo, Bourse Direct, Trade Republic, Saxo, IBKR, Degiro',
             onTap: () => context.push('/pdf-import'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.local_fire_department_rounded,
+            color: const Color(0xFFF97316),
+            title: 'Simulateur FIRE & Intérêts composés',
+            subtitle: 'Projection 3 scénarios basée sur ton patrimoine et ton épargne réelle',
+            onTap: () => context.push('/fire-simulator'),
           ),
           const SizedBox(height: 10),
           _HubTile(

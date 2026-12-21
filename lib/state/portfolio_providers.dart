@@ -24,6 +24,10 @@ class AppSettingsState {
   final ThemeMode themeMode;
   final Locale? locale; // null = system default
   final bool discreetMode;
+  final bool discreetOnLaunch;
+  final bool shakeToToggleDiscreet;
+  final bool autoSyncDriveOnLaunch;
+  final bool widgetDiscreetMode;
   final bool biometricLockEnabled;
   final bool biometricStrictOnly;
   final bool screenshotProtectionEnabled;
@@ -34,6 +38,10 @@ class AppSettingsState {
     this.themeMode = ThemeMode.dark,
     this.locale,
     this.discreetMode = false,
+    this.discreetOnLaunch = false,
+    this.shakeToToggleDiscreet = true,
+    this.autoSyncDriveOnLaunch = true,
+    this.widgetDiscreetMode = false,
     this.biometricLockEnabled = false,
     this.biometricStrictOnly = false,
     this.screenshotProtectionEnabled = true,
@@ -46,6 +54,10 @@ class AppSettingsState {
     Locale? locale,
     bool clearLocale = false,
     bool? discreetMode,
+    bool? discreetOnLaunch,
+    bool? shakeToToggleDiscreet,
+    bool? autoSyncDriveOnLaunch,
+    bool? widgetDiscreetMode,
     bool? biometricLockEnabled,
     bool? biometricStrictOnly,
     bool? screenshotProtectionEnabled,
@@ -56,6 +68,10 @@ class AppSettingsState {
       themeMode: themeMode ?? this.themeMode,
       locale: clearLocale ? null : (locale ?? this.locale),
       discreetMode: discreetMode ?? this.discreetMode,
+      discreetOnLaunch: discreetOnLaunch ?? this.discreetOnLaunch,
+      shakeToToggleDiscreet: shakeToToggleDiscreet ?? this.shakeToToggleDiscreet,
+      autoSyncDriveOnLaunch: autoSyncDriveOnLaunch ?? this.autoSyncDriveOnLaunch,
+      widgetDiscreetMode: widgetDiscreetMode ?? this.widgetDiscreetMode,
       biometricLockEnabled: biometricLockEnabled ?? this.biometricLockEnabled,
       biometricStrictOnly: biometricStrictOnly ?? this.biometricStrictOnly,
       screenshotProtectionEnabled:
@@ -76,7 +92,11 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     final prefs = await SharedPreferences.getInstance();
     final themeStr = prefs.getString('app_theme_mode') ?? 'dark';
     final localeStr = prefs.getString('app_locale');
-    final discreet = prefs.getBool('app_discreet_mode') ?? false;
+    final discreetOnLaunch = prefs.getBool('app_discreet_on_launch') ?? false;
+    final discreet = discreetOnLaunch ? true : (prefs.getBool('app_discreet_mode') ?? false);
+    final shakeDiscreet = prefs.getBool('app_shake_discreet') ?? true;
+    final autoSyncDrive = prefs.getBool('app_auto_sync_drive') ?? true;
+    final widgetDiscreet = prefs.getBool('app_widget_discreet') ?? false;
     final biometricLock = prefs.getBool('app_biometric_lock') ?? false;
     final biometricStrict = prefs.getBool('app_biometric_strict') ?? false;
     final screenshotProtection = prefs.getBool('app_screenshot_protection') ?? true;
@@ -91,6 +111,10 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
       themeMode: themeMode,
       locale: localeStr != null && localeStr.isNotEmpty ? Locale(localeStr) : null,
       discreetMode: discreet,
+      discreetOnLaunch: discreetOnLaunch,
+      shakeToToggleDiscreet: shakeDiscreet,
+      autoSyncDriveOnLaunch: autoSyncDrive,
+      widgetDiscreetMode: widgetDiscreet,
       biometricLockEnabled: biometricLock,
       biometricStrictOnly: biometricStrict,
       screenshotProtectionEnabled: screenshotProtection,
@@ -116,6 +140,34 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     state = state.copyWith(discreetMode: next);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('app_discreet_mode', next);
+  }
+
+  Future<void> setDiscreetOnLaunch(bool enabled) async {
+    state = state.copyWith(
+      discreetOnLaunch: enabled,
+      discreetMode: enabled ? true : state.discreetMode,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('app_discreet_on_launch', enabled);
+  }
+
+  Future<void> setShakeToToggleDiscreet(bool enabled) async {
+    state = state.copyWith(shakeToToggleDiscreet: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('app_shake_discreet', enabled);
+    await NativeBridge.setShakeDetectorEnabled(enabled);
+  }
+
+  Future<void> setAutoSyncDriveOnLaunch(bool enabled) async {
+    state = state.copyWith(autoSyncDriveOnLaunch: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('app_auto_sync_drive', enabled);
+  }
+
+  Future<void> setWidgetDiscreetMode(bool enabled) async {
+    state = state.copyWith(widgetDiscreetMode: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('app_widget_discreet', enabled);
   }
 
   Future<void> setBiometricLockEnabled(bool enabled) async {
@@ -172,6 +224,9 @@ class PortfolioState {
   final List<PortfolioFileEntry> entries;
   final ReportingPeriod period;
   final DateTime? customStartDate;
+  final String? selectedPortfolioUuid;
+  final String? selectedAccountUuid;
+  final SyncResult? pendingDriveConflict;
   final int revision; // incremented on every mutation to trigger derived recomputes
   final String? errorMessage;
 
@@ -184,9 +239,15 @@ class PortfolioState {
     this.entries = const [],
     this.period = ReportingPeriod.p1Y,
     this.customStartDate,
+    this.selectedPortfolioUuid,
+    this.selectedAccountUuid,
+    this.pendingDriveConflict,
     this.revision = 0,
     this.errorMessage,
   });
+
+  bool get hasScopeFilter =>
+      selectedPortfolioUuid != null || selectedAccountUuid != null;
 
   PortfolioState copyWith({
     bool? isLoading,
@@ -197,6 +258,11 @@ class PortfolioState {
     List<PortfolioFileEntry>? entries,
     ReportingPeriod? period,
     DateTime? customStartDate,
+    String? selectedPortfolioUuid,
+    String? selectedAccountUuid,
+    bool clearScopeFilter = false,
+    SyncResult? pendingDriveConflict,
+    bool clearPendingConflict = false,
     int? revision,
     String? errorMessage,
     bool clearError = false,
@@ -210,6 +276,13 @@ class PortfolioState {
       entries: entries ?? this.entries,
       period: period ?? this.period,
       customStartDate: customStartDate ?? this.customStartDate,
+      selectedPortfolioUuid:
+          clearScopeFilter ? null : (selectedPortfolioUuid ?? this.selectedPortfolioUuid),
+      selectedAccountUuid:
+          clearScopeFilter ? null : (selectedAccountUuid ?? this.selectedAccountUuid),
+      pendingDriveConflict: clearPendingConflict
+          ? null
+          : (pendingDriveConflict ?? this.pendingDriveConflict),
       revision: revision ?? this.revision,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -271,22 +344,80 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         revision: state.revision + 1,
       );
       _syncHomeWidget(decoded.client, selected);
+      _maybeAutoSyncDriveOnLaunch(selected);
     } catch (e) {
       state = state.copyWith(isLoading: false, errorMessage: e.toString());
     }
   }
 
-  void _syncHomeWidget(PortfolioClient client, PortfolioFileEntry entry) {
+  Future<void> _maybeAutoSyncDriveOnLaunch(PortfolioFileEntry entry) async {
+    if (entry.driveFileId == null || !_drive.isPlatformSupported) return;
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final autoSync = prefs.getBool('app_auto_sync_drive') ?? true;
+      if (!autoSync) return;
+      final res = await syncWithGoogleDrive();
+      if (res.status == SyncStatus.conflict) {
+        state = state.copyWith(pendingDriveConflict: res);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> refreshHomeWidgetNow({bool? overrideDiscreet}) async {
+    final client = state.client;
+    final entry = state.activeEntry;
+    if (client != null && entry != null) {
+      await _syncHomeWidget(client, entry, overrideDiscreet: overrideDiscreet);
+    }
+  }
+
+  Future<void> _syncHomeWidget(
+    PortfolioClient client,
+    PortfolioFileEntry entry, {
+    bool? overrideDiscreet,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final widgetDiscreet = overrideDiscreet ?? (prefs.getBool('app_widget_discreet') ?? false);
       final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(client);
       final now = DateTime.now();
-      final start = PortfolioAnalyticsEngine.resolvePeriodStart(client, state.period, now);
-      final perf = PortfolioAnalyticsEngine.computePerformance(client, startDate: start, endDate: now);
-      NativeBridge.updateHomeWidget(
+      final start = PortfolioAnalyticsEngine.resolvePeriodStart(
+        client,
+        state.period,
+        now,
+        customStartDate: state.customStartDate,
+      );
+      final perf = PortfolioAnalyticsEngine.computePerformance(
+        client,
+        startDate: start,
+        endDate: now,
+      );
+
+      // Extract up to 24 sparkline points (TTWROR % curve)
+      final raw = perf.series;
+      final spark = <double>[];
+      if (raw.length >= 2) {
+        final count = raw.length <= 24 ? raw.length : 24;
+        final step = (raw.length - 1) / (count - 1);
+        for (int i = 0; i < count; i++) {
+          spark.add(raw[(i * step).round()].cumulativeTtwror * 100.0);
+        }
+      }
+
+      final dailyStr =
+          '24h ${AppFormatters.percent(stmt.totalDailyChangeRatio)}';
+      await NativeBridge.updateHomeWidget(
         name: entry.name,
-        wealth: AppFormatters.currency(stmt.totalWealthBase, currencyCode: stmt.baseCurrency),
-        perf: 'TTWROR ${AppFormatters.percent(perf.ttwror)}',
+        wealth: widgetDiscreet
+            ? AppFormatters.percent(perf.ttwror)
+            : AppFormatters.currency(stmt.totalWealthBase, currencyCode: stmt.baseCurrency),
+        perf: widgetDiscreet
+            ? 'Mode discret • TTWROR'
+            : 'TTWROR ${AppFormatters.percent(perf.ttwror)}',
+        daily: dailyStr,
         updated: AppFormatters.dateShort(now),
+        sparkline: spark,
+        discreet: widgetDiscreet,
       );
     } catch (_) {}
   }
@@ -300,6 +431,54 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       period: ReportingPeriod.custom,
       customStartDate: DateTime(startDate.year, startDate.month, startDate.day),
     );
+  }
+
+  void setScopeFilter({String? portfolioUuid, String? accountUuid}) {
+    if (portfolioUuid == null && accountUuid == null) {
+      state = state.copyWith(clearScopeFilter: true);
+    } else {
+      state = state.copyWith(
+        clearScopeFilter: true,
+      ).copyWith(
+        selectedPortfolioUuid: portfolioUuid,
+        selectedAccountUuid: accountUuid,
+      );
+    }
+  }
+
+  void clearPendingConflict() {
+    state = state.copyWith(clearPendingConflict: true);
+  }
+
+  Future<List<File>> listSnapshotsForActive() async {
+    final entry = state.activeEntry;
+    if (entry == null) return const [];
+    return _storage.listBackupsFor(entry.id);
+  }
+
+  Future<void> createManualSnapshot() async {
+    final entry = state.activeEntry;
+    if (entry == null) return;
+    await _storage.createManualBackup(entry);
+  }
+
+  Future<void> restoreSnapshot(File backupFile) async {
+    final entry = state.activeEntry;
+    if (entry == null) return;
+    final (updated, decoded) = await _storage.restoreBackup(
+      entry,
+      backupFile,
+      password: _activePassword,
+    );
+    final entries = await _storage.listEntries();
+    state = state.copyWith(
+      client: decoded.client,
+      activeEntry: updated,
+      entries: entries,
+      clearScopeFilter: true,
+      revision: state.revision + 1,
+    );
+    _syncHomeWidget(decoded.client, updated);
   }
 
   Future<void> _persistMutation({bool markUnsynced = true}) async {
@@ -376,6 +555,8 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         isLoading: false,
         client: decoded.client,
         activeEntry: entry,
+        clearScopeFilter: true,
+        clearPendingConflict: true,
         revision: state.revision + 1,
       );
       _syncHomeWidget(decoded.client, entry);
@@ -793,7 +974,14 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     await _persistMutation();
   }
 
-  Future<void> executeInvestmentPlanNow(InvestmentPlan plan) async {
+  Future<void> executeInvestmentPlanNow(
+    InvestmentPlan plan, {
+    double? customAmount,
+    double? customUnitPrice,
+    double? customShares,
+    double? customFees,
+    DateTime? customDate,
+  }) async {
     final client = state.client;
     if (client == null) return;
     final sec = client.findSecurityByUuid(plan.securityUuid);
@@ -801,23 +989,31 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     final acc = client.findAccountByUuid(plan.accountUuid);
     if (sec == null || port == null) return;
 
-    final now = DateTime.now();
-    final price = sec.latestPrice;
-    final netForShares = (plan.amount - plan.fees - plan.taxes).clamp(0.0, double.infinity);
-    final shares = price > 0 ? netForShares / price : 0.0;
+    final txDate = customDate ?? DateTime.now();
+    final amount = customAmount ?? plan.amount;
+    final fees = customFees ?? plan.fees;
+    final price = (customUnitPrice != null && customUnitPrice > 0)
+        ? customUnitPrice
+        : sec.latestPrice;
+    final netForShares = (amount - fees - plan.taxes).clamp(0.0, double.infinity);
+    final shares = customShares ?? (price > 0 ? netForShares / price : 0.0);
+
+    if (customUnitPrice != null && customUnitPrice > 0) {
+      sec.upsertPrice(txDate, customUnitPrice);
+    }
 
     await addBuyOrSell(
       portfolio: port,
       account: acc,
       security: sec,
-      date: now,
+      date: txDate,
       type: acc != null ? PortfolioTransactionType.buy : PortfolioTransactionType.deliveryInbound,
       shares: shares,
-      totalAmount: plan.amount,
+      totalAmount: amount,
       currencyCode: acc?.currencyCode ?? sec.currencyCode,
-      fees: plan.fees,
+      fees: fees,
       taxes: plan.taxes,
-      note: 'Plan d\'épargne : ${plan.name}',
+      note: 'Plan DCA : ${plan.name}',
     );
     if (port.transactions.isNotEmpty) {
       plan.transactionUuids.add(port.transactions.last.uuid);
@@ -861,7 +1057,12 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       );
 
       if (res.status == SyncStatus.downloaded && res.downloadedBytes != null) {
-        final decoded = PortfolioXmlCodec.decodeBytes(res.downloadedBytes!);
+        final decoded = PortfolioXmlCodec.decodeBytes(
+          res.downloadedBytes!,
+          password: _activePassword,
+        );
+        // Safely create a local snapshot before replacing with remote Drive file
+        await _storage.createManualBackup(entry);
         await File(entry.localPath).writeAsBytes(res.downloadedBytes!, flush: true);
         final updated = entry.copyWith(
           driveFileId: res.remoteInfo?.id ?? entry.driveFileId,
@@ -879,8 +1080,10 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           client: decoded.client,
           activeEntry: updated,
           entries: entries,
+          clearPendingConflict: true,
           revision: state.revision + 1,
         );
+        _syncHomeWidget(decoded.client, updated);
       } else if (res.status == SyncStatus.uploaded && res.remoteInfo != null) {
         final updated = entry.copyWith(
           driveFileId: res.remoteInfo!.id,
@@ -892,7 +1095,14 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         final idx = entries.indexWhere((e) => e.id == entry.id);
         if (idx >= 0) entries[idx] = updated;
         await _storage.saveEntries(entries);
-        state = state.copyWith(isSyncing: false, activeEntry: updated, entries: entries);
+        state = state.copyWith(
+          isSyncing: false,
+          activeEntry: updated,
+          entries: entries,
+          clearPendingConflict: true,
+        );
+      } else if (res.status == SyncStatus.upToDate) {
+        state = state.copyWith(isSyncing: false, clearPendingConflict: true);
       } else {
         state = state.copyWith(isSyncing: false);
       }
@@ -913,42 +1123,65 @@ final portfolioProvider = StateNotifierProvider<PortfolioController, PortfolioSt
 });
 
 // =============================================================================
-// DERIVED ANALYTICS PROVIDERS (automatically recomputed on revision/period)
+// DERIVED ANALYTICS PROVIDERS (automatically recomputed on revision/period/scope)
 // =============================================================================
+
+final filteredClientProvider = Provider<PortfolioClient?>((ref) {
+  final st = ref.watch(portfolioProvider);
+  if (st.client == null) return null;
+  final _ = st.revision;
+  return PortfolioAnalyticsEngine.createFilteredClient(
+    st.client!,
+    portfolioUuid: st.selectedPortfolioUuid,
+    accountUuid: st.selectedAccountUuid,
+  );
+});
 
 final statementOfAssetsProvider = Provider<StatementOfAssets?>((ref) {
   final st = ref.watch(portfolioProvider);
-  if (st.client == null) return null;
-  // Depend on revision so edits trigger recompute
+  final client = ref.watch(filteredClientProvider);
+  if (client == null) return null;
   final _ = st.revision;
-  return PortfolioAnalyticsEngine.computeStatementOfAssets(st.client!);
+  return PortfolioAnalyticsEngine.computeStatementOfAssets(client);
 });
 
 final performanceReportProvider = Provider<PerformanceReport?>((ref) {
   final st = ref.watch(portfolioProvider);
-  if (st.client == null) return null;
+  final client = ref.watch(filteredClientProvider);
+  if (client == null) return null;
   final _ = st.revision;
   final now = DateTime.now();
   final start = PortfolioAnalyticsEngine.resolvePeriodStart(
-    st.client!,
+    client,
     st.period,
     now,
     customStartDate: st.customStartDate,
   );
-  return PortfolioAnalyticsEngine.computePerformance(st.client!, startDate: start, endDate: now);
+  return PortfolioAnalyticsEngine.computePerformance(client, startDate: start, endDate: now);
 });
 
 final dividendAnalyticsProvider = Provider<DividendAnalytics?>((ref) {
   final st = ref.watch(portfolioProvider);
+  final client = ref.watch(filteredClientProvider);
   final stmt = ref.watch(statementOfAssetsProvider);
-  if (st.client == null) return null;
+  if (client == null) return null;
   final _ = st.revision;
-  return PortfolioAnalyticsEngine.computeDividends(st.client!, statement: stmt);
+  return PortfolioAnalyticsEngine.computeDividends(client, statement: stmt);
+});
+
+final dividendForecastProvider = Provider<DividendForecastReport?>((ref) {
+  final st = ref.watch(portfolioProvider);
+  final client = ref.watch(filteredClientProvider);
+  final stmt = ref.watch(statementOfAssetsProvider);
+  if (client == null) return null;
+  final _ = st.revision;
+  return PortfolioAnalyticsEngine.computeDividendForecast(client, statement: stmt);
 });
 
 final unifiedTransactionsProvider = Provider<List<UnifiedTransaction>>((ref) {
   final st = ref.watch(portfolioProvider);
-  if (st.client == null) return const [];
+  final client = ref.watch(filteredClientProvider);
+  if (client == null) return const [];
   final _ = st.revision;
-  return PortfolioAnalyticsEngine.buildUnifiedTransactions(st.client!);
+  return PortfolioAnalyticsEngine.buildUnifiedTransactions(client);
 });

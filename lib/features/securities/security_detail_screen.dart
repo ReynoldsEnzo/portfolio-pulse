@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../domain/engine/portfolio_analytics.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../state/portfolio_providers.dart';
 import '../transactions/transaction_editor_screen.dart';
@@ -31,9 +32,14 @@ class SecurityDetailScreen extends ConsumerWidget {
     }
 
     final pos = stmt.positions.where((p) => p.security.uuid == sec.uuid).firstOrNull;
+    final divForecast = ref.watch(dividendForecastProvider);
     final secTxs = allTxs.where((t) => t.security?.uuid == sec.uuid).toList();
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
+    final pruNative = (pos != null && pos.averageCostBase > 0)
+        ? client.convertCurrency(pos.averageCostBase, curr, sec.currencyCode, DateTime.now())
+        : null;
+    final yoc = divForecast?.yieldOnCostBySecurityUuid[sec.uuid];
 
     return Scaffold(
       appBar: AppBar(
@@ -96,7 +102,12 @@ class SecurityDetailScreen extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
-                _SecurityPriceChart(prices: sec.prices, currency: sec.currencyCode),
+                _SecurityPriceChart(
+                  prices: sec.prices,
+                  currency: sec.currencyCode,
+                  pruPrice: pruNative,
+                  transactions: secTxs,
+                ),
               ],
             ),
           ),
@@ -113,7 +124,8 @@ class SecurityDetailScreen extends ConsumerWidget {
                       currencyCode: curr,
                       discreet: discreet,
                     ),
-                    subtitle: '${AppFormatters.shares(pos.shares)} parts',
+                    subtitle:
+                        '${AppFormatters.shares(pos.shares)} parts • ${(pos.weightInPortfolio * 100).toStringAsFixed(1)} % du portefeuille',
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -159,7 +171,9 @@ class SecurityDetailScreen extends ConsumerWidget {
                     valueColor: (pos.dividendsBase + pos.realizedGainBase) >= 0
                         ? AppColors.gain
                         : AppColors.loss,
-                    subtitle: 'Div : ${AppFormatters.currency(pos.dividendsBase, currencyCode: curr, discreet: discreet)}',
+                    subtitle: yoc != null && yoc > 0
+                        ? 'YoC : ${AppFormatters.percent(yoc, signed: false)} • Div : ${AppFormatters.currency(pos.dividendsBase, currencyCode: curr, discreet: discreet)}'
+                        : 'Div : ${AppFormatters.currency(pos.dividendsBase, currencyCode: curr, discreet: discreet)}',
                   ),
                 ),
               ],
@@ -276,14 +290,45 @@ class SecurityDetailScreen extends ConsumerWidget {
   }
 }
 
-class _SecurityPriceChart extends StatelessWidget {
+enum _SecRange { m3, m6, y1, y3, max }
+
+class _SecurityPriceChart extends StatefulWidget {
   final List<SecurityPrice> prices;
   final String currency;
+  final double? pruPrice;
+  final List<UnifiedTransaction> transactions;
 
-  const _SecurityPriceChart({required this.prices, required this.currency});
+  const _SecurityPriceChart({
+    required this.prices,
+    required this.currency,
+    this.pruPrice,
+    this.transactions = const [],
+  });
+
+  @override
+  State<_SecurityPriceChart> createState() => _SecurityPriceChartState();
+}
+
+class _SecurityPriceChartState extends State<_SecurityPriceChart> {
+  _SecRange _range = _SecRange.y1;
+
+  List<SecurityPrice> _filterPrices() {
+    if (widget.prices.isEmpty) return const [];
+    final last = widget.prices.last.date;
+    final cutoff = switch (_range) {
+      _SecRange.m3 => DateTime(last.year, last.month - 3, last.day),
+      _SecRange.m6 => DateTime(last.year, last.month - 6, last.day),
+      _SecRange.y1 => DateTime(last.year - 1, last.month, last.day),
+      _SecRange.y3 => DateTime(last.year - 3, last.month, last.day),
+      _SecRange.max => DateTime(1900),
+    };
+    final filtered = widget.prices.where((p) => !p.date.isBefore(cutoff)).toList();
+    return filtered.length >= 2 ? filtered : widget.prices;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final prices = _filterPrices();
     if (prices.length < 2) {
       return const SizedBox(
         height: 150,
@@ -303,54 +348,257 @@ class _SecurityPriceChart extends StatelessWidget {
       for (int i = 0; i < sampled.length; i++) FlSpot(i.toDouble(), sampled[i].value),
     ];
 
-    final minY = sampled.map((e) => e.value).reduce(min);
-    final maxY = sampled.map((e) => e.value).reduce(max);
-    final pad = max(0.5, (maxY - minY) * 0.1);
+    // Map Buy & Sell transactions onto the closest sampled chart point
+    final buySpots = <FlSpot>[];
+    final sellSpots = <FlSpot>[];
+    final firstDate = sampled.first.date;
+    final lastDate = sampled.last.date;
+    for (final tx in widget.transactions) {
+      if (tx.portfolioTx == null) continue;
+      if (tx.date.isBefore(firstDate) || tx.date.isAfter(lastDate)) continue;
+      int bestIdx = 0;
+      int bestDiff = 1 << 30;
+      for (int i = 0; i < sampled.length; i++) {
+        final diff = sampled[i].date.difference(tx.date).inDays.abs();
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      final unitPrice = (tx.shares > 1e-8 && tx.currencyCode == widget.currency)
+          ? tx.amountNative / tx.shares
+          : sampled[bestIdx].value;
+      final pt = FlSpot(bestIdx.toDouble(), unitPrice);
+      if (tx.portfolioTx!.type.isPurchaseOrInbound) {
+        buySpots.add(pt);
+      } else {
+        sellSpots.add(pt);
+      }
+    }
 
-    return SizedBox(
-      height: 185,
-      child: LineChart(
-        LineChartData(
-          minY: minY - pad,
-          maxY: maxY + pad,
-          gridData: const FlGridData(show: true, drawVerticalLine: false),
-          borderData: FlBorderData(show: false),
-          titlesData: const FlTitlesData(
-            topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 52)),
-          ),
-          lineTouchData: LineTouchData(
-            touchTooltipData: LineTouchTooltipData(
-              getTooltipItems: (items) => items.map((s) {
-                final p = sampled[s.x.round().clamp(0, sampled.length - 1)];
-                return LineTooltipItem(
-                  '${AppFormatters.dateShort(p.date)}\n${AppFormatters.currency(p.value, currencyCode: currency)}',
-                  TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
-                );
-              }).toList(),
+    double minY = sampled.map((e) => e.value).reduce(min);
+    double maxY = sampled.map((e) => e.value).reduce(max);
+    if (widget.pruPrice != null && widget.pruPrice! > 0) {
+      minY = min(minY, widget.pruPrice!);
+      maxY = max(maxY, widget.pruPrice!);
+    }
+    for (final s in [...buySpots, ...sellSpots]) {
+      minY = min(minY, s.y);
+      maxY = max(maxY, s.y);
+    }
+    final pad = max(0.5, (maxY - minY) * 0.12);
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Legend for PRU & Buy/Sell markers
+        if (widget.pruPrice != null || buySpots.isNotEmpty || sellSpots.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                if (widget.pruPrice != null)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(width: 12, height: 2, color: AppColors.warning),
+                      const SizedBox(width: 4),
+                      Text(
+                        'PRU ${AppFormatters.currency(widget.pruPrice!, currencyCode: widget.currency)}',
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
+                      ),
+                    ],
+                  ),
+                if (buySpots.isNotEmpty)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(color: AppColors.gain, shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 4),
+                      Text('Achats (${buySpots.length})',
+                          style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5)),
+                    ],
+                  ),
+                if (sellSpots.isNotEmpty)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(color: AppColors.loss, shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 4),
+                      Text('Ventes (${sellSpots.length})',
+                          style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5)),
+                    ],
+                  ),
+              ],
             ),
           ),
-          lineBarsData: [
-            LineChartBarData(
-              spots: spots,
-              isCurved: true,
-              color: color,
-              barWidth: 2.3,
-              dotData: const FlDotData(show: false),
-              belowBarData: BarAreaData(
+        SizedBox(
+          height: 195,
+          child: LineChart(
+            LineChartData(
+              minY: minY - pad,
+              maxY: maxY + pad,
+              gridData: FlGridData(
                 show: true,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [color.withValues(alpha: 0.25), color.withValues(alpha: 0.0)],
+                drawVerticalLine: false,
+                getDrawingHorizontalLine: (_) => FlLine(
+                  color: theme.colorScheme.outline.withValues(alpha: 0.3),
+                  strokeWidth: 1,
                 ),
               ),
+              borderData: FlBorderData(show: false),
+              extraLinesData: ExtraLinesData(
+                horizontalLines: [
+                  if (widget.pruPrice != null && widget.pruPrice! > 0)
+                    HorizontalLine(
+                      y: widget.pruPrice!,
+                      color: AppColors.warning,
+                      strokeWidth: 1.5,
+                      dashArray: [6, 4],
+                      label: HorizontalLineLabel(
+                        show: true,
+                        alignment: Alignment.topRight,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.warning,
+                        ),
+                        labelResolver: (_) => 'PRU',
+                      ),
+                    ),
+                ],
+              ),
+              titlesData: FlTitlesData(
+                topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                bottomTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: 22,
+                    interval: max(1, ((sampled.length - 1) / 3).ceilToDouble()),
+                    getTitlesWidget: (val, _) {
+                      final i = val.round().clamp(0, sampled.length - 1);
+                      final d = sampled[i].date;
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '${d.month.toString().padLeft(2, '0')}/${d.year.toString().substring(2)}',
+                          style: TextStyle(fontSize: 10, color: theme.textTheme.bodySmall?.color),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                leftTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: 52,
+                    getTitlesWidget: (v, meta) {
+                      if (v == meta.min || v == meta.max) return const SizedBox.shrink();
+                      return Text(
+                        v.toStringAsFixed(v >= 100 ? 0 : 1),
+                        style: TextStyle(fontSize: 10, color: theme.textTheme.bodySmall?.color),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              lineTouchData: LineTouchData(
+                touchTooltipData: LineTouchTooltipData(
+                  getTooltipColor: (_) => theme.colorScheme.surface,
+                  tooltipBorder: BorderSide(color: theme.colorScheme.outline),
+                  getTooltipItems: (items) => items.map((s) {
+                    if (s.barIndex > 0) return null;
+                    final p = sampled[s.x.round().clamp(0, sampled.length - 1)];
+                    return LineTooltipItem(
+                      '${AppFormatters.dateShort(p.date)}\n${AppFormatters.currency(p.value, currencyCode: widget.currency)}',
+                      TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+                    );
+                  }).toList(),
+                ),
+              ),
+              lineBarsData: [
+                LineChartBarData(
+                  spots: spots,
+                  isCurved: true,
+                  curveSmoothness: 0.2,
+                  color: color,
+                  barWidth: 2.3,
+                  dotData: const FlDotData(show: false),
+                  belowBarData: BarAreaData(
+                    show: true,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [color.withValues(alpha: 0.24), color.withValues(alpha: 0.0)],
+                    ),
+                  ),
+                ),
+                if (buySpots.isNotEmpty)
+                  LineChartBarData(
+                    spots: buySpots,
+                    barWidth: 0,
+                    color: Colors.transparent,
+                    dotData: FlDotData(
+                      show: true,
+                      getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                        radius: 4.5,
+                        color: AppColors.gain,
+                        strokeWidth: 1.5,
+                        strokeColor: Colors.white,
+                      ),
+                    ),
+                  ),
+                if (sellSpots.isNotEmpty)
+                  LineChartBarData(
+                    spots: sellSpots,
+                    barWidth: 0,
+                    color: Colors.transparent,
+                    dotData: FlDotData(
+                      show: true,
+                      getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                        radius: 4.5,
+                        color: AppColors.loss,
+                        strokeWidth: 1.5,
+                        strokeColor: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
             ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            for (final item in const [
+              (_SecRange.m3, '3M'),
+              (_SecRange.m6, '6M'),
+              (_SecRange.y1, '1A'),
+              (_SecRange.y3, '3A'),
+              (_SecRange.max, 'Max'),
+            ])
+              ChoiceChip(
+                label: Text(item.$2, style: const TextStyle(fontSize: 11.5)),
+                selected: _range == item.$1,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => _range = item.$1),
+              ),
           ],
         ),
-      ),
+      ],
     );
   }
 }

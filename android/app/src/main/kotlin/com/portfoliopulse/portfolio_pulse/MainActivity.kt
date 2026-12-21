@@ -6,6 +6,10 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -16,17 +20,32 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import kotlin.math.sqrt
 
-class MainActivity : FlutterFragmentActivity() {
+class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     companion object {
         private const val CHANNEL = "com.portfoliopulse/native"
         private const val NOTIF_CHANNEL_ID = "portfolio_pulse_alerts"
+        private const val SHAKE_THRESHOLD_G = 2.35
+        private const val SHAKE_DEBOUNCE_MS = 1200L
     }
+
+    private var methodChannel: MethodChannel? = null
+    private var sensorManager: SensorManager? = null
+    private var accelerometer: Sensor? = null
+    private var shakeDetectorEnabled = false
+    private var lastShakeTimestamp = 0L
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        methodChannel = channel
+
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "setFlagSecure" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
@@ -39,18 +58,30 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     result.success(true)
                 }
+                "setShakeDetectorEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    shakeDetectorEnabled = enabled
+                    updateShakeRegistration()
+                    result.success(true)
+                }
                 "updateHomeWidget" -> {
                     val name = call.argument<String>("name") ?: "Portfolio Pulse"
                     val wealth = call.argument<String>("wealth") ?: "—"
                     val perf = call.argument<String>("perf") ?: ""
+                    val daily = call.argument<String>("daily") ?: ""
                     val updated = call.argument<String>("updated") ?: ""
+                    val sparkline = call.argument<String>("sparkline") ?: ""
+                    val discreet = call.argument<Boolean>("discreet") ?: false
 
                     val prefs = getSharedPreferences(PortfolioPulseWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
                     prefs.edit()
                         .putString("widget_name", name)
                         .putString("widget_wealth", wealth)
                         .putString("widget_perf", perf)
+                        .putString("widget_daily", daily)
                         .putString("widget_updated", updated)
+                        .putString("widget_sparkline", sparkline)
+                        .putBoolean("widget_discreet", discreet)
                         .apply()
 
                     val intent = Intent(this, PortfolioPulseWidgetProvider::class.java).apply {
@@ -90,6 +121,44 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        updateShakeRegistration()
+    }
+
+    override fun onPause() {
+        sensorManager?.unregisterListener(this)
+        super.onPause()
+    }
+
+    private fun updateShakeRegistration() {
+        val sm = sensorManager ?: return
+        val acc = accelerometer ?: return
+        sm.unregisterListener(this)
+        if (shakeDetectorEnabled) {
+            sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (!shakeDetectorEnabled || event == null || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+        val gx = event.values[0] / SensorManager.GRAVITY_EARTH
+        val gy = event.values[1] / SensorManager.GRAVITY_EARTH
+        val gz = event.values[2] / SensorManager.GRAVITY_EARTH
+        val gForce = sqrt((gx * gx + gy * gy + gz * gz).toDouble())
+        if (gForce > SHAKE_THRESHOLD_G) {
+            val now = System.currentTimeMillis()
+            if (now - lastShakeTimestamp > SHAKE_DEBOUNCE_MS) {
+                lastShakeTimestamp = now
+                runOnUiThread {
+                    methodChannel?.invokeMethod("onShake", null)
+                }
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     private fun showNotification(id: Int, title: String, body: String) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

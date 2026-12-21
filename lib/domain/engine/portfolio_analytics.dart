@@ -1380,4 +1380,496 @@ class PortfolioAnalyticsEngine {
 
   static DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
   static int _dayKey(DateTime dt) => dt.year * 10000 + dt.month * 100 + dt.day;
+
+  // ===========================================================================
+  // v1.3.0 ANALYTICS: ENVELOPE FILTERING, BUY-ONLY REBALANCE, FIRE & FORECAST
+  // ===========================================================================
+
+  /// Creates a lightweight filtered view of [client] scoped to a single [portfolioUuid]
+  /// or a single [accountUuid]. Any Buy/Sell whose linked cash account is outside the
+  /// scope is transparently converted to an inbound/outbound delivery so TTWROR, IRR,
+  /// and invested capital remain mathematically exact.
+  static PortfolioClient createFilteredClient(
+    PortfolioClient client, {
+    String? portfolioUuid,
+    String? accountUuid,
+  }) {
+    if (portfolioUuid == null && accountUuid == null) return client;
+
+    if (accountUuid != null) {
+      final acc = client.findAccountByUuid(accountUuid);
+      if (acc == null) return client;
+      return PortfolioClient(
+        version: client.version,
+        baseCurrency: client.baseCurrency,
+        securities: client.securities,
+        accounts: [acc],
+        portfolios: const [],
+        taxonomies: client.taxonomies,
+        watchlists: client.watchlists,
+        plans: client.plans,
+        exchangeRates: client.exchangeRates,
+      );
+    }
+
+    final port = client.findPortfolioByUuid(portfolioUuid);
+    if (port == null) return client;
+
+    // Include reference account only if it belongs exclusively to this portfolio
+    final includedAccounts = <Account>[];
+    if (port.referenceAccountUuid != null) {
+      final refCount = client.portfolios
+          .where((p) => p.referenceAccountUuid == port.referenceAccountUuid)
+          .length;
+      if (refCount == 1) {
+        final refAcc = client.findAccountByUuid(port.referenceAccountUuid);
+        if (refAcc != null) includedAccounts.add(refAcc);
+      }
+    }
+    final includedAccUuids = includedAccounts.map((a) => a.uuid).toSet();
+
+    // Clone portfolio transactions, converting Buy/Sell whose cash account is excluded
+    // into DeliveryInbound/DeliveryOutbound so external flows are accurately accounted for.
+    final scopedTxs = port.transactions.map((tx) {
+      final linkedAcc = tx.crossEntry?.accountUuid;
+      final accountIncluded = linkedAcc != null && includedAccUuids.contains(linkedAcc);
+      if (!accountIncluded && tx.type == PortfolioTransactionType.buy) {
+        return PortfolioTransaction(
+          uuid: tx.uuid,
+          date: tx.date,
+          currencyCode: tx.currencyCode,
+          amountRaw: tx.amountRaw,
+          sharesRaw: tx.sharesRaw,
+          type: PortfolioTransactionType.deliveryInbound,
+          securityUuid: tx.securityUuid,
+          note: tx.note,
+          units: tx.units,
+          updatedAt: tx.updatedAt,
+        );
+      }
+      if (!accountIncluded && tx.type == PortfolioTransactionType.sell) {
+        return PortfolioTransaction(
+          uuid: tx.uuid,
+          date: tx.date,
+          currencyCode: tx.currencyCode,
+          amountRaw: tx.amountRaw,
+          sharesRaw: tx.sharesRaw,
+          type: PortfolioTransactionType.deliveryOutbound,
+          securityUuid: tx.securityUuid,
+          note: tx.note,
+          units: tx.units,
+          updatedAt: tx.updatedAt,
+        );
+      }
+      return tx;
+    }).toList();
+
+    final scopedPort = Portfolio(
+      uuid: port.uuid,
+      name: port.name,
+      referenceAccountUuid: includedAccounts.isNotEmpty ? includedAccounts.first.uuid : null,
+      isRetired: port.isRetired,
+      note: port.note,
+      transactions: scopedTxs,
+      updatedAt: port.updatedAt,
+    );
+
+    return PortfolioClient(
+      version: client.version,
+      baseCurrency: client.baseCurrency,
+      securities: client.securities,
+      accounts: includedAccounts,
+      portfolios: [scopedPort],
+      taxonomies: client.taxonomies,
+      watchlists: client.watchlists,
+      plans: client.plans,
+      exchangeRates: client.exchangeRates,
+    );
+  }
+
+  /// Computes an optimal **buy-only** (no selling, ideal for PEA / DCA) rebalancing plan
+  /// that allocates [cashToInvest] exclusively to underweight categories to get as close
+  /// as possible to the taxonomy's target weights.
+  static CashFlowRebalancePlan computeCashFlowRebalance(
+    TaxonomyReport report,
+    double cashToInvest,
+  ) {
+    final nodes = report.root.children;
+    if (nodes.isEmpty || cashToInvest <= 0) {
+      return CashFlowRebalancePlan(
+        cashToInvest: max(0.0, cashToInvest),
+        items: const [],
+      );
+    }
+
+    final totalTargetWeight = nodes.fold(0.0, (s, n) => s + max(0.0, n.targetWeightRatio));
+    if (totalTargetWeight <= 1e-9) {
+      return CashFlowRebalancePlan(cashToInvest: cashToInvest, items: const []);
+    }
+
+    final normWeights = [
+      for (final n in nodes) max(0.0, n.targetWeightRatio) / totalTargetWeight,
+    ];
+    final currentTotal = nodes.fold(0.0, (s, n) => s + max(0.0, n.actualValueBase));
+    final postTotal = currentTotal + cashToInvest;
+
+    // Iterative buy-only water-filling solver:
+    // Any category already overweight gets 0€; remaining cash is distributed so all
+    // funded categories reach the exact same proportion of their target weight.
+    final active = List<bool>.generate(nodes.length, (i) => normWeights[i] > 1e-9);
+    final alloc = List<double>.filled(nodes.length, 0.0);
+
+    for (int iter = 0; iter < nodes.length + 1; iter++) {
+      double activeCurrentSum = 0.0;
+      double activeWeightSum = 0.0;
+      for (int i = 0; i < nodes.length; i++) {
+        if (active[i]) {
+          activeCurrentSum += max(0.0, nodes[i].actualValueBase);
+          activeWeightSum += normWeights[i];
+        }
+      }
+      if (activeWeightSum <= 1e-9) break;
+
+      final targetTotalForActive = activeCurrentSum + cashToInvest;
+      bool removedAny = false;
+      for (int i = 0; i < nodes.length; i++) {
+        if (!active[i]) {
+          alloc[i] = 0.0;
+          continue;
+        }
+        final desired = targetTotalForActive * (normWeights[i] / activeWeightSum);
+        final need = desired - max(0.0, nodes[i].actualValueBase);
+        if (need < -1e-6) {
+          active[i] = false;
+          alloc[i] = 0.0;
+          removedAny = true;
+        } else {
+          alloc[i] = max(0.0, need);
+        }
+      }
+      if (!removedAny) break;
+    }
+
+    // Normalize rounding residuals so sum(alloc) == cashToInvest
+    final allocSum = alloc.fold(0.0, (s, v) => s + v);
+    if (allocSum > 1e-6) {
+      final scale = cashToInvest / allocSum;
+      for (int i = 0; i < alloc.length; i++) {
+        alloc[i] *= scale;
+      }
+    }
+
+    final items = <CashFlowRebalanceItem>[];
+    for (int i = 0; i < nodes.length; i++) {
+      final n = nodes[i];
+      final buyAmt = alloc[i];
+      final postVal = n.actualValueBase + buyAmt;
+      items.add(
+        CashFlowRebalanceItem(
+          classification: n.classification,
+          currentValueBase: n.actualValueBase,
+          buyAmountBase: buyAmt,
+          currentWeightRatio: currentTotal > 1e-6 ? n.actualValueBase / currentTotal : 0.0,
+          postWeightRatio: postTotal > 1e-6 ? postVal / postTotal : 0.0,
+          targetWeightRatio: normWeights[i],
+        ),
+      );
+    }
+
+    return CashFlowRebalancePlan(cashToInvest: cashToInvest, items: items);
+  }
+
+  /// Estimates average monthly net savings (deposits + inbound deliveries) over the
+  /// trailing 12 months (or since first activity if shorter).
+  static double estimateAverageMonthlySavings(PortfolioClient client, {DateTime? asOfDate}) {
+    final end = _dayOnly(asOfDate ?? DateTime.now());
+    final first = getFirstActivityDate(client, end);
+    final oneYearAgo = DateTime(end.year - 1, end.month, end.day);
+    final windowStart = first.isAfter(oneYearAgo) ? first : oneYearAgo;
+
+    double netFlows = 0.0;
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        final d = _dayOnly(tx.date);
+        if (d.isBefore(windowStart) || d.isAfter(end)) continue;
+        final baseAmt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, d);
+        if (tx.type == AccountTransactionType.deposit) {
+          netFlows += baseAmt;
+        } else if (tx.type == AccountTransactionType.removal) {
+          netFlows -= baseAmt;
+        }
+      }
+    }
+    for (final port in client.portfolios) {
+      for (final tx in port.transactions) {
+        final d = _dayOnly(tx.date);
+        if (d.isBefore(windowStart) || d.isAfter(end)) continue;
+        final baseAmt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, d);
+        if (tx.type == PortfolioTransactionType.deliveryInbound) {
+          netFlows += baseAmt;
+        } else if (tx.type == PortfolioTransactionType.deliveryOutbound) {
+          netFlows -= baseAmt;
+        }
+      }
+    }
+    final months = max(1.0, end.difference(windowStart).inDays / 30.4375);
+    return max(0.0, netFlows / months);
+  }
+
+  /// Computes a 3-scenario (pessimistic / median / optimistic) compound interest & FIRE projection.
+  static FireProjectionReport computeFireProjection({
+    required double currentWealth,
+    required double monthlyContribution,
+    required double expectedAnnualReturn,
+    required int horizonYears,
+    required double targetMonthlyPassiveIncome,
+    double safeWithdrawalRate = 0.04,
+  }) {
+    final years = horizonYears.clamp(1, 50);
+    final rMed = expectedAnnualReturn.clamp(-0.10, 0.30);
+    final rPess = (rMed - 0.02).clamp(0.0, 0.28);
+    final rOpt = (rMed + 0.02).clamp(0.01, 0.35);
+    final fireTarget = safeWithdrawalRate > 1e-6
+        ? (targetMonthlyPassiveIncome * 12.0) / safeWithdrawalRate
+        : 0.0;
+
+    final startYear = DateTime.now().year;
+    final points = <FireProjectionPoint>[];
+
+    double wPess = max(0.0, currentWealth);
+    double wMed = max(0.0, currentWealth);
+    double wOpt = max(0.0, currentWealth);
+    double invested = max(0.0, currentWealth);
+
+    int? fireYrPess = wPess >= fireTarget && fireTarget > 0 ? startYear : null;
+    int? fireYrMed = wMed >= fireTarget && fireTarget > 0 ? startYear : null;
+    int? fireYrOpt = wOpt >= fireTarget && fireTarget > 0 ? startYear : null;
+
+    points.add(
+      FireProjectionPoint(
+        year: startYear,
+        investedCapital: invested,
+        pessimisticWealth: wPess,
+        medianWealth: wMed,
+        optimisticWealth: wOpt,
+      ),
+    );
+
+    final mRatePess = pow(1.0 + rPess, 1.0 / 12.0).toDouble() - 1.0;
+    final mRateMed = pow(1.0 + rMed, 1.0 / 12.0).toDouble() - 1.0;
+    final mRateOpt = pow(1.0 + rOpt, 1.0 / 12.0).toDouble() - 1.0;
+
+    for (int y = 1; y <= years; y++) {
+      for (int m = 0; m < 12; m++) {
+        wPess = wPess * (1.0 + mRatePess) + monthlyContribution;
+        wMed = wMed * (1.0 + mRateMed) + monthlyContribution;
+        wOpt = wOpt * (1.0 + mRateOpt) + monthlyContribution;
+        invested += monthlyContribution;
+      }
+      final yr = startYear + y;
+      if (fireTarget > 0) {
+        fireYrPess ??= wPess >= fireTarget ? yr : null;
+        fireYrMed ??= wMed >= fireTarget ? yr : null;
+        fireYrOpt ??= wOpt >= fireTarget ? yr : null;
+      }
+      points.add(
+        FireProjectionPoint(
+          year: yr,
+          investedCapital: invested,
+          pessimisticWealth: wPess,
+          medianWealth: wMed,
+          optimisticWealth: wOpt,
+        ),
+      );
+    }
+
+    return FireProjectionReport(
+      fireTargetCapital: fireTarget,
+      pessimisticRate: rPess,
+      medianRate: rMed,
+      optimisticRate: rOpt,
+      fireYearPessimistic: fireYrPess,
+      fireYearMedian: fireYrMed,
+      fireYearOptimistic: fireYrOpt,
+      finalMedianMonthlyPassive: (wMed * safeWithdrawalRate) / 12.0,
+      points: points,
+    );
+  }
+
+  /// Projects the next 12 months of dividends & interest based on trailing 12-month
+  /// payouts scaled by current held shares, plus per-security Yield on Cost (YoC).
+  static DividendForecastReport computeDividendForecast(
+    PortfolioClient client, {
+    DateTime? asOfDate,
+    StatementOfAssets? statement,
+  }) {
+    final now = _dayOnly(asOfDate ?? DateTime.now());
+    final ttmStart = DateTime(now.year - 1, now.month, now.day);
+    final stmt = statement ?? computeStatementOfAssets(client, asOfDate: now);
+
+    final currentSharesBySec = {for (final p in stmt.positions) p.security.uuid: p.shares};
+    final costBasisBySec = {for (final p in stmt.positions) p.security.uuid: p.fifoCostBasisBase};
+
+    // Helper: shares held for a security on a historical date
+    double sharesOnDate(String secUuid, DateTime date) {
+      double s = 0.0;
+      for (final p in client.portfolios) {
+        for (final tx in p.transactions) {
+          if (tx.securityUuid != secUuid || tx.date.isAfter(date)) continue;
+          s += tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares;
+        }
+      }
+      return s;
+    }
+
+    // Aggregate projected amounts by calendar month (1..12) and TTM by security
+    final projectedByMonthOfYear = <int, double>{for (int m = 1; m <= 12; m++) m: 0.0};
+    final ttmBySec = <String, double>{};
+
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        final d = _dayOnly(tx.date);
+        if (d.isBefore(ttmStart) || d.isAfter(now)) continue;
+        if (tx.type != AccountTransactionType.dividends &&
+            tx.type != AccountTransactionType.interest) {
+          continue;
+        }
+        final baseAmt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, d);
+        double projectedAmt = baseAmt;
+
+        if (tx.securityUuid != null) {
+          ttmBySec[tx.securityUuid!] = (ttmBySec[tx.securityUuid!] ?? 0.0) + baseAmt;
+          final curShares = currentSharesBySec[tx.securityUuid!] ?? 0.0;
+          if (curShares <= 1e-8) {
+            projectedAmt = 0.0; // Position fully sold -> don't project future dividend
+          } else {
+            final pastShares = sharesOnDate(tx.securityUuid!, d);
+            if (pastShares > 1e-8) {
+              final scale = (curShares / pastShares).clamp(0.1, 10.0);
+              projectedAmt = baseAmt * scale;
+            }
+          }
+        }
+        projectedByMonthOfYear[d.month] = (projectedByMonthOfYear[d.month] ?? 0.0) + projectedAmt;
+      }
+    }
+
+    final next12 = <ProjectedDividendMonth>[];
+    double totalProjected = 0.0;
+    for (int i = 1; i <= 12; i++) {
+      final target = DateTime(now.year, now.month + i, 1);
+      final amt = projectedByMonthOfYear[target.month] ?? 0.0;
+      totalProjected += amt;
+      next12.add(ProjectedDividendMonth(year: target.year, month: target.month, amountBase: amt));
+    }
+
+    final yocBySec = <String, double>{};
+    ttmBySec.forEach((secUuid, ttmVal) {
+      final cost = costBasisBySec[secUuid] ?? 0.0;
+      if (cost > 1e-6) {
+        yocBySec[secUuid] = ttmVal / cost;
+      }
+    });
+
+    return DividendForecastReport(
+      months: next12,
+      totalNext12Months: totalProjected,
+      averageMonthlyNext12: totalProjected / 12.0,
+      yieldOnCostBySecurityUuid: yocBySec,
+    );
+  }
+}
+
+class CashFlowRebalanceItem {
+  final Classification classification;
+  final double currentValueBase;
+  final double buyAmountBase;
+  final double currentWeightRatio;
+  final double postWeightRatio;
+  final double targetWeightRatio;
+
+  CashFlowRebalanceItem({
+    required this.classification,
+    required this.currentValueBase,
+    required this.buyAmountBase,
+    required this.currentWeightRatio,
+    required this.postWeightRatio,
+    required this.targetWeightRatio,
+  });
+}
+
+class CashFlowRebalancePlan {
+  final double cashToInvest;
+  final List<CashFlowRebalanceItem> items;
+
+  CashFlowRebalancePlan({
+    required this.cashToInvest,
+    required this.items,
+  });
+}
+
+class FireProjectionPoint {
+  final int year;
+  final double investedCapital;
+  final double pessimisticWealth;
+  final double medianWealth;
+  final double optimisticWealth;
+
+  FireProjectionPoint({
+    required this.year,
+    required this.investedCapital,
+    required this.pessimisticWealth,
+    required this.medianWealth,
+    required this.optimisticWealth,
+  });
+}
+
+class FireProjectionReport {
+  final double fireTargetCapital;
+  final double pessimisticRate;
+  final double medianRate;
+  final double optimisticRate;
+  final int? fireYearPessimistic;
+  final int? fireYearMedian;
+  final int? fireYearOptimistic;
+  final double finalMedianMonthlyPassive;
+  final List<FireProjectionPoint> points;
+
+  FireProjectionReport({
+    required this.fireTargetCapital,
+    required this.pessimisticRate,
+    required this.medianRate,
+    required this.optimisticRate,
+    this.fireYearPessimistic,
+    this.fireYearMedian,
+    this.fireYearOptimistic,
+    required this.finalMedianMonthlyPassive,
+    required this.points,
+  });
+}
+
+class ProjectedDividendMonth {
+  final int year;
+  final int month;
+  final double amountBase;
+
+  ProjectedDividendMonth({
+    required this.year,
+    required this.month,
+    required this.amountBase,
+  });
+}
+
+class DividendForecastReport {
+  final List<ProjectedDividendMonth> months;
+  final double totalNext12Months;
+  final double averageMonthlyNext12;
+  final Map<String, double> yieldOnCostBySecurityUuid;
+
+  DividendForecastReport({
+    required this.months,
+    required this.totalNext12Months,
+    required this.averageMonthlyNext12,
+    required this.yieldOnCostBySecurityUuid,
+  });
 }

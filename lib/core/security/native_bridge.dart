@@ -2,9 +2,31 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 /// Bridge to native Android capabilities (FLAG_SECURE screenshot protection,
-/// Home Screen AppWidget updates, and local notifications).
+/// Home Screen AppWidget updates with sparkline, local notifications, APK install,
+/// and accelerometer shake detection for smart discreet mode).
 class NativeBridge {
   static const _channel = MethodChannel('com.portfoliopulse/native');
+  static VoidCallback? _onShakeCallback;
+  static bool _handlerRegistered = false;
+
+  static void registerShakeListener(VoidCallback? callback) {
+    _onShakeCallback = callback;
+    if (!_handlerRegistered) {
+      _handlerRegistered = true;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onShake') {
+          _onShakeCallback?.call();
+        }
+      });
+    }
+  }
+
+  static Future<void> setShakeDetectorEnabled(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('setShakeDetectorEnabled', {'enabled': enabled});
+    } catch (_) {}
+  }
 
   static Future<void> setFlagSecure(bool enabled) async {
     if (!Platform.isAndroid) return;
@@ -18,6 +40,9 @@ class NativeBridge {
     required String wealth,
     required String perf,
     required String updated,
+    String daily = '',
+    List<double> sparkline = const [],
+    bool discreet = false,
   }) async {
     if (!Platform.isAndroid) return;
     try {
@@ -25,7 +50,10 @@ class NativeBridge {
         'name': name,
         'wealth': wealth,
         'perf': perf,
+        'daily': daily,
         'updated': updated,
+        'sparkline': sparkline.map((v) => v.toStringAsFixed(4)).join(','),
+        'discreet': discreet,
       });
     } catch (_) {}
   }

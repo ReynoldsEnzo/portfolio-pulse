@@ -29,16 +29,26 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   String? _statusMessage;
   Timer? _inactivityTimer;
   bool? _lastFlagSecure;
+  bool? _lastShakeEnabled;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NativeBridge.registerShakeListener(_handleDeviceShake);
+  }
+
+  void _handleDeviceShake() {
+    if (!mounted) return;
+    final settings = ref.read(appSettingsProvider);
+    if (!settings.shakeToToggleDiscreet) return;
+    ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
   }
 
   @override
   void dispose() {
     _inactivityTimer?.cancel();
+    NativeBridge.registerShakeListener(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -143,6 +153,10 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     if (settings.isLoaded && _lastFlagSecure != settings.screenshotProtectionEnabled) {
       _lastFlagSecure = settings.screenshotProtectionEnabled;
       NativeBridge.setFlagSecure(settings.screenshotProtectionEnabled);
+    }
+    if (settings.isLoaded && _lastShakeEnabled != settings.shakeToToggleDiscreet) {
+      _lastShakeEnabled = settings.shakeToToggleDiscreet;
+      NativeBridge.setShakeDetectorEnabled(settings.shakeToToggleDiscreet);
     }
 
     if (!settings.isLoaded) {

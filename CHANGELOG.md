@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.3.0 — Méga mise à jour (Filtre enveloppes, PRU/Achats sur courbe, DCA 2 taps, FIRE, Sparkline Widget, 2 doigts & Snapshots)
+
+### Nouveautés majeures
+- **Filtre rapide par compte / enveloppe dès l'Accueil** (`Tous`, `PEA`, `CTO`, comptes espèces…) : filtre instantanément la courbe TTWROR, le TRI, les actifs et les statistiques sur une seule enveloppe.
+- **Switcher multi-portefeuilles en 1 tap** depuis l'en-tête de l'Accueil + **recherche globale instantanée** (titres, ISIN, tickers, opérations).
+- **Fiche détaillée par actif enrichie** : courbe du cours avec **ligne pointillée PRU (FIFO)**, **points d'achat (vert) et de vente (rouge)** tracés directement sur le graphe, filtres `3M / 6M / 1A / 3A / Max`, poids dans le portefeuille et **Yield on Cost (YoC)**.
+- **Rééquilibrage « sans vendre » (spécial PEA / DCA)** dans **Taxonomies & Rééquilibrage** : saisis un montant d'apport (ex. 500 €) et l'app calcule la répartition optimale uniquement par achat pour te rapprocher de tes cibles sans rien vendre.
+- **DCA Express en 2 taps** (icône éclair dans l'Accueil) : sélectionne un modèle DCA, ajuste si besoin le montant ou le cours actuel, et valide l'achat instantanément.
+- **Simulateur d'intérêts composés & FIRE** (dans **Plus**) : pré-rempli avec ton vrai patrimoine et ton épargne mensuelle réelle, courbes 3 scénarios (Prudent / Médian / Optimiste) et année FIRE (règle des 4 %).
+- **Calendrier des dividendes prévisionnels (12 prochains mois)** + **Yield on Cost (YoC)** par titre dans **Dividendes & Revenus**.
+- **Comparaison à 2 doigts sur les graphiques** : pose 2 doigts sur la courbe TTWROR ou Patrimoine pour mesurer instantanément le gain en € et en % entre deux dates.
+- **Auto-synchro Google Drive au lancement + bandeau de résolution de conflits** sur l'Accueil (sans jamais écraser une modification PC).
+- **Snapshots locaux (5 dernières versions)** avec création manuelle et **restauration en 1 tap** dans **Paramètres**.
+- **Mode discret intelligent** : démarrage discret en option + **secouer le téléphone** pour masquer/afficher les montants en € (les % restent toujours visibles).
+- **Widget Android enrichi** : courbe **sparkline** native + variation **24h** + option **mode discret (% uniquement)**.
+- **Import PDF courtiers FR enrichi** : détection et parsing dédiés pour **Fortuneo**, **Bourse Direct**, **Saxo Banque**, **Crédit Agricole**, en plus de BoursoBank, Trade Republic, Degiro, IBKR et Scalable Capital.
+
+---
+
 ## v1.2.4 — Page de dons Crypto (BTC, ETH, XMR)
 
 ### Nouveautés

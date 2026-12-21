@@ -17,6 +17,13 @@ class TaxonomiesScreen extends ConsumerStatefulWidget {
 
 class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
   int _selectedIdx = 0;
+  final _cashCtrl = TextEditingController(text: '500');
+
+  @override
+  void dispose() {
+    _cashCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -119,6 +126,18 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                       ],
                     ],
                   ),
+                ),
+
+                const SizedBox(height: 16),
+
+                // Buy-Only Cash-Flow Rebalancing Calculator (Ideal for PEA / DCA)
+                _BuyOnlyRebalanceCard(
+                  client: client,
+                  report: report,
+                  cashCtrl: _cashCtrl,
+                  baseCurrency: curr,
+                  discreet: discreet,
+                  onCashChanged: () => setState(() {}),
                 ),
 
                 const SizedBox(height: 16),
@@ -390,6 +409,141 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _BuyOnlyRebalanceCard extends StatelessWidget {
+  final PortfolioClient client;
+  final TaxonomyReport report;
+  final TextEditingController cashCtrl;
+  final String baseCurrency;
+  final bool discreet;
+  final VoidCallback onCashChanged;
+
+  const _BuyOnlyRebalanceCard({
+    required this.client,
+    required this.report,
+    required this.cashCtrl,
+    required this.baseCurrency,
+    required this.discreet,
+    required this.onCashChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cash = double.tryParse(cashCtrl.text.replaceAll(',', '.').replaceAll(' ', '')) ?? 0.0;
+    final plan = PortfolioAnalyticsEngine.computeCashFlowRebalance(report, cash);
+
+    return FintechCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.savings_rounded, color: AppColors.gain, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Rééquilibrage sans vendre (DCA / PEA)',
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Indiquez un nouvel apport : l\'app calcule combien acheter sur chaque poche sans rien vendre.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: cashCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Montant à investir ($baseCurrency)',
+              isDense: true,
+            ),
+            onChanged: (_) => onCashChanged(),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final preset in const [100, 250, 500, 1000])
+                ActionChip(
+                  label: Text('$preset $baseCurrency', style: const TextStyle(fontSize: 11.5)),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    cashCtrl.text = '$preset';
+                    onCashChanged();
+                  },
+                ),
+            ],
+          ),
+          if (plan.items.isNotEmpty && cash > 0) ...[
+            const SizedBox(height: 12),
+            const Divider(),
+            for (final item in plan.items) ...[
+              Builder(builder: (_) {
+                final secNames = item.classification.assignments
+                    .where((a) => a.vehicleType == InvestmentVehicleType.security)
+                    .map((a) => client.findSecurityByUuid(a.vehicleUuid)?.tickerSymbol ??
+                        client.findSecurityByUuid(a.vehicleUuid)?.name)
+                    .whereType<String>()
+                    .take(3)
+                    .join(', ');
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.classification.name,
+                              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            Text(
+                              '${(item.currentWeightRatio * 100).toStringAsFixed(1)} % → ${(item.postWeightRatio * 100).toStringAsFixed(1)} % (cible ${(item.targetWeightRatio * 100).toStringAsFixed(0)} %)'
+                              '${secNames.isNotEmpty ? '\n$secNames' : ''}',
+                              style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: item.buyAmountBase > 0.5
+                              ? AppColors.gainSoft
+                              : theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          item.buyAmountBase > 0.5
+                              ? '+${AppFormatters.currency(item.buyAmountBase, currencyCode: baseCurrency, discreet: discreet)}'
+                              : '0 $baseCurrency',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12.5,
+                            color: item.buyAmountBase > 0.5
+                                ? AppColors.gain
+                                : theme.textTheme.bodySmall?.color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ],
+        ],
       ),
     );
   }
