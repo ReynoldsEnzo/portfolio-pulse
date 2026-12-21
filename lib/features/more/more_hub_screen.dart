@@ -90,6 +90,14 @@ class MoreHubScreen extends ConsumerWidget {
             subtitle: 'Chiffrement .portfolio, Google Drive, WebDAV/Nextcloud, biométrie',
             onTap: () => context.push('/settings'),
           ),
+          const SizedBox(height: 10),
+          _HubTile(
+            icon: Icons.favorite_rounded,
+            color: const Color(0xFFEC4899),
+            title: 'Soutenir le projet (Faire un don)',
+            subtitle: 'Bitcoin (BTC), Ethereum (ETH) & Monero (XMR)',
+            onTap: () => context.push('/support'),
+          ),
         ],
       ),
     );

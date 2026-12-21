@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.4 — Page de dons Crypto (BTC, ETH, XMR)
+
+### Nouveautés
+- **Page « Soutenir le projet »** accessible depuis **Plus → Soutenir le projet (Faire un don)** : adresses Bitcoin (BTC), Ethereum (ETH) et Monero (XMR) avec bouton copier en 1 clic et QR codes scannables.
+
+---
+
 ## v1.2.3 — Navigation simplifiée à 4 onglets
 
 ### Améliorations

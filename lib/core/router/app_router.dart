@@ -6,6 +6,7 @@ import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/dividends/dividends_screen.dart';
 import '../../features/holdings/holdings_screen.dart';
 import '../../features/more/more_hub_screen.dart';
+import '../../features/more/support_screen.dart';
 import '../../features/performance/performance_screen.dart';
 import '../../features/risk/risk_and_fees_screen.dart';
 import '../../features/securities/securities_list_screen.dart';
@@ -99,6 +100,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/alerts',
       builder: (_, _) => const AlertsScreen(),
+    ),
+    GoRoute(
+      path: '/support',
+      builder: (_, _) => const SupportScreen(),
     ),
   ],
 );

@@ -63,3 +63,11 @@ git push origin v1.0.0
 > **Signature de production (optionnel)** : pour signer les releases CI avec votre propre keystore, ajoutez les secrets GitHub `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` et `ANDROID_KEY_ALIAS`. Sans ces secrets, le workflow génère tout de même des APKs installables.
 
 Voir [docs/GOOGLE_DRIVE_SETUP.md](docs/GOOGLE_DRIVE_SETUP.md) pour configurer gratuitement votre Client ID OAuth Google Drive.
+
+## Soutenir le projet (Dons)
+
+Si cette application open-source vous est utile :
+
+- **Bitcoin (BTC)** : `bc1qtxk6pn6qwtlek0uzqqlud82hljua7g5kek3cax`
+- **Ethereum (ETH)** : `0x1920Ed0CB04A810A042414299045296122af4d8F`
+- **Monero (XMR)** : `85aufVs1qm9Lq9xnvJDByxYoNT7Kin9TN4xmE66A58aMPPfmeKD9cAxSECwnYnHgk25jGCnBrdEDYBjBcJxgnzrkMb29HSc`
