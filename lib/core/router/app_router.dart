@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../../features/accounts/accounts_and_plans_screen.dart';
 import '../../features/alerts/alerts_screen.dart';
 import '../../features/dashboard/dashboard_screen.dart';
@@ -120,11 +121,12 @@ class _MainShellScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       body: navigationShell,
       floatingActionButton: navigationShell.currentIndex <= 2
           ? FloatingActionButton(
-              tooltip: 'Nouvelle opération',
+              tooltip: l10n?.addTransaction ?? 'Nouvelle opération',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const TransactionEditorScreen()),
               ),
@@ -137,26 +139,26 @@ class _MainShellScaffold extends StatelessWidget {
           idx,
           initialLocation: idx == navigationShell.currentIndex,
         ),
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            icon: Icon(Icons.space_dashboard_outlined),
-            selectedIcon: Icon(Icons.space_dashboard_rounded),
-            label: 'Accueil',
+            icon: const Icon(Icons.space_dashboard_outlined),
+            selectedIcon: const Icon(Icons.space_dashboard_rounded),
+            label: l10n?.navDashboard ?? 'Accueil',
           ),
           NavigationDestination(
-            icon: Icon(Icons.trending_up_rounded),
-            selectedIcon: Icon(Icons.trending_up_rounded),
-            label: 'Perf.',
+            icon: const Icon(Icons.trending_up_rounded),
+            selectedIcon: const Icon(Icons.trending_up_rounded),
+            label: l10n?.navPerformance ?? 'Perf.',
           ),
           NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long_rounded),
-            label: 'Opérations',
+            icon: const Icon(Icons.receipt_long_outlined),
+            selectedIcon: const Icon(Icons.receipt_long_rounded),
+            label: l10n?.navTransactions ?? 'Opérations',
           ),
           NavigationDestination(
-            icon: Icon(Icons.apps_rounded),
-            selectedIcon: Icon(Icons.apps_rounded),
-            label: 'Plus',
+            icon: const Icon(Icons.apps_rounded),
+            selectedIcon: const Icon(Icons.apps_rounded),
+            label: l10n?.navMore ?? 'Plus',
           ),
         ],
       ),

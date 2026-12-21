@@ -107,4 +107,44 @@ class NativeBridge {
       return null;
     }
   }
+
+  /// Opens Android Storage Access Framework (SAF) document picker with persistent
+  /// read/write URI permission (works with Syncthing, Nextcloud, Drive, Proton Drive, etc.
+  /// without needing any OAuth scope!).
+  static Future<({String uri, String name, Uint8List bytes})?> openSafDocument() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('openSafDocument');
+      if (res == null) return null;
+      final uri = res['uri'] as String?;
+      final name = res['name'] as String? ?? 'portfolio.portfolio';
+      final bytes = res['bytes'] as Uint8List?;
+      if (uri == null || bytes == null) return null;
+      return (uri: uri, name: name, bytes: bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Uint8List?> readSafUri(String uri) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<Uint8List>('readSafUri', {'uri': uri});
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> writeSafUri(String uri, Uint8List bytes) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('writeSafUri', {
+        'uri': uri,
+        'bytes': bytes,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

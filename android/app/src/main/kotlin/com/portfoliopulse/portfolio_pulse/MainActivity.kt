@@ -1,6 +1,7 @@
 package com.portfoliopulse.portfolio_pulse
 
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
@@ -14,6 +15,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
@@ -36,6 +38,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         private const val CHANNEL = "com.portfoliopulse/native"
         private const val NOTIF_CHANNEL_ID = "portfolio_pulse_alerts"
         private const val REQ_POST_NOTIFICATIONS = 2001
+        private const val REQ_OPEN_SAF_DOCUMENT = 2002
         private const val SHAKE_THRESHOLD_G = 2.35
         private const val SHAKE_DEBOUNCE_MS = 1200L
     }
@@ -46,6 +49,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     private var shakeDetectorEnabled = false
     private var lastShakeTimestamp = 0L
     private var pdfBoxInitialized = false
+    private var pendingSafResult: MethodChannel.Result? = null
     private val bgExecutor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -163,6 +167,55 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                         }
                     }
                 }
+                "openSafDocument" -> {
+                    pendingSafResult?.success(null)
+                    pendingSafResult = result
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        )
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_OPEN_SAF_DOCUMENT)
+                }
+                "readSafUri" -> {
+                    val uriStr = call.argument<String>("uri")
+                    if (uriStr == null) {
+                        result.success(null)
+                    } else {
+                        bgExecutor.execute {
+                            try {
+                                val bytes = contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
+                                runOnUiThread { result.success(bytes) }
+                            } catch (_: Exception) {
+                                runOnUiThread { result.success(null) }
+                            }
+                        }
+                    }
+                }
+                "writeSafUri" -> {
+                    val uriStr = call.argument<String>("uri")
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (uriStr == null || bytes == null) {
+                        result.success(false)
+                    } else {
+                        bgExecutor.execute {
+                            try {
+                                contentResolver.openOutputStream(Uri.parse(uriStr), "wt")?.use { out ->
+                                    out.write(bytes)
+                                    out.flush()
+                                }
+                                runOnUiThread { result.success(true) }
+                            } catch (_: Exception) {
+                                runOnUiThread { result.success(false) }
+                            }
+                        }
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -176,6 +229,52 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     override fun onPause() {
         sensorManager?.unregisterListener(this)
         super.onPause()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_OPEN_SAF_DOCUMENT) {
+            val cb = pendingSafResult
+            pendingSafResult = null
+            if (cb == null) return
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (uri == null) {
+                cb.success(null)
+                return
+            }
+            try {
+                val flags = (data?.flags ?: 0) and
+                    (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    if (flags != 0) flags else (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                )
+            } catch (_: Exception) {
+                // Some providers only grant read permission; fall back gracefully
+            }
+            bgExecutor.execute {
+                try {
+                    var displayName = "portfolio.portfolio"
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) displayName = c.getString(idx) ?: displayName
+                        }
+                    }
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    runOnUiThread {
+                        if (bytes != null) {
+                            cb.success(mapOf("uri" to uri.toString(), "name" to displayName, "bytes" to bytes))
+                        } else {
+                            cb.success(null)
+                        }
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread { cb.error("SAF_ERROR", e.message, null) }
+                }
+            }
+        }
     }
 
     override fun onDestroy() {

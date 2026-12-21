@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import '../../core/security/native_bridge.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/demo_portfolio_generator.dart';
 import '../../domain/parser/portfolio_xml_codec.dart';
@@ -19,6 +20,7 @@ class PortfolioFileEntry {
   final String localPath;
   final PortfolioFileFormat format;
   final String? driveFileId;
+  final String? safUri;
   final String? lastSyncedMd5;
   final DateTime? lastSyncedRemoteModified;
   final DateTime lastModifiedLocal;
@@ -30,6 +32,7 @@ class PortfolioFileEntry {
     required this.localPath,
     required this.format,
     this.driveFileId,
+    this.safUri,
     this.lastSyncedMd5,
     this.lastSyncedRemoteModified,
     required this.lastModifiedLocal,
@@ -41,6 +44,7 @@ class PortfolioFileEntry {
     String? localPath,
     PortfolioFileFormat? format,
     String? driveFileId,
+    String? safUri,
     String? lastSyncedMd5,
     DateTime? lastSyncedRemoteModified,
     DateTime? lastModifiedLocal,
@@ -52,6 +56,7 @@ class PortfolioFileEntry {
       localPath: localPath ?? this.localPath,
       format: format ?? this.format,
       driveFileId: driveFileId ?? this.driveFileId,
+      safUri: safUri ?? this.safUri,
       lastSyncedMd5: lastSyncedMd5 ?? this.lastSyncedMd5,
       lastSyncedRemoteModified: lastSyncedRemoteModified ?? this.lastSyncedRemoteModified,
       lastModifiedLocal: lastModifiedLocal ?? this.lastModifiedLocal,
@@ -65,6 +70,7 @@ class PortfolioFileEntry {
         'localPath': localPath,
         'format': format.name,
         'driveFileId': driveFileId,
+        'safUri': safUri,
         'lastSyncedMd5': lastSyncedMd5,
         'lastSyncedRemoteModified': lastSyncedRemoteModified?.toIso8601String(),
         'lastModifiedLocal': lastModifiedLocal.toIso8601String(),
@@ -80,6 +86,7 @@ class PortfolioFileEntry {
           orElse: () => PortfolioFileFormat.zip,
         ),
         driveFileId: j['driveFileId'] as String?,
+        safUri: j['safUri'] as String?,
         lastSyncedMd5: j['lastSyncedMd5'] as String?,
         lastSyncedRemoteModified: j['lastSyncedRemoteModified'] != null
             ? DateTime.tryParse(j['lastSyncedRemoteModified'] as String)
@@ -90,7 +97,8 @@ class PortfolioFileEntry {
       );
 }
 
-/// Manages local `.portfolio` storage, multi-portfolio registry, and automatic `.bak` backups.
+/// Manages local `.portfolio` storage, multi-portfolio registry, Android SAF in-place
+/// document sync, and automatic `.bak` backups.
 class PortfolioStorageRepository {
   static const _entriesKey = 'pp_portfolio_entries_v1';
   static const _activeIdKey = 'pp_active_portfolio_id_v1';
@@ -99,10 +107,20 @@ class PortfolioStorageRepository {
   /// Per-portfolio write serialization queue to prevent concurrent `.tmp` races.
   final Map<String, Future<void>> _writeQueues = {};
 
+  /// Global registry & FX cache queue to prevent cross-portfolio SharedPreferences races.
+  Future<void> _registryQueue = Future<void>.value();
+
   Future<T> _enqueueWrite<T>(String entryId, Future<T> Function() action) {
     final prev = _writeQueues[entryId] ?? Future<void>.value();
     final next = prev.catchError((_) {}).then((_) => action());
     _writeQueues[entryId] = next.then((_) {}, onError: (_) {});
+    return next;
+  }
+
+  Future<T> _enqueueRegistry<T>(Future<T> Function() action) {
+    final prev = _registryQueue;
+    final next = prev.catchError((_) {}).then((_) => action());
+    _registryQueue = next.then((_) {}, onError: (_) {});
     return next;
   }
 
@@ -135,12 +153,29 @@ class PortfolioStorageRepository {
     return existing;
   }
 
-  Future<void> saveEntries(List<PortfolioFileEntry> entries) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _entriesKey,
-      jsonEncode(entries.map((e) => e.toJson()).toList()),
-    );
+  Future<void> saveEntries(List<PortfolioFileEntry> entries) {
+    return _enqueueRegistry(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _entriesKey,
+        jsonEncode(entries.map((e) => e.toJson()).toList()),
+      );
+    });
+  }
+
+  Future<List<PortfolioFileEntry>> _mutateRegistry(
+    List<PortfolioFileEntry> Function(List<PortfolioFileEntry> current) updater,
+  ) {
+    return _enqueueRegistry(() async {
+      final current = await listEntries();
+      final updated = updater(List<PortfolioFileEntry>.of(current));
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _entriesKey,
+        jsonEncode(updated.map((e) => e.toJson()).toList()),
+      );
+      return updated;
+    });
   }
 
   Future<String?> getActivePortfolioId() async {
@@ -241,23 +276,44 @@ class PortfolioStorageRepository {
     } catch (_) {}
   }
 
-  /// Saves fetched FX rates to the separate local cache file (`fx_rates_cache.json`).
+  /// Merges fetched FX rates into the separate local cache file (`fx_rates_cache.json`)
+  /// atomically via a unique temp file so other portfolios' pairs are never overwritten.
   Future<void> saveFxRatesCache(PortfolioClient client) async {
     if (client.exchangeRates.isEmpty) return;
-    try {
-      final f = await _fxCacheFile();
-      final out = <String, Map<String, double>>{};
-      client.exchangeRates.forEach((pair, map) {
-        final inner = <String, double>{};
-        map.forEach((dt, rate) {
-          final iso =
-              '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
-          inner[iso] = rate;
+    await _enqueueRegistry(() async {
+      try {
+        final f = await _fxCacheFile();
+        final merged = <String, Map<String, double>>{};
+        if (await f.exists()) {
+          final existing = jsonDecode(await f.readAsString());
+          if (existing is Map<String, dynamic>) {
+            existing.forEach((pair, val) {
+              if (val is Map<String, dynamic>) {
+                merged[pair] = {
+                  for (final e in val.entries)
+                    if (e.value is num) e.key: (e.value as num).toDouble(),
+                };
+              }
+            });
+          }
+        }
+        client.exchangeRates.forEach((pair, map) {
+          final target = merged.putIfAbsent(pair, () => {});
+          map.forEach((dt, rate) {
+            final iso =
+                '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+            target[iso] = rate;
+          });
         });
-        out[pair] = inner;
-      });
-      await f.writeAsString(jsonEncode(out), flush: true);
-    } catch (_) {}
+        final tmp = File('${f.path}.${_uuid.v4()}.tmp');
+        try {
+          await tmp.writeAsString(jsonEncode(merged), flush: true);
+          await tmp.rename(f.path);
+        } catch (_) {
+          if (await tmp.exists()) await tmp.delete();
+        }
+      } catch (_) {}
+    });
   }
 
   Future<(PortfolioFileEntry, PortfolioClient)> importBytes({
@@ -265,6 +321,7 @@ class PortfolioStorageRepository {
     required Uint8List bytes,
     String? password,
     String? driveFileId,
+    String? safUri,
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
@@ -284,15 +341,14 @@ class PortfolioStorageRepository {
       localPath: filePath,
       format: decoded.format,
       driveFileId: driveFileId,
+      safUri: safUri,
       lastSyncedMd5: driveMd5 ?? md5.convert(bytes).toString(),
       lastSyncedRemoteModified: driveModifiedTime,
       lastModifiedLocal: DateTime.now(),
       hasUnsyncedChanges: false,
     );
 
-    final entries = await listEntries();
-    entries.add(entry);
-    await saveEntries(entries);
+    await _mutateRegistry((entries) => [...entries, entry]);
     await setActivePortfolioId(entry.id);
     return (entry, decoded.client);
   }
@@ -301,12 +357,83 @@ class PortfolioStorageRepository {
     PortfolioFileEntry entry, {
     String? password,
   }) async {
-    final bytes = await File(entry.localPath).readAsBytes();
+    Uint8List bytes;
+    // If linked to an Android SAF document URI (Syncthing, Nextcloud, Drive app, etc.),
+    // read the latest bytes directly from the SAF URI and keep local cache in sync.
+    if (entry.safUri != null) {
+      final safBytes = await NativeBridge.readSafUri(entry.safUri!);
+      if (safBytes != null && safBytes.isNotEmpty) {
+        bytes = safBytes;
+        final tmp = File('${entry.localPath}.${_uuid.v4()}.tmp');
+        try {
+          await tmp.writeAsBytes(bytes, flush: true);
+          await tmp.rename(entry.localPath);
+        } catch (_) {
+          if (await tmp.exists()) await tmp.delete();
+        }
+      } else {
+        bytes = await File(entry.localPath).readAsBytes();
+      }
+    } else {
+      bytes = await File(entry.localPath).readAsBytes();
+    }
     final decoded = await Isolate.run(
       () => PortfolioXmlCodec.decodeBytes(bytes, password: password),
     );
     await hydrateFxRatesCache(decoded.client);
     return decoded;
+  }
+
+  /// Atomically replaces the local file bytes (e.g., on Google Drive download) through
+  /// the serialized per-entry write queue after creating a local `.bak` snapshot.
+  Future<PortfolioFileEntry> replaceFileBytesAtomic(
+    PortfolioFileEntry entry,
+    Uint8List bytes, {
+    required PortfolioFileFormat format,
+    String? driveFileId,
+    String? lastSyncedMd5,
+    DateTime? lastSyncedRemoteModified,
+    bool hasUnsyncedChanges = false,
+  }) {
+    return _enqueueWrite(entry.id, () async {
+      final targetFile = File(entry.localPath);
+      if (await targetFile.exists()) {
+        await _createBackup(entry.id, targetFile);
+      }
+
+      final tmpFile = File('${entry.localPath}.${_uuid.v4()}.tmp');
+      try {
+        await tmpFile.writeAsBytes(bytes, flush: true);
+        await tmpFile.rename(entry.localPath);
+      } catch (_) {
+        if (await tmpFile.exists()) await tmpFile.delete();
+        rethrow;
+      }
+
+      if (entry.safUri != null) {
+        await NativeBridge.writeSafUri(entry.safUri!, bytes);
+      }
+
+      final updated = entry.copyWith(
+        format: format,
+        driveFileId: driveFileId ?? entry.driveFileId,
+        lastSyncedMd5: lastSyncedMd5 ?? entry.lastSyncedMd5,
+        lastSyncedRemoteModified: lastSyncedRemoteModified ?? entry.lastSyncedRemoteModified,
+        lastModifiedLocal: DateTime.now(),
+        hasUnsyncedChanges: hasUnsyncedChanges,
+      );
+
+      await _mutateRegistry((entries) {
+        final idx = entries.indexWhere((e) => e.id == entry.id);
+        if (idx >= 0) {
+          entries[idx] = updated;
+        } else {
+          entries.add(updated);
+        }
+        return entries;
+      });
+      return updated;
+    });
   }
 
   /// Writes the updated [PortfolioClient] to disk after creating a rotating `.bak` backup.
@@ -343,19 +470,28 @@ class PortfolioStorageRepository {
         rethrow;
       }
 
+      // If linked to an Android SAF document URI, write directly back in-place!
+      bool syncedViaSaf = false;
+      if (entry.safUri != null) {
+        syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, bytes);
+      }
+
       final updated = entry.copyWith(
         lastModifiedLocal: DateTime.now(),
-        hasUnsyncedChanges: markUnsynced ? true : entry.hasUnsyncedChanges,
+        hasUnsyncedChanges: syncedViaSaf
+            ? false
+            : (markUnsynced ? true : entry.hasUnsyncedChanges),
       );
 
-      final entries = await listEntries();
-      final idx = entries.indexWhere((e) => e.id == entry.id);
-      if (idx >= 0) {
-        entries[idx] = updated;
-      } else {
-        entries.add(updated);
-      }
-      await saveEntries(entries);
+      await _mutateRegistry((entries) {
+        final idx = entries.indexWhere((e) => e.id == entry.id);
+        if (idx >= 0) {
+          entries[idx] = updated;
+        } else {
+          entries.add(updated);
+        }
+        return entries;
+      });
       return updated;
     });
   }
@@ -367,21 +503,26 @@ class PortfolioStorageRepository {
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return entry;
     final updated = entry.copyWith(name: trimmed);
-    final entries = await listEntries();
-    final idx = entries.indexWhere((e) => e.id == entry.id);
-    if (idx >= 0) {
-      entries[idx] = updated;
-      await saveEntries(entries);
-    }
+    await _mutateRegistry((entries) {
+      final idx = entries.indexWhere((e) => e.id == entry.id);
+      if (idx >= 0) entries[idx] = updated;
+      return entries;
+    });
     return updated;
   }
 
   Future<void> deleteEntry(PortfolioFileEntry entry) async {
-    final entries = await listEntries();
-    entries.removeWhere((e) => e.id == entry.id);
-    await saveEntries(entries);
+    await _mutateRegistry((entries) {
+      entries.removeWhere((e) => e.id == entry.id);
+      return entries;
+    });
     final f = File(entry.localPath);
     if (await f.exists()) await f.delete();
+    // Clean up orphaned rotating `.bak` backups for this portfolio
+    final backups = await listBackupsFor(entry.id);
+    for (final b in backups) {
+      if (await b.exists()) await b.delete();
+    }
   }
 
   Future<String> computeLocalMd5(PortfolioFileEntry entry) async {

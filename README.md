@@ -55,9 +55,9 @@ flutter run -d linux
 Le workflow GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) compile automatiquement les APKs et publie la **GitHub Release** dès qu'un tag `v*` est poussé :
 
 ```bash
-git remote add origin https://github.com/<VOTRE_USER>/portfolio_performance_mobile.git
+git remote add origin https://github.com/reynoldsenzobeta-dotcom/portfolio-pulse.git
 git push -u origin main
-git push origin v1.0.0
+git push origin v1.6.0
 ```
 
 > **Signature de production (optionnel)** : pour signer les releases CI avec votre propre keystore, ajoutez les secrets GitHub `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` et `ANDROID_KEY_ALIAS`. Sans ces secrets, le workflow génère tout de même des APKs installables.

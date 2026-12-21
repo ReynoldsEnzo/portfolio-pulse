@@ -145,6 +145,8 @@ class GoogleDriveSyncService {
     }
   }
 
+  static const int maxDownloadBytes = 100 * 1024 * 1024; // 100 MB safety cap
+
   Future<(DriveFileSummary, Uint8List)> _downloadFileWithApi(
     drive.DriveApi api,
     String fileId,
@@ -154,24 +156,35 @@ class GoogleDriveSyncService {
       $fields: 'id, name, md5Checksum, modifiedTime, size',
     ) as drive.File;
 
+    final declaredSize = int.tryParse(meta.size ?? '');
+    if (declaredSize != null && declaredSize > maxDownloadBytes) {
+      throw const FormatException('Sécurité : fichier Google Drive supérieur à 100 Mo refusé.');
+    }
+
     final media = await api.files.get(
       fileId,
       downloadOptions: drive.DownloadOptions.fullMedia,
     ) as drive.Media;
 
-    final chunks = <int>[];
+    final builder = BytesBuilder(copy: false);
+    int received = 0;
     await for (final chunk in media.stream) {
-      chunks.addAll(chunk);
+      received += chunk.length;
+      if (received > maxDownloadBytes) {
+        throw const FormatException('Sécurité : téléchargement Google Drive limité à 100 Mo.');
+      }
+      builder.add(chunk);
     }
+    final bytes = builder.toBytes();
 
     final summary = DriveFileSummary(
       id: meta.id ?? fileId,
       name: meta.name ?? 'portfolio.portfolio',
       md5Checksum: meta.md5Checksum,
       modifiedTime: meta.modifiedTime,
-      sizeBytes: chunks.length,
+      sizeBytes: bytes.length,
     );
-    return (summary, Uint8List.fromList(chunks));
+    return (summary, bytes);
   }
 
   /// Smart bidirectional sync with MD5/modifiedTime conflict detection.
@@ -198,9 +211,13 @@ class GoogleDriveSyncService {
     try {
       final localBytes = await File(entry.localPath).readAsBytes();
 
-      // Case 1: New file never uploaded to Drive -> upload & link
+      // Case 1: New file never uploaded to Drive -> upload & link (avoid double .portfolio.portfolio)
       if (entry.driveFileId == null) {
-        final created = await _uploadNewFile(api, '${entry.name}.portfolio', localBytes);
+        final targetName = entry.name.toLowerCase().endsWith('.portfolio') ||
+                entry.name.toLowerCase().endsWith('.xml')
+            ? entry.name
+            : '${entry.name}.portfolio';
+        final created = await _uploadNewFile(api, targetName, localBytes);
         return SyncResult(
           status: SyncStatus.uploaded,
           message: 'Fichier envoyé sur Google Drive (${created.name}).',

@@ -24,11 +24,13 @@ class WebDavSyncService {
 
   WebDavSyncService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
 
+  void close() => _http.close();
+
   Map<String, String> _authHeaders(String username, String password) {
     final token = base64Encode(utf8.encode('$username:$password'));
     return {
       'Authorization': 'Basic $token',
-      'User-Agent': 'PortfolioPulse/1.1',
+      'User-Agent': 'PortfolioPulse/1.6',
     };
   }
 
@@ -50,6 +52,7 @@ class WebDavSyncService {
     _validateHttpsUrl(baseUrl);
     final cleanBase = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
     final req = http.Request('PROPFIND', Uri.parse(cleanBase))
+      ..followRedirects = false
       ..headers.addAll({
         ..._authHeaders(username, password),
         'Depth': '1',
@@ -96,7 +99,8 @@ class WebDavSyncService {
     return entries;
   }
 
-  /// Downloads a file from WebDAV and returns `(bytes, etag)`.
+  /// Downloads a file from WebDAV (with redirects disabled so Basic Auth is never
+  /// leaked to an HTTP downgrade or external host) and returns `(bytes, etag)`.
   Future<(Uint8List, String?)> downloadFile({
     required String baseUrl,
     required String fileHrefOrName,
@@ -105,16 +109,23 @@ class WebDavSyncService {
   }) async {
     _validateHttpsUrl(baseUrl);
     final targetUri = _resolveFileUri(baseUrl, fileHrefOrName);
-    final res = await _http
-        .get(targetUri, headers: _authHeaders(username, password))
-        .timeout(const Duration(seconds: 25));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Erreur téléchargement WebDAV (${res.statusCode})');
+    final req = http.Request('GET', targetUri)
+      ..followRedirects = false
+      ..headers.addAll(_authHeaders(username, password));
+    final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
+    if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      throw const FormatException(
+        'Sécurité WebDAV : redirection HTTP bloquée (protège vos identifiants).',
+      );
     }
-    return (res.bodyBytes, res.headers['etag']);
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw Exception('Erreur téléchargement WebDAV (${streamed.statusCode})');
+    }
+    final bytes = await streamed.stream.toBytes();
+    return (bytes, streamed.headers['etag']);
   }
 
-  /// Uploads a `.portfolio` file via HTTP PUT.
+  /// Uploads a `.portfolio` file via HTTP PUT (with redirects strictly disabled).
   Future<String?> uploadFile({
     required String baseUrl,
     required String fileName,
@@ -131,19 +142,26 @@ class WebDavSyncService {
       if (expectedEtag != null && expectedEtag.isNotEmpty) 'If-Match': expectedEtag,
     };
 
-    final res = await _http
-        .put(targetUri, headers: headers, body: bytes)
-        .timeout(const Duration(seconds: 25));
+    final req = http.Request('PUT', targetUri)
+      ..followRedirects = false
+      ..headers.addAll(headers)
+      ..bodyBytes = bytes;
+    final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
 
-    if (res.statusCode == 412) {
+    if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      throw const FormatException(
+        'Sécurité WebDAV : redirection HTTP bloquée lors de l\'envoi.',
+      );
+    }
+    if (streamed.statusCode == 412) {
       throw const FormatException(
         'Conflit WebDAV (412) : le fichier distant a été modifié par un autre appareil.',
       );
     }
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Erreur upload WebDAV (${res.statusCode})');
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw Exception('Erreur upload WebDAV (${streamed.statusCode})');
     }
-    return res.headers['etag'];
+    return streamed.headers['etag'];
   }
 
   Uri _resolveFileUri(String baseUrl, String hrefOrName) {

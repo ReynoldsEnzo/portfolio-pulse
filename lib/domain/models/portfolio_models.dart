@@ -61,7 +61,23 @@ class PortfolioClient {
   final List<Uint8List> preservedProtobufFields;
 
   /// Lazily maintained sorted dayKey -> rate index for O(log N) FX lookups.
-  final Map<String, (int length, List<(int, double)> sorted)> _fxSortedCache = {};
+  final Map<String, (int length, double firstVal, double lastVal, List<(int, double)> sorted)>
+      _fxSortedCache = {};
+
+  /// Sets an exchange rate on [date] and immediately invalidates the sorted FX cache for [pair].
+  void setExchangeRate(String pair, DateTime date, double rate) {
+    final day = DateTime(date.year, date.month, date.day);
+    exchangeRates.putIfAbsent(pair, () => {})[day] = rate;
+    _fxSortedCache.remove(pair);
+  }
+
+  void invalidateFxCache([String? pair]) {
+    if (pair == null) {
+      _fxSortedCache.clear();
+    } else {
+      _fxSortedCache.remove(pair);
+    }
+  }
 
   PortfolioClient({
     this.version = 66,
@@ -172,15 +188,20 @@ class PortfolioClient {
     final exact = series[target];
     if (exact != null) return exact;
 
+    final firstVal = series.values.first;
+    final lastVal = series.values.last;
     final cached = _fxSortedCache[key];
     List<(int, double)> sorted;
-    if (cached != null && cached.$1 == series.length) {
-      sorted = cached.$2;
+    if (cached != null &&
+        cached.$1 == series.length &&
+        cached.$2 == firstVal &&
+        cached.$3 == lastVal) {
+      sorted = cached.$4;
     } else {
       sorted = [
         for (final e in series.entries) (_dayKeyOf(e.key), e.value),
       ]..sort((a, b) => a.$1.compareTo(b.$1));
-      _fxSortedCache[key] = (series.length, sorted);
+      _fxSortedCache[key] = (series.length, firstVal, lastVal, sorted);
     }
 
     final targetKey = _dayKeyOf(target);
@@ -387,6 +408,34 @@ class Security {
     }
     if (latest == null || !day.isBefore(latest!.date)) {
       latest = LatestSecurityPrice(date: day, valueRaw: newPrice.valueRaw);
+    }
+    updatedAt = DateTime.now();
+  }
+
+  /// Merges a batch of historical prices in O(P log P) (sorting ONCE instead of per point).
+  void upsertPricesBatch(Map<DateTime, double> batch) {
+    if (batch.isEmpty) return;
+    final byDayKey = <int, SecurityPrice>{
+      for (final p in prices)
+        (p.date.year * 10000 + p.date.month * 100 + p.date.day): p,
+    };
+    SecurityPrice? newest;
+    for (final entry in batch.entries) {
+      if (entry.value <= 0) continue;
+      final day = DateTime(entry.key.year, entry.key.month, entry.key.day);
+      final k = day.year * 10000 + day.month * 100 + day.day;
+      final sp = SecurityPrice.fromDouble(date: day, price: entry.value);
+      byDayKey[k] = sp;
+      if (newest == null || !sp.date.isBefore(newest.date)) {
+        newest = sp;
+      }
+    }
+    final sortedKeys = byDayKey.keys.toList()..sort();
+    prices
+      ..clear()
+      ..addAll([for (final k in sortedKeys) byDayKey[k]!]);
+    if (newest != null && (latest == null || !newest.date.isBefore(latest!.date))) {
+      latest = LatestSecurityPrice(date: newest.date, valueRaw: newest.valueRaw);
     }
     updatedAt = DateTime.now();
   }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../data/sync/google_drive_sync_service.dart';
@@ -23,6 +24,7 @@ class SettingsAndSyncScreen extends ConsumerStatefulWidget {
 class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
   String? _driveUserEmail;
   String? _webDavUrl;
+  String _installedVersion = GitHubUpdateService.currentVersion;
   List<File> _snapshots = const [];
   bool _isCheckingUpdate = false;
   bool _isDownloadingUpdate = false;
@@ -37,6 +39,12 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     _driveUserEmail = drive.currentUser?.email;
     _loadWebDavStatus();
     _loadSnapshots();
+    _loadInstalledVersion();
+  }
+
+  Future<void> _loadInstalledVersion() async {
+    final v = await GitHubUpdateService.getInstalledVersion();
+    if (mounted) setState(() => _installedVersion = v);
   }
 
   Future<void> _loadSnapshots() async {
@@ -95,7 +103,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Version installée : v${GitHubUpdateService.currentVersion}',
+                            'Version installée : v$_installedVersion',
                             style: theme.textTheme.titleMedium,
                           ),
                           Text(
@@ -433,7 +441,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       ),
                       subtitle: Text(
                         '${_formatLabel(entry.format)}'
-                        '${entry.driveFileId != null ? ' • Drive' : ' • Local'}'
+                        '${entry.safUri != null ? ' • SAF (In-Place)' : (entry.driveFileId != null ? ' • Drive' : ' • Local')}'
                         '${entry.hasUnsyncedChanges ? ' • Modifié' : ''}',
                       ),
                       trailing: Row(
@@ -479,6 +487,17 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
             ],
           ),
           const SizedBox(height: 8),
+          if (Platform.isAndroid) ...[
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                onPressed: _openViaAndroidSaf,
+                icon: const Icon(Icons.folder_shared_rounded, size: 18),
+                label: const Text('Ouvrir via Android SAF (Syncthing / Nextcloud / Drive sans OAuth)'),
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
           TextButton.icon(
             onPressed: () => ref.read(portfolioProvider.notifier).loadNewDemoPortfolio(),
             icon: const Icon(Icons.auto_awesome_rounded, size: 18),
@@ -1051,10 +1070,22 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     await _importBytesWithOptionalPassword(name, bytes);
   }
 
+  Future<void> _openViaAndroidSaf() async {
+    final doc = await NativeBridge.openSafDocument();
+    if (doc == null) return;
+    final name = p.basenameWithoutExtension(doc.name);
+    await _importBytesWithOptionalPassword(
+      name,
+      doc.bytes,
+      safUri: doc.uri,
+    );
+  }
+
   Future<void> _importBytesWithOptionalPassword(
     String name,
     Uint8List bytes, {
     String? driveFileId,
+    String? safUri,
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
@@ -1069,10 +1100,15 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
             bytes: bytes,
             password: password,
             driveFileId: driveFileId,
+            safUri: safUri,
             driveMd5: driveMd5,
             driveModifiedTime: driveModifiedTime,
           );
-      _snack('Portefeuille "$name" importé avec succès.');
+      _snack(
+        safUri != null
+            ? 'Portefeuille "$name" lié en direct via Android SAF !'
+            : 'Portefeuille "$name" importé avec succès.',
+      );
     } catch (e) {
       _snack('Échec import : $e');
     }

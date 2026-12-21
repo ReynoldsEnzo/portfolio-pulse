@@ -1,18 +1,22 @@
 import 'package:intl/intl.dart';
 
 class AppFormatters {
+  /// Global active locale synchronized with `appSettingsProvider` (`'fr_FR'` or `'en_US'`).
+  static String defaultLocale = 'fr_FR';
+
   static String currency(
     double value, {
     String currencyCode = 'EUR',
     bool discreet = false,
     bool signed = false,
     int decimals = 2,
-    String locale = 'fr_FR',
+    String? locale,
   }) {
     if (discreet) return '•••••';
+    final loc = locale ?? defaultLocale;
     final symbol = currencySymbol(currencyCode);
     final fmt = NumberFormat.currency(
-      locale: locale,
+      locale: loc,
       symbol: symbol,
       decimalDigits: decimals,
     );
@@ -26,12 +30,12 @@ class AppFormatters {
     double value, {
     String currencyCode = 'EUR',
     bool discreet = false,
-    String locale = 'fr_FR',
+    String? locale,
   }) {
     if (discreet) return '••••';
     final symbol = currencySymbol(currencyCode);
     final fmt = NumberFormat.compactCurrency(
-      locale: locale,
+      locale: locale ?? defaultLocale,
       symbol: symbol,
       decimalDigits: 1,
     );
@@ -42,12 +46,12 @@ class AppFormatters {
     double ratio, {
     bool signed = true,
     int decimals = 2,
-    String locale = 'fr_FR',
+    String? locale,
   }) {
     if (ratio.isNaN || ratio.isInfinite) return '—';
     final pct = ratio * 100.0;
     final fmt = NumberFormat.decimalPatternDigits(
-      locale: locale,
+      locale: locale ?? defaultLocale,
       decimalDigits: decimals,
     );
     final str = '${fmt.format(pct.abs())} %';
@@ -56,21 +60,21 @@ class AppFormatters {
     return str;
   }
 
-  static String shares(double value, {String locale = 'fr_FR'}) {
+  static String shares(double value, {String? locale}) {
     final decimals = (value - value.roundToDouble()).abs() < 1e-6 ? 0 : 4;
     final fmt = NumberFormat.decimalPatternDigits(
-      locale: locale,
+      locale: locale ?? defaultLocale,
       decimalDigits: decimals,
     );
     return fmt.format(value);
   }
 
-  static String date(DateTime dt, {String locale = 'fr_FR'}) {
-    return DateFormat.yMMMd(locale).format(dt);
+  static String date(DateTime dt, {String? locale}) {
+    return DateFormat.yMMMd(locale ?? defaultLocale).format(dt);
   }
 
   static String dateShort(DateTime dt) {
-    return DateFormat('dd/MM/yyyy').format(dt);
+    return DateFormat(defaultLocale.startsWith('en') ? 'yyyy-MM-dd' : 'dd/MM/yyyy').format(dt);
   }
 
   static String isoDate(DateTime dt) {

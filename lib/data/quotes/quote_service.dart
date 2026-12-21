@@ -14,41 +14,59 @@ class QuoteUpdateSummary {
   });
 }
 
-/// Fetches latest & historical prices from Yahoo Finance and CoinGecko in parallel
-/// batches, plus live FX rates for multi-currency portfolios.
+/// Fetches latest & historical prices from Yahoo Finance (in parallel batches)
+/// and CoinGecko (in a single batched HTTP call per currency to avoid 429 limits),
+/// plus live FX rates for multi-currency portfolios.
 class LiveQuoteService {
   static const int _maxConcurrency = 6;
+  static const String _userAgent = 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.6';
   final http.Client _http;
 
   LiveQuoteService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
+
+  void close() => _http.close();
 
   Future<QuoteUpdateSummary> updateAllQuotes(PortfolioClient client) async {
     int updatedSec = 0;
     int updatedFx = 0;
     final errors = <String>[];
 
-    // 1. Update active securities in parallel batches
-    final targets = client.securities.where((sec) {
+    final active = client.securities.where((sec) {
       if (sec.isRetired) return false;
       final feed = (sec.feed ?? 'YAHOO').toUpperCase();
       return feed != 'MANUAL' && feed != 'NONE';
     }).toList();
 
-    for (int i = 0; i < targets.length; i += _maxConcurrency) {
-      final batch = targets.sublist(
+    final coinGeckoSecs = <Security>[];
+    final yahooSecs = <Security>[];
+    for (final sec in active) {
+      final feed = (sec.feed ?? 'YAHOO').toUpperCase();
+      if (feed.contains('COINGECKO')) {
+        coinGeckoSecs.add(sec);
+      } else if (sec.tickerSymbol != null && sec.tickerSymbol!.trim().isNotEmpty) {
+        yahooSecs.add(sec);
+      }
+    }
+
+    // 1a. Batch all CoinGecko securities into 1 HTTP call (avoids HTTP 429 rate-limits)
+    if (coinGeckoSecs.isNotEmpty) {
+      try {
+        updatedSec += await _updateCoinGeckoBatch(coinGeckoSecs, errors);
+      } catch (e) {
+        errors.add('CoinGecko: $e');
+      }
+    }
+
+    // 1b. Update Yahoo Finance securities in parallel batches (O(P log P) batch upsert)
+    for (int i = 0; i < yahooSecs.length; i += _maxConcurrency) {
+      final batch = yahooSecs.sublist(
         i,
-        (i + _maxConcurrency < targets.length) ? i + _maxConcurrency : targets.length,
+        (i + _maxConcurrency < yahooSecs.length) ? i + _maxConcurrency : yahooSecs.length,
       );
       await Future.wait(
         batch.map((sec) async {
-          final feed = (sec.feed ?? 'YAHOO').toUpperCase();
           try {
-            bool ok = false;
-            if (feed.contains('COINGECKO')) {
-              ok = await _updateFromCoinGecko(sec);
-            } else if (sec.tickerSymbol != null && sec.tickerSymbol!.trim().isNotEmpty) {
-              ok = await _updateFromYahoo(sec);
-            }
+            final ok = await _updateFromYahoo(sec);
             if (ok) updatedSec++;
           } catch (e) {
             errors.add('${sec.name}: $e');
@@ -112,10 +130,12 @@ class LiveQuoteService {
       'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d',
     );
     final res = await _http.get(uri, headers: {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.4',
+      'User-Agent': _userAgent,
     }).timeout(const Duration(seconds: 12));
 
-    if (res.statusCode != 200) return false;
+    if (res.statusCode != 200) {
+      throw Exception('HTTP ${res.statusCode}');
+    }
     final json = jsonDecode(res.body) as Map<String, dynamic>;
     final chart = json['chart'] as Map<String, dynamic>?;
     final results = chart?['result'] as List<dynamic>?;
@@ -127,14 +147,13 @@ class LiveQuoteService {
     final quotes = (indicators?['quote'] as List<dynamic>?)?.first as Map<String, dynamic>?;
     final closes = quotes?['close'] as List<dynamic>?;
 
-    bool anyUpdated = false;
+    final batch = <DateTime, double>{};
     if (timestamps != null && closes != null) {
       for (int i = 0; i < timestamps.length && i < closes.length; i++) {
         final closeVal = closes[i];
         if (closeVal is num && closeVal > 0) {
           final dt = DateTime.fromMillisecondsSinceEpoch(timestamps[i].toInt() * 1000, isUtc: true);
-          sec.upsertPrice(DateTime(dt.year, dt.month, dt.day), closeVal.toDouble());
-          anyUpdated = true;
+          batch[DateTime(dt.year, dt.month, dt.day)] = closeVal.toDouble();
         }
       }
     }
@@ -143,11 +162,12 @@ class LiveQuoteService {
     final regPrice = meta?['regularMarketPrice'];
     if (regPrice is num && regPrice > 0) {
       final now = DateTime.now();
-      sec.upsertPrice(DateTime(now.year, now.month, now.day), regPrice.toDouble());
-      anyUpdated = true;
+      batch[DateTime(now.year, now.month, now.day)] = regPrice.toDouble();
     }
 
-    return anyUpdated;
+    if (batch.isEmpty) return false;
+    sec.upsertPricesBatch(batch);
+    return true;
   }
 
   /// Resolves CoinGecko coin ID using Portfolio Performance's `onlineId` first,
@@ -160,23 +180,34 @@ class LiveQuoteService {
     return sec.name.trim().toLowerCase();
   }
 
-  Future<bool> _updateFromCoinGecko(Security sec) async {
-    final coinId = resolveCoinGeckoId(sec);
-    final vs = sec.currencyCode.toLowerCase();
+  Future<int> _updateCoinGeckoBatch(List<Security> secs, List<String> errors) async {
+    final ids = secs.map(resolveCoinGeckoId).toSet().join(',');
+    final currencies = secs.map((s) => s.currencyCode.toLowerCase()).toSet().join(',');
     final uri = Uri.parse(
-      'https://api.coingecko.com/api/v3/simple/price?ids=${Uri.encodeComponent(coinId)}&vs_currencies=$vs',
+      'https://api.coingecko.com/api/v3/simple/price?ids=${Uri.encodeComponent(ids)}&vs_currencies=${Uri.encodeComponent(currencies)}',
     );
-    final res = await _http.get(uri).timeout(const Duration(seconds: 10));
-    if (res.statusCode != 200) return false;
-    final json = jsonDecode(res.body) as Map<String, dynamic>;
-    final coinData = json[coinId] as Map<String, dynamic>?;
-    final price = coinData?[vs];
-    if (price is num && price > 0) {
-      final now = DateTime.now();
-      sec.upsertPrice(DateTime(now.year, now.month, now.day), price.toDouble());
-      return true;
+    final res = await _http.get(uri, headers: {'User-Agent': _userAgent}).timeout(
+      const Duration(seconds: 12),
+    );
+    if (res.statusCode != 200) {
+      errors.add('CoinGecko: HTTP ${res.statusCode}');
+      return 0;
     }
-    return false;
+    final json = jsonDecode(res.body) as Map<String, dynamic>;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    int updated = 0;
+    for (final sec in secs) {
+      final coinId = resolveCoinGeckoId(sec);
+      final vs = sec.currencyCode.toLowerCase();
+      final coinData = json[coinId] as Map<String, dynamic>?;
+      final price = coinData?[vs];
+      if (price is num && price > 0) {
+        sec.upsertPrice(today, price.toDouble());
+        updated++;
+      }
+    }
+    return updated;
   }
 
   Future<bool> _updateYahooFxPair(PortfolioClient client, String from, String to) async {
@@ -192,9 +223,11 @@ class LiveQuoteService {
       'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d',
     );
     final res = await _http.get(uri, headers: {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.4',
+      'User-Agent': _userAgent,
     }).timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) return false;
+    if (res.statusCode != 200) {
+      throw Exception('HTTP ${res.statusCode}');
+    }
     final json = jsonDecode(res.body) as Map<String, dynamic>;
     final results = (json['chart'] as Map<String, dynamic>?)?['result'] as List<dynamic>?;
     if (results == null || results.isEmpty) return false;
@@ -205,14 +238,13 @@ class LiveQuoteService {
         ?.first as Map<String, dynamic>?;
     final closes = quotes?['close'] as List<dynamic>?;
 
-    final map = client.exchangeRates.putIfAbsent(pairKey, () => {});
     bool updated = false;
     if (timestamps != null && closes != null) {
       for (int i = 0; i < timestamps.length && i < closes.length; i++) {
         final c = closes[i];
         if (c is num && c > 0) {
           final dt = DateTime.fromMillisecondsSinceEpoch(timestamps[i].toInt() * 1000, isUtc: true);
-          map[DateTime(dt.year, dt.month, dt.day)] = c.toDouble();
+          client.setExchangeRate(pairKey, dt, c.toDouble());
           updated = true;
         }
       }

@@ -105,6 +105,26 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
 final priceAlertsProvider =
     StateNotifierProvider<PriceAlertsNotifier, List<PriceAlertRule>>((ref) => PriceAlertsNotifier());
 
+/// Computes the exact next scheduled DCA date >= [now] by stepping from [startDate]
+/// in multiples of [intervalMonths], preserving quarterly/semi-annual phase and
+/// respecting upcoming due dates within the current month.
+DateTime computeNextDcaDate(DateTime startDate, int intervalMonths, {DateTime? now}) {
+  final step = intervalMonths <= 0 ? 1 : intervalMonths;
+  final today = now ?? DateTime.now();
+  final todayDay = DateTime(today.year, today.month, today.day);
+  final anchorDay = startDate.day.clamp(1, 28);
+  var candidate = DateTime(startDate.year, startDate.month, anchorDay);
+  if (!candidate.isBefore(todayDay)) return candidate;
+
+  final monthsDiff = (todayDay.year - startDate.year) * 12 + (todayDay.month - startDate.month);
+  final steps = (monthsDiff ~/ step) * step;
+  candidate = DateTime(startDate.year, startDate.month + steps, anchorDay);
+  while (candidate.isBefore(todayDay)) {
+    candidate = DateTime(candidate.year, candidate.month + step, anchorDay);
+  }
+  return candidate;
+}
+
 class AlertsScreen extends ConsumerWidget {
   const AlertsScreen({super.key});
 
@@ -213,8 +233,7 @@ class AlertsScreen extends ConsumerWidget {
           else
             ...client.plans.map((plan) {
               final sec = client.findSecurityByUuid(plan.securityUuid);
-              final now = DateTime.now();
-              final nextDate = DateTime(now.year, now.month + plan.intervalMonths, plan.startDate.day.clamp(1, 28));
+              final nextDate = computeNextDcaDate(plan.startDate, plan.intervalMonths);
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: FintechCard(
@@ -260,69 +279,73 @@ class AlertsScreen extends ConsumerWidget {
       text: client.securities.first.latestPrice.toStringAsFixed(2),
     );
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('Nouvelle alerte de cours'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: secUuid,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Titre'),
-                items: client.securities
-                    .map((s) => DropdownMenuItem(
-                          value: s.uuid,
-                          child: Text(s.name, overflow: TextOverflow.ellipsis),
-                        ))
-                    .toList(),
-                onChanged: (v) {
-                  if (v == null) return;
-                  setLocal(() {
-                    secUuid = v;
-                    final s = client.findSecurityByUuid(v);
-                    if (s != null) priceCtrl.text = s.latestPrice.toStringAsFixed(2);
-                  });
-                },
-              ),
-              const SizedBox(height: 10),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: true, label: Text('Hausse (≥)')),
-                  ButtonSegment(value: false, label: Text('Baisse (≤)')),
-                ],
-                selected: {triggerAbove},
-                onSelectionChanged: (v) => setLocal(() => triggerAbove = v.first),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: priceCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Cours cible'),
-              ),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('Nouvelle alerte de cours'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: secUuid,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Titre'),
+                  items: client.securities
+                      .map((s) => DropdownMenuItem(
+                            value: s.uuid,
+                            child: Text(s.name, overflow: TextOverflow.ellipsis),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setLocal(() {
+                      secUuid = v;
+                      final s = client.findSecurityByUuid(v);
+                      if (s != null) priceCtrl.text = s.latestPrice.toStringAsFixed(2);
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: true, label: Text('Hausse (≥)')),
+                    ButtonSegment(value: false, label: Text('Baisse (≤)')),
+                  ],
+                  selected: {triggerAbove},
+                  onSelectionChanged: (v) => setLocal(() => triggerAbove = v.first),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: priceCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Cours cible'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Créer')),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Créer')),
-          ],
         ),
-      ),
-    );
+      );
 
-    if (ok == true) {
-      final price = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
-      if (price != null && price > 0) {
-        await ref.read(priceAlertsProvider.notifier).addRule(
-              PriceAlertRule(
-                securityUuid: secUuid,
-                targetPrice: price,
-                triggerAbove: triggerAbove,
-              ),
-            );
+      if (ok == true) {
+        final price = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
+        if (price != null && price > 0) {
+          await ref.read(priceAlertsProvider.notifier).addRule(
+                PriceAlertRule(
+                  securityUuid: secUuid,
+                  targetPrice: price,
+                  triggerAbove: triggerAbove,
+                ),
+              );
+        }
       }
+    } finally {
+      priceCtrl.dispose();
     }
   }
 }

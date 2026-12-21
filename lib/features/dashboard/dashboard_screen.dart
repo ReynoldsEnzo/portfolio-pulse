@@ -9,6 +9,7 @@ import '../../data/sync/google_drive_sync_service.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../state/portfolio_providers.dart';
+import '../alerts/alerts_screen.dart';
 
 enum _AssetSort { valueDesc, dailyDesc, totalGainDesc, nameAsc }
 
@@ -109,9 +110,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       ],
                     ),
                     Text(
-                      pState.activeEntry?.hasUnsyncedChanges == true
-                          ? 'Modifié localement • $curr'
-                          : 'Synchronisé • $curr',
+                      pState.activeEntry?.safUri != null
+                          ? 'SAF Sync • $curr'
+                          : pState.activeEntry?.driveFileId != null
+                              ? (pState.activeEntry?.hasUnsyncedChanges == true
+                                  ? 'Modifié localement • $curr'
+                                  : 'Drive synchronisé • $curr')
+                              : 'Local • $curr',
                       style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
                     ),
                   ],
@@ -152,6 +157,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 ? null
                 : () async {
                     final summary = await ref.read(portfolioProvider.notifier).refreshLiveQuotes();
+                    final updatedClient = ref.read(portfolioProvider).client;
+                    if (updatedClient != null) {
+                      await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(updatedClient);
+                    }
                     if (context.mounted && summary != null) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(

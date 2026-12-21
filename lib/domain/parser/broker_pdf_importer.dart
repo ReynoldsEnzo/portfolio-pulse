@@ -78,33 +78,56 @@ class BrokerPdfImporter {
     // 1. Scan raw uncompressed content streams
     extractOperators(rawLatin);
 
-    // 2. Scan FlateDecode streams
+    // 2. Scan FlateDecode streams in O(N) using start offset (zero substring copies)
+    //    with a strict 20 MB decompression cap per stream to block PDF bombs.
+    const maxPdfStreamBytes = 20 * 1024 * 1024;
     final streamStartPattern = RegExp(r'stream\r?\n');
     final endStreamPattern = RegExp(r'\r?\n?endstream');
     int searchFrom = 0;
     while (searchFrom < rawLatin.length) {
-      final startMatch = streamStartPattern.firstMatch(rawLatin.substring(searchFrom));
+      final startMatch = streamStartPattern.matchAsPrefix(rawLatin, searchFrom) ??
+          streamStartPattern.allMatches(rawLatin, searchFrom).firstOrNull;
       if (startMatch == null) break;
-      final dataStart = searchFrom + startMatch.end;
-      final endMatch = endStreamPattern.firstMatch(rawLatin.substring(dataStart));
+      final dataStart = startMatch.end;
+      final endMatch = endStreamPattern.allMatches(rawLatin, dataStart).firstOrNull;
       if (endMatch == null) break;
-      final dataEnd = dataStart + endMatch.start;
-      searchFrom = dataStart + endMatch.end;
+      final dataEnd = endMatch.start;
+      searchFrom = endMatch.end;
 
       if (dataEnd <= dataStart || dataEnd > pdfBytes.length) continue;
       final slice = Uint8List.sublistView(pdfBytes, dataStart, dataEnd);
       try {
-        final inflated = ZLibDecoder().convert(slice);
+        final inflated = _inflateBounded(slice, maxPdfStreamBytes);
         final decoded = latin1.decode(inflated, allowInvalid: true);
         if (decoded.contains('Tj') || decoded.contains('TJ')) {
           extractOperators(decoded);
         }
       } catch (_) {
-        // Not a FlateDecode text stream (image, font, etc.) -> skip cleanly
+        // Not a FlateDecode text stream (image, font, etc.) or exceeded safety cap
       }
     }
 
     return out.toString();
+  }
+
+  static Uint8List _inflateBounded(Uint8List compressed, int maxBytes) {
+    final builder = BytesBuilder(copy: false);
+    int total = 0;
+    final sink = _PdfBoundedSink(maxBytes, (chunk) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        throw const FormatException('PDF stream exceeded decompression limit.');
+      }
+      builder.add(chunk);
+    });
+    final conv = ZLibDecoder().startChunkedConversion(sink);
+    const chunkSize = 32 * 1024;
+    for (int off = 0; off < compressed.length; off += chunkSize) {
+      final end = (off + chunkSize < compressed.length) ? off + chunkSize : compressed.length;
+      conv.add(Uint8List.sublistView(compressed, off, end));
+    }
+    conv.close();
+    return builder.toBytes();
   }
 
   static String _unescapePdfString(String s) {
@@ -380,4 +403,17 @@ class BrokerPdfImporter {
     }
     return double.tryParse(s);
   }
+}
+
+class _PdfBoundedSink implements Sink<List<int>> {
+  final int maxBytes;
+  final void Function(List<int>) onChunk;
+
+  _PdfBoundedSink(this.maxBytes, this.onChunk);
+
+  @override
+  void add(List<int> data) => onChunk(data);
+
+  @override
+  void close() {}
 }

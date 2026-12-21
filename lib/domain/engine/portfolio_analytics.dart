@@ -22,6 +22,7 @@ class SecurityPosition {
   final double dailyChangeBase;
   final double dailyChangeRatio;
   final double fifoCostBasisBase;
+  final double totalInvestedBase;
   final double realizedGainBase;
   final double dividendsBase;
   final double feesBase;
@@ -38,6 +39,7 @@ class SecurityPosition {
     this.dailyChangeBase = 0.0,
     this.dailyChangeRatio = 0.0,
     required this.fifoCostBasisBase,
+    this.totalInvestedBase = 0.0,
     required this.realizedGainBase,
     required this.dividendsBase,
     required this.feesBase,
@@ -51,8 +53,13 @@ class SecurityPosition {
   double get unrealizedGainRatio =>
       fifoCostBasisBase > 1e-6 ? unrealizedGainBase / fifoCostBasisBase : 0.0;
   double get totalGainBase => unrealizedGainBase + realizedGainBase + dividendsBase;
-  double get totalGainRatio =>
-      fifoCostBasisBase > 1e-6 ? totalGainBase / fifoCostBasisBase : 0.0;
+
+  /// Uses total historical capital invested (never smaller than remaining FIFO cost)
+  /// so partial sales do not artificially inflate the total gain percentage.
+  double get totalGainRatio {
+    final denom = max(fifoCostBasisBase, totalInvestedBase);
+    return denom > 1e-6 ? totalGainBase / denom : 0.0;
+  }
 }
 
 class AccountBalanceItem {
@@ -368,6 +375,7 @@ class PortfolioAnalyticsEngine {
     });
 
     final lotsBySec = <String, List<_FifoLot>>{};
+    final totalInvestedBySec = <String, double>{};
     final realizedBySec = <String, double>{};
     final feesBySec = <String, double>{};
     final taxesBySec = <String, double>{};
@@ -386,41 +394,19 @@ class PortfolioAnalyticsEngine {
       return amt * info.rate;
     }
 
-    /// Converts a transaction amount to baseCurrency, honoring any broker-embedded
-    /// forex conversion unit (`forexCurrencyCode` / `exchangeRate`) when present.
-    double convertTxAmountToBase(
-      double amount,
-      String currencyCode,
-      DateTime date,
-      List<TransactionUnit> units,
-    ) {
-      if (currencyCode.toUpperCase() == client.baseCurrency.toUpperCase()) return amount;
-      for (final u in units) {
-        if (u.type == TransactionUnitType.grossValue &&
-            u.forexCurrencyCode != null &&
-            u.forexCurrencyCode!.toUpperCase() == client.baseCurrency.toUpperCase() &&
-            u.forexAmount != null &&
-            u.amount > 1e-9) {
-          // Exact broker FX rate embedded in this transaction
-          return amount * (u.forexAmount! / u.amount);
-        }
-        if (u.type == TransactionUnitType.grossValue &&
-            u.exchangeRate != null &&
-            u.exchangeRate! > 0 &&
-            u.forexCurrencyCode != null &&
-            u.forexCurrencyCode!.toUpperCase() == client.baseCurrency.toUpperCase()) {
-          return amount * u.exchangeRate!;
-        }
-      }
-      return convertTracked(amount, currencyCode, date);
-    }
-
     for (final tx in allPortTxs) {
       final secUuid = tx.securityUuid;
       firstTxBySec.putIfAbsent(secUuid, () => tx.date);
       final lots = lotsBySec.putIfAbsent(secUuid, () => []);
 
-      final amountBase = convertTxAmountToBase(tx.amount, tx.currencyCode, tx.date, tx.units);
+      final amountBase = _txAmountInBase(
+        client,
+        tx.amount,
+        tx.currencyCode,
+        tx.date,
+        tx.units,
+        onFallbackCurrency: fallbackFxCurrencies.add,
+      );
       final feeBase = convertTracked(tx.fees, tx.currencyCode, tx.date);
       final taxBase = convertTracked(tx.taxes, tx.currencyCode, tx.date);
 
@@ -434,6 +420,7 @@ class PortfolioAnalyticsEngine {
         case PortfolioTransactionType.deliveryInbound:
           if (tx.shares > 0) {
             lots.add(_FifoLot(tx.shares, amountBase));
+            totalInvestedBySec[secUuid] = (totalInvestedBySec[secUuid] ?? 0.0) + amountBase;
           }
         case PortfolioTransactionType.sell:
         case PortfolioTransactionType.deliveryOutbound:
@@ -574,6 +561,7 @@ class PortfolioAnalyticsEngine {
           dailyChangeBase: dailyChangeBase,
           dailyChangeRatio: dailyChangeRatio,
           fifoCostBasisBase: costBasis,
+          totalInvestedBase: totalInvestedBySec[sec.uuid] ?? costBasis,
           realizedGainBase: realized,
           dividendsBase: dividendsBySec[sec.uuid] ?? 0.0,
           feesBase: feesBySec[sec.uuid] ?? 0.0,
@@ -596,6 +584,7 @@ class PortfolioAnalyticsEngine {
             dailyChangeBase: p.dailyChangeBase,
             dailyChangeRatio: p.dailyChangeRatio,
             fifoCostBasisBase: p.fifoCostBasisBase,
+            totalInvestedBase: p.totalInvestedBase,
             realizedGainBase: p.realizedGainBase,
             dividendsBase: p.dividendsBase,
             feesBase: p.feesBase,
@@ -716,12 +705,7 @@ class PortfolioAnalyticsEngine {
           final signedNative = tx.type.isCredit ? tx.amount : -tx.amount;
           cashByAcc[acc.uuid] = (cashByAcc[acc.uuid] ?? 0.0) + signedNative;
 
-          final baseAmt = client.convertCurrency(
-            tx.amount,
-            tx.currencyCode,
-            client.baseCurrency,
-            cur,
-          );
+          final baseAmt = _txAmountInBase(client, tx.amount, tx.currencyCode, cur, tx.units);
           if (tx.type == AccountTransactionType.deposit) {
             dayInflows += baseAmt;
           } else if (tx.type == AccountTransactionType.removal) {
@@ -758,12 +742,7 @@ class PortfolioAnalyticsEngine {
           final deltaShares = tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares;
           sharesBySec[tx.securityUuid] = (sharesBySec[tx.securityUuid] ?? 0.0) + deltaShares;
 
-          final baseAmt = client.convertCurrency(
-            tx.amount,
-            tx.currencyCode,
-            client.baseCurrency,
-            cur,
-          );
+          final baseAmt = _txAmountInBase(client, tx.amount, tx.currencyCode, cur, tx.units);
           // Inbound/outbound deliveries are external flows (they don't touch a cash account)
           if (tx.type == PortfolioTransactionType.deliveryInbound) {
             dayInflows += baseAmt;
@@ -885,9 +864,12 @@ class PortfolioAnalyticsEngine {
 
     final ttwror = ttwrorFactor - 1.0;
     final totalDays = max(1, end.difference(start).inDays);
-    final ttwrorAnnualized = (1.0 + ttwror) > 0
-        ? pow(1.0 + ttwror, 365.25 / totalDays).toDouble() - 1.0
-        : -1.0;
+    // Avoid wild annualization extrapolation on very short periods (< 30 days)
+    final ttwrorAnnualized = totalDays < 30
+        ? ttwror
+        : ((1.0 + ttwror) > 0
+            ? pow(1.0 + ttwror, 365.25 / totalDays).toDouble() - 1.0
+            : -1.0);
 
     final irr = _solveIrr(irrCashFlows);
     final totalDaysForAnnual = max(1, end.difference(start).inDays);
@@ -965,12 +947,7 @@ class PortfolioAnalyticsEngine {
             tx.type != AccountTransactionType.interest) {
           continue;
         }
-        final baseAmt = client.convertCurrency(
-          tx.amount,
-          tx.currencyCode,
-          client.baseCurrency,
-          tx.date,
-        );
+        final baseAmt = _txAmountInBase(client, tx.amount, tx.currencyCode, tx.date, tx.units);
         totalAll += baseAmt;
         if (!tx.date.isBefore(ttmStart)) ttm += baseAmt;
         if (tx.date.year == end.year) ytd += baseAmt;
@@ -1025,9 +1002,10 @@ class PortfolioAnalyticsEngine {
     final totalAssigned = sumRawValue(taxonomy.root);
     final totalBasis = totalAssigned > 1e-6 ? totalAssigned : stmt.totalWealthBase;
 
-    ClassificationReportNode buildNode(Classification cls, double parentTargetValue) {
+    ClassificationReportNode buildNode(Classification cls, double parentTargetValue, {bool isRoot = false}) {
       final actual = sumRawValue(cls);
-      final targetWeight = cls.targetWeightRatio;
+      // Guard against Desktop files whose taxonomy root weight is 0 (must behave as 100%)
+      final targetWeight = (isRoot && cls.targetWeightRatio <= 1e-6) ? 1.0 : cls.targetWeightRatio;
       final targetValue = parentTargetValue * targetWeight;
       final children = cls.children.map((c) => buildNode(c, targetValue)).toList()
         ..sort((a, b) => a.classification.rank.compareTo(b.classification.rank));
@@ -1043,7 +1021,7 @@ class PortfolioAnalyticsEngine {
       );
     }
 
-    final rootNode = buildNode(taxonomy.root, totalBasis);
+    final rootNode = buildNode(taxonomy.root, totalBasis, isRoot: true);
     final unassigned = max(0.0, stmt.totalWealthBase - totalAssigned);
 
     return TaxonomyReport(
@@ -1079,12 +1057,7 @@ class PortfolioAnalyticsEngine {
           }
         }
         final sec = client.findSecurityByUuid(tx.securityUuid);
-        final baseAmt = client.convertCurrency(
-          tx.amount,
-          tx.currencyCode,
-          client.baseCurrency,
-          tx.date,
-        );
+        final baseAmt = _txAmountInBase(client, tx.amount, tx.currencyCode, tx.date, tx.units);
         result.add(
           UnifiedTransaction(
             id: tx.uuid,
@@ -1114,12 +1087,7 @@ class PortfolioAnalyticsEngine {
       for (final tx in acc.transactions) {
         if (linkedAccountTxUuids.contains(tx.uuid)) continue;
         final sec = client.findSecurityByUuid(tx.securityUuid);
-        final baseAmt = client.convertCurrency(
-          tx.amount,
-          tx.currencyCode,
-          client.baseCurrency,
-          tx.date,
-        );
+        final baseAmt = _txAmountInBase(client, tx.amount, tx.currencyCode, tx.date, tx.units);
         result.add(
           UnifiedTransaction(
             id: tx.uuid,
@@ -1440,14 +1408,102 @@ class PortfolioAnalyticsEngine {
   static DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
   static int _dayKey(DateTime dt) => dt.year * 10000 + dt.month * 100 + dt.day;
 
+  /// Converts a transaction amount to [client.baseCurrency], honoring broker-embedded
+  /// `GROSS_VALUE` forex units when present.
+  ///
+  /// Note on Portfolio Performance `exchangeRate` direction:
+  /// In PP, `exchangeRate = txCurrency / forexCurrency` (so `forexAmount = amount / exchangeRate`).
+  static double _txAmountInBase(
+    PortfolioClient client,
+    double amount,
+    String currencyCode,
+    DateTime date,
+    List<TransactionUnit> units, {
+    void Function(String currency)? onFallbackCurrency,
+  }) {
+    final base = client.baseCurrency.toUpperCase();
+    final txCurr = currencyCode.toUpperCase();
+    if (txCurr.isEmpty || txCurr == base) return amount;
+
+    for (final u in units) {
+      if (u.type != TransactionUnitType.grossValue) continue;
+      if (u.forexCurrencyCode != null && u.forexCurrencyCode!.toUpperCase() == base) {
+        if (u.forexAmount != null && u.forexAmount! > 1e-9 && u.amount > 1e-9) {
+          return amount * (u.forexAmount! / u.amount);
+        }
+        if (u.exchangeRate != null && u.exchangeRate! > 1e-9) {
+          return amount / u.exchangeRate!;
+        }
+      }
+    }
+
+    final info = client.getExchangeRateInfo(txCurr, base, date);
+    if (info.isFallback) onFallbackCurrency?.call(txCurr);
+    return amount * info.rate;
+  }
+
+  /// Clones [acc] for a scoped envelope view, converting any `transferIn`/`transferOut`
+  /// whose counterparty account lies outside [includedAccUuids] into `deposit`/`removal`
+  /// so TTWROR treats cross-envelope cash transfers as external flows (no false spikes!).
+  static Account _scopeAccount(Account acc, Set<String> includedAccUuids) {
+    final scopedTxs = acc.transactions.map((tx) {
+      if (tx.type == AccountTransactionType.transferIn) {
+        final fromUuid = tx.crossEntry?.accountFromUuid;
+        if (fromUuid == null || !includedAccUuids.contains(fromUuid)) {
+          return AccountTransaction(
+            uuid: tx.uuid,
+            date: tx.date,
+            currencyCode: tx.currencyCode,
+            amountRaw: tx.amountRaw,
+            sharesRaw: tx.sharesRaw,
+            type: AccountTransactionType.deposit,
+            securityUuid: tx.securityUuid,
+            note: tx.note,
+            source: tx.source,
+            units: tx.units,
+            updatedAt: tx.updatedAt,
+          );
+        }
+      } else if (tx.type == AccountTransactionType.transferOut) {
+        final toUuid = tx.crossEntry?.accountToUuid;
+        if (toUuid == null || !includedAccUuids.contains(toUuid)) {
+          return AccountTransaction(
+            uuid: tx.uuid,
+            date: tx.date,
+            currencyCode: tx.currencyCode,
+            amountRaw: tx.amountRaw,
+            sharesRaw: tx.sharesRaw,
+            type: AccountTransactionType.removal,
+            securityUuid: tx.securityUuid,
+            note: tx.note,
+            source: tx.source,
+            units: tx.units,
+            updatedAt: tx.updatedAt,
+          );
+        }
+      }
+      return tx;
+    }).toList();
+
+    return Account(
+      uuid: acc.uuid,
+      name: acc.name,
+      currencyCode: acc.currencyCode,
+      isRetired: acc.isRetired,
+      note: acc.note,
+      updatedAt: acc.updatedAt,
+      transactions: scopedTxs,
+    );
+  }
+
   // ===========================================================================
   // v1.3.0 ANALYTICS: ENVELOPE FILTERING, BUY-ONLY REBALANCE, FIRE & FORECAST
   // ===========================================================================
 
   /// Creates a lightweight filtered view of [client] scoped to a single [portfolioUuid]
   /// or a single [accountUuid]. Any Buy/Sell whose linked cash account is outside the
-  /// scope is transparently converted to an inbound/outbound delivery so TTWROR, IRR,
-  /// and invested capital remain mathematically exact.
+  /// scope, and any cross-scope cash or security transfer, is transparently converted
+  /// to an external flow so TTWROR, IRR, and invested capital remain mathematically exact.
   static PortfolioClient createFilteredClient(
     PortfolioClient client, {
     String? portfolioUuid,
@@ -1458,11 +1514,12 @@ class PortfolioAnalyticsEngine {
     if (accountUuid != null) {
       final acc = client.findAccountByUuid(accountUuid);
       if (acc == null) return client;
+      final scopedAcc = _scopeAccount(acc, {acc.uuid});
       return PortfolioClient(
         version: client.version,
         baseCurrency: client.baseCurrency,
         securities: client.securities,
-        accounts: [acc],
+        accounts: [scopedAcc],
         portfolios: const [],
         taxonomies: client.taxonomies,
         watchlists: client.watchlists,
@@ -1475,17 +1532,20 @@ class PortfolioAnalyticsEngine {
     if (port == null) return client;
 
     // Include reference account only if it belongs exclusively to this portfolio
-    final includedAccounts = <Account>[];
+    final rawAccounts = <Account>[];
     if (port.referenceAccountUuid != null) {
       final refCount = client.portfolios
           .where((p) => p.referenceAccountUuid == port.referenceAccountUuid)
           .length;
       if (refCount == 1) {
         final refAcc = client.findAccountByUuid(port.referenceAccountUuid);
-        if (refAcc != null) includedAccounts.add(refAcc);
+        if (refAcc != null) rawAccounts.add(refAcc);
       }
     }
-    final includedAccUuids = includedAccounts.map((a) => a.uuid).toSet();
+    final includedAccUuids = rawAccounts.map((a) => a.uuid).toSet();
+    final includedAccounts = [
+      for (final acc in rawAccounts) _scopeAccount(acc, includedAccUuids),
+    ];
 
     // Clone portfolio transactions:
     // 1. Convert Buy/Sell whose cash account is excluded into DeliveryInbound/Outbound

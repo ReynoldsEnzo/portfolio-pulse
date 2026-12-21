@@ -16,8 +16,11 @@ enum TransactionEditorMode {
   deposit,
   removal,
   interest,
+  interestCharge,
   fees,
+  feesRefund,
   taxes,
+  taxRefund,
   accountTransfer,
 }
 
@@ -115,6 +118,18 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     }
   }
 
+  bool get _isUnsupportedPairedTransfer {
+    final pType = widget.existing?.portfolioTx?.type;
+    if (pType == PortfolioTransactionType.transferIn ||
+        pType == PortfolioTransactionType.transferOut) {
+      return true;
+    }
+    if (widget.existing?.accountTx?.type == AccountTransactionType.transferIn) {
+      return true;
+    }
+    return false;
+  }
+
   TransactionEditorMode _modeFromExisting(UnifiedTransaction ex) {
     if (ex.portfolioTx != null) {
       return switch (ex.portfolioTx!.type) {
@@ -130,8 +145,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       AccountTransactionType.deposit => TransactionEditorMode.deposit,
       AccountTransactionType.removal => TransactionEditorMode.removal,
       AccountTransactionType.interest => TransactionEditorMode.interest,
+      AccountTransactionType.interestCharge => TransactionEditorMode.interestCharge,
       AccountTransactionType.fees => TransactionEditorMode.fees,
+      AccountTransactionType.feesRefund => TransactionEditorMode.feesRefund,
       AccountTransactionType.taxes => TransactionEditorMode.taxes,
+      AccountTransactionType.taxRefund => TransactionEditorMode.taxRefund,
       AccountTransactionType.transferOut => TransactionEditorMode.accountTransfer,
       _ => TransactionEditorMode.deposit,
     };
@@ -196,7 +214,26 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             ),
         ],
       ),
-      body: Form(
+      body: _isUnsupportedPairedTransfer
+          ? Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline_rounded, color: AppColors.warning, size: 32),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Transfert apparié en lecture seule',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Les transferts de titres ou jambes entrantes de virements sont protégés en lecture seule pour éviter toute désynchronisation avec Portfolio Performance Desktop. Vous pouvez toutefois supprimer la paire complète via l\'icône corbeille.',
+                  ),
+                ],
+              ),
+            )
+          : Form(
         key: _formKey,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
@@ -218,8 +255,17 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                 DropdownMenuItem(value: TransactionEditorMode.deposit, child: Text('Dépôt espèces')),
                 DropdownMenuItem(value: TransactionEditorMode.removal, child: Text('Retrait espèces')),
                 DropdownMenuItem(value: TransactionEditorMode.interest, child: Text('Intérêts')),
+                DropdownMenuItem(
+                    value: TransactionEditorMode.interestCharge,
+                    child: Text('Intérêts débiteurs')),
                 DropdownMenuItem(value: TransactionEditorMode.fees, child: Text('Frais')),
+                DropdownMenuItem(
+                    value: TransactionEditorMode.feesRefund,
+                    child: Text('Remboursement de frais')),
                 DropdownMenuItem(value: TransactionEditorMode.taxes, child: Text('Taxes / Impôts')),
+                DropdownMenuItem(
+                    value: TransactionEditorMode.taxRefund,
+                    child: Text('Remboursement d\'impôts')),
                 DropdownMenuItem(
                     value: TransactionEditorMode.accountTransfer,
                     child: Text('Transfert entre comptes')),
@@ -468,6 +514,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         taxes: taxes,
         note: note,
         existingTx: widget.existing?.portfolioTx,
+        originalPortfolio: widget.existing?.portfolio,
+        originalAccount: widget.existing?.account,
+        originalAccountTx: widget.existing?.portfolioTx == null ? widget.existing?.accountTx : null,
       );
     } else {
       final acc = client.findAccountByUuid(_accountUuid);
@@ -477,8 +526,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         TransactionEditorMode.deposit => AccountTransactionType.deposit,
         TransactionEditorMode.removal => AccountTransactionType.removal,
         TransactionEditorMode.interest => AccountTransactionType.interest,
+        TransactionEditorMode.interestCharge => AccountTransactionType.interestCharge,
         TransactionEditorMode.fees => AccountTransactionType.fees,
+        TransactionEditorMode.feesRefund => AccountTransactionType.feesRefund,
         TransactionEditorMode.taxes => AccountTransactionType.taxes,
+        TransactionEditorMode.taxRefund => AccountTransactionType.taxRefund,
         TransactionEditorMode.accountTransfer => AccountTransactionType.transferOut,
         _ => AccountTransactionType.deposit,
       };
@@ -497,6 +549,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             ? client.findAccountByUuid(_targetAccountUuid)
             : null,
         existingTx: widget.existing?.accountTx,
+        originalAccount: widget.existing?.account,
+        originalPortfolio: widget.existing?.portfolio,
+        originalPortfolioTx: widget.existing?.portfolioTx,
       );
     }
 

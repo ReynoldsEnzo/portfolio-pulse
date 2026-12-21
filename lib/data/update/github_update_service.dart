@@ -39,13 +39,29 @@ class GitHubReleaseInfo {
 class GitHubUpdateService {
   /// Fallback version (used on non-Android platforms or tests); on Android,
   /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
-  static const String currentVersion = '1.5.0';
-  static const String repoOwner = 'reynoldsenzobeta-dotcom';
-  static const String repoName = 'portfolio-pulse';
+  static const String currentVersion = '1.6.0';
+  static const String repoOwner = String.fromEnvironment(
+    'GITHUB_REPO_OWNER',
+    defaultValue: 'reynoldsenzobeta-dotcom',
+  );
+  static const String repoName = String.fromEnvironment(
+    'GITHUB_REPO_NAME',
+    defaultValue: 'portfolio-pulse',
+  );
 
   final http.Client _http;
 
   GitHubUpdateService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
+
+  void close() => _http.close();
+
+  /// Sanitizes a release version tag so it can never inject path separators or `..`.
+  static String sanitizeVersionForFilename(String version) {
+    final clean = version
+        .replaceAll('..', '_')
+        .replaceAll(RegExp(r'[^0-9A-Za-z._\-]'), '_');
+    return clean.isEmpty ? 'latest' : clean;
+  }
 
   static Future<String> getInstalledVersion() async {
     final nativeVer = await NativeBridge.getAppVersion();
@@ -204,7 +220,8 @@ class GitHubUpdateService {
 
     final totalBytes = streamed.contentLength ?? release.apkSizeBytes ?? 0;
     final cacheDir = await getTemporaryDirectory();
-    final apkFile = File(p.join(cacheDir.path, 'update_${release.version}.apk'));
+    final safeVer = sanitizeVersionForFilename(release.version);
+    final apkFile = File(p.join(cacheDir.path, 'update_$safeVer.apk'));
     final fileSink = apkFile.openWrite();
     final digestCapture = _SingleDigestSink();
     final shaSink = sha256.startChunkedConversion(digestCapture);

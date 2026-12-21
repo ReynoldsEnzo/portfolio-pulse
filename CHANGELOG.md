@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.6.0 — Consolidation (Android SAF sans OAuth, Intégrité édition, Maths FX/Transferts, Sécurité & Perfs)
+
+### Nouveauté majeure — Synchro sans OAuth
+- **Support Android Storage Access Framework (SAF)** : ouvre et sauvegarde directement un `.portfolio` *in-place* via le sélecteur système Android (compatible **Syncthing, Nextcloud Files, Proton Drive, OneDrive, Google Drive local**) sans aucun token OAuth ni identifiant stocké.
+
+### Intégrité des données & Édition
+- **Préservation intégrale des métadonnées lors de l'édition** : modifier une opération conserve `source`, `preservedProtobufFields` et les unités `GROSS_VALUE` (taux FX exact du courtier).
+- **Correction des doublons et corruptions d'édition** : déplacer une opération vers un autre compte/portefeuille ou changer de catégorie supprime proprement l'originale ; ajout de `FEES_REFUND`, `TAX_REFUND` et `INTEREST_CHARGE` dans l'éditeur + protection lecture seule sur les transferts appariés.
+- **Téléchargement Google Drive atomique & sérialisé** via `replaceFileBytesAtomic` (mise à jour du format XML/Protobuf si modifié sur PC), suppression complète des backups `.bak` et mots de passe Keystore lors de la suppression d'un portefeuille, et fusion atomique du cache FX.
+
+### Maths financières & UI
+- **Filtre d'enveloppe corrigé sur les virements espèces (`TRANSFER_IN` / `TRANSFER_OUT`)** : conversion automatique en `deposit`/`removal` hors périmètre (zéro pic TTWROR artificiel).
+- **Direction `TransactionUnit.exchangeRate` corrigée** (`amount / exchangeRate`) et appliquée de façon homogène dans toute l'analytique ; invalidation exacte du cache FX ; `totalGainRatio` basé sur le capital total investi (ne s'envole plus après vente partielle) ; garde-fou sur racine taxonomie à poids 0 et sur l'annualisation TTWROR < 30 jours.
+- **Alertes de cours déclenchées automatiquement** après actualisation des cours, calcul exact des prochaines échéances DCA (`computeNextDcaDate`), libellé `Local` honnête sur l'Accueil, version dynamique lue via `PackageManager`, `GlobalCupertinoLocalizations` + synchronisation de la locale des formateurs.
+
+### Sécurité, Réseau & CI/CD
+- **WebDAV : `followRedirects = false`** (bloque les redirections 302 HTTP downgrade/SSRF), sanitisation du nom de fichier APK dans l'auto-updater, plafond 100 Mo sur Drive, décompression PDF bornée en $O(N)$, batching **CoinGecko** en 1 seul appel HTTP + `Security.upsertPricesBatch` en $O(P \log P)$ + fermeture propre des `http.Client`.
+- **Hygiène Open Source** : séparation `ci.yml` / `release.yml`, extraction automatique des notes de version du `CHANGELOG.md`, ajout de `SECURITY.md` et `CONTRIBUTING.md`.
+
+---
+
 ## v1.5.0 — Durcissement intégrité Protobuf, Maths FX/TTWROR, Biométrie fail-closed & Isolates
 
 ### Intégrité des données (Protobuf & Disque)

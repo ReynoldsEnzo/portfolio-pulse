@@ -147,16 +147,29 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
   @override
   Widget build(BuildContext context) {
+    // Sync native Android flags via ref.listen (clean side-effect handling outside build body)
+    ref.listen<AppSettingsState>(appSettingsProvider, (prev, next) {
+      if (!next.isLoaded) return;
+      if (_lastFlagSecure != next.screenshotProtectionEnabled) {
+        _lastFlagSecure = next.screenshotProtectionEnabled;
+        NativeBridge.setFlagSecure(next.screenshotProtectionEnabled);
+      }
+      if (_lastShakeEnabled != next.shakeToToggleDiscreet) {
+        _lastShakeEnabled = next.shakeToToggleDiscreet;
+        NativeBridge.setShakeDetectorEnabled(next.shakeToToggleDiscreet);
+      }
+    });
+
     final settings = ref.watch(appSettingsProvider);
     final bioService = ref.read(biometricLockServiceProvider);
 
-    if (settings.isLoaded && _lastFlagSecure != settings.screenshotProtectionEnabled) {
+    if (settings.isLoaded && _lastFlagSecure == null) {
       _lastFlagSecure = settings.screenshotProtectionEnabled;
-      NativeBridge.setFlagSecure(settings.screenshotProtectionEnabled);
-    }
-    if (settings.isLoaded && _lastShakeEnabled != settings.shakeToToggleDiscreet) {
       _lastShakeEnabled = settings.shakeToToggleDiscreet;
-      NativeBridge.setShakeDetectorEnabled(settings.shakeToToggleDiscreet);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        NativeBridge.setFlagSecure(settings.screenshotProtectionEnabled);
+        NativeBridge.setShakeDetectorEnabled(settings.shakeToToggleDiscreet);
+      });
     }
 
     if (!settings.isLoaded) {

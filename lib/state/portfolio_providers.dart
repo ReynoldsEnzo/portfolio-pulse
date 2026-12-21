@@ -108,9 +108,11 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
       'system' => ThemeMode.system,
       _ => ThemeMode.dark,
     };
+    final resolvedLocale = localeStr != null && localeStr.isNotEmpty ? Locale(localeStr) : null;
+    AppFormatters.defaultLocale = resolvedLocale?.languageCode == 'en' ? 'en_US' : 'fr_FR';
     state = AppSettingsState(
       themeMode: themeMode,
-      locale: localeStr != null && localeStr.isNotEmpty ? Locale(localeStr) : null,
+      locale: resolvedLocale,
       discreetMode: discreet,
       discreetOnLaunch: discreetOnLaunch,
       shakeToToggleDiscreet: shakeDiscreet,
@@ -131,6 +133,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
   }
 
   Future<void> setLocale(Locale? locale) async {
+    AppFormatters.defaultLocale = locale?.languageCode == 'en' ? 'en_US' : 'fr_FR';
     state = state.copyWith(locale: locale, clearLocale: locale == null);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('app_locale', locale?.languageCode ?? '');
@@ -205,10 +208,22 @@ final appSettingsProvider =
 // =============================================================================
 
 final storageRepositoryProvider = Provider((ref) => PortfolioStorageRepository());
-final liveQuoteServiceProvider = Provider((ref) => LiveQuoteService());
+final liveQuoteServiceProvider = Provider((ref) {
+  final svc = LiveQuoteService();
+  ref.onDispose(svc.close);
+  return svc;
+});
 final driveSyncServiceProvider = Provider((ref) => GoogleDriveSyncService());
-final webDavSyncServiceProvider = Provider((ref) => WebDavSyncService());
-final githubUpdateServiceProvider = Provider((ref) => GitHubUpdateService());
+final webDavSyncServiceProvider = Provider((ref) {
+  final svc = WebDavSyncService();
+  ref.onDispose(svc.close);
+  return svc;
+});
+final githubUpdateServiceProvider = Provider((ref) {
+  final svc = GitHubUpdateService();
+  ref.onDispose(svc.close);
+  return svc;
+});
 final biometricLockServiceProvider = Provider((ref) => BiometricLockService());
 final secureVaultProvider = Provider((ref) => SecureVaultService());
 
@@ -584,6 +599,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     required Uint8List bytes,
     String? password,
     String? driveFileId,
+    String? safUri,
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
@@ -594,6 +610,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         bytes: bytes,
         password: password,
         driveFileId: driveFileId,
+        safUri: safUri,
         driveMd5: driveMd5,
         driveModifiedTime: driveModifiedTime,
       );
@@ -653,6 +670,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
   Future<void> deletePortfolioFile(PortfolioFileEntry entry) async {
     await _storage.deleteEntry(entry);
+    await _vault.deletePortfolioPassword(entry.id);
     final remaining = await _storage.listEntries();
     if (remaining.isEmpty) {
       await loadNewDemoPortfolio();
@@ -681,17 +699,40 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     double taxes = 0.0,
     String? note,
     PortfolioTransaction? existingTx,
+    Portfolio? originalPortfolio,
+    Account? originalAccount,
+    AccountTransaction? originalAccountTx,
     bool persist = true,
   }) async {
     final client = state.client;
     if (client == null) return;
 
-    // If editing an existing transaction, remove old version cleanly first
+    // Remove the original transaction from its ORIGINAL container (prevents duplication
+    // if the user moved the tx to a different portfolio or switched from account -> security!)
     if (existingTx != null) {
-      await deletePortfolioTransaction(portfolio, existingTx, persist: false);
+      final ownerPort = originalPortfolio ??
+          client.portfolios
+              .where((p) => p.transactions.any((t) => t.uuid == existingTx.uuid))
+              .firstOrNull ??
+          portfolio;
+      await deletePortfolioTransaction(ownerPort, existingTx, persist: false);
+    } else if (originalAccountTx != null) {
+      final ownerAcc = originalAccount ??
+          client.accounts
+              .where((a) => a.transactions.any((t) => t.uuid == originalAccountTx.uuid))
+              .firstOrNull;
+      if (ownerAcc != null) {
+        await deleteAccountTransaction(ownerAcc, originalAccountTx, persist: false);
+      }
     }
 
-    final units = <TransactionUnit>[];
+    // Preserve any existing GROSS_VALUE forex units (embedded broker FX rate!)
+    final preservedGrossUnits = existingTx?.units
+            .where((u) => u.type == TransactionUnitType.grossValue)
+            .toList() ??
+        const <TransactionUnit>[];
+
+    final units = <TransactionUnit>[...preservedGrossUnits];
     if (fees > 0) {
       units.add(TransactionUnit(
         type: TransactionUnitType.fee,
@@ -716,8 +757,10 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       type: type,
       securityUuid: security.uuid,
       note: note,
+      source: existingTx?.source,
       units: units,
       updatedAt: DateTime.now(),
+      preservedProtobufFields: existingTx?.preservedProtobufFields,
     );
 
     if ((type == PortfolioTransactionType.buy || type == PortfolioTransactionType.sell) &&
@@ -732,6 +775,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
             : AccountTransactionType.sell,
         securityUuid: security.uuid,
         note: note,
+        source: existingTx?.source,
         updatedAt: DateTime.now(),
       );
       final cross = CrossEntryRef(
@@ -762,15 +806,37 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     String? note,
     Account? transferTargetAccount,
     AccountTransaction? existingTx,
+    Account? originalAccount,
+    Portfolio? originalPortfolio,
+    PortfolioTransaction? originalPortfolioTx,
   }) async {
     final client = state.client;
     if (client == null) return;
 
-    if (existingTx != null) {
-      await deleteAccountTransaction(account, existingTx, persist: false);
+    // Remove the original transaction from its ORIGINAL container (prevents duplication/orphans!)
+    if (originalPortfolioTx != null) {
+      final ownerPort = originalPortfolio ??
+          client.portfolios
+              .where((p) => p.transactions.any((t) => t.uuid == originalPortfolioTx.uuid))
+              .firstOrNull;
+      if (ownerPort != null) {
+        await deletePortfolioTransaction(ownerPort, originalPortfolioTx, persist: false);
+      }
+    } else if (existingTx != null) {
+      final ownerAcc = originalAccount ??
+          client.accounts
+              .where((a) => a.transactions.any((t) => t.uuid == existingTx.uuid))
+              .firstOrNull ??
+          account;
+      await deleteAccountTransaction(ownerAcc, existingTx, persist: false);
     }
 
-    final units = <TransactionUnit>[];
+    final preservedGrossUnits = existingTx?.units
+            .where((u) => u.type == TransactionUnitType.grossValue)
+            .toList() ??
+        const <TransactionUnit>[];
+
+    final units = <TransactionUnit>[...preservedGrossUnits];
     if (fees > 0) {
       units.add(TransactionUnit(
         type: TransactionUnitType.fee,
@@ -795,8 +861,10 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       type: type,
       securityUuid: securityUuid,
       note: note,
+      source: existingTx?.source,
       units: units,
       updatedAt: DateTime.now(),
+      preservedProtobufFields: existingTx?.preservedProtobufFields,
     );
 
     if (type == AccountTransactionType.transferOut && transferTargetAccount != null) {
@@ -1079,20 +1147,17 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           () => PortfolioXmlCodec.decodeBytes(dlBytes, password: pwd),
         );
         await _storage.hydrateFxRatesCache(decoded.client);
-        // Safely create a local snapshot before replacing with remote Drive file
-        await _storage.createManualBackup(entry);
-        await File(entry.localPath).writeAsBytes(res.downloadedBytes!, flush: true);
-        final updated = entry.copyWith(
+        // Atomically replace via serialized write queue + backup + update detected format
+        final updated = await _storage.replaceFileBytesAtomic(
+          entry,
+          dlBytes,
+          format: decoded.format,
           driveFileId: res.remoteInfo?.id ?? entry.driveFileId,
           lastSyncedMd5: res.remoteInfo?.md5Checksum,
           lastSyncedRemoteModified: res.remoteInfo?.modifiedTime,
-          lastModifiedLocal: DateTime.now(),
           hasUnsyncedChanges: false,
         );
         final entries = await _storage.listEntries();
-        final idx = entries.indexWhere((e) => e.id == entry.id);
-        if (idx >= 0) entries[idx] = updated;
-        await _storage.saveEntries(entries);
         state = state.copyWith(
           isSyncing: false,
           client: decoded.client,
