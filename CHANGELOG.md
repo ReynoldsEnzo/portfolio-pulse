@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.7.0 — Zéro corruption Protobuf/SAF/WebDAV/Drive, Modularisation & Rigueur Dart Strict
+
+### Intégrité Protobuf (`PPPBV1`)
+- **Correction du décalage de date (-1 jour à l'ouest d'UTC)** : `_decodeTimestamp` et `_encodeTimestamp` préservent désormais les composants `LocalDateTime` exacts sans décalage de fuseau horaire (identique à `client.proto` de Portfolio Performance Desktop).
+- **Transferts espèces multi-devises (`CASH_TRANSFER`)** : décodage et ré-encodage fidèles du montant converti via l'unité `GROSS_VALUE` forex (un virement `1 000 EUR -> 1 080 USD` conserve `1 080 USD` sur le compte cible).
+- **Sécurité & lossless complet** : limite stricte à 10 octets sur `_ProtoReader.readVarint()` et préservation des champs inconnus sur `TransactionUnit`, `SecurityEvent`, `LatestSecurityPrice` et `ClassificationAssignment`.
+
+### Android SAF, Google Drive & WebDAV blindés
+- **Android SAF anti-écrasement** : vérification SHA-256 avant toute écriture SAF (détecte les modifications PC/Syncthing/Nextcloud avec bandeau de résolution de conflit sur l'Accueil), réécriture SAF lors de `restoreBackup`, repli automatique `"wt"` -> `ParcelFileDescriptor("w")` + `truncate(0)`, remontée d'erreurs native, et plafond streaming **100 Mo** côté JVM (anti-OOM).
+- **Résolution de conflit Google Drive *in-place*** : choisir « Prendre Drive (PC) » remplace atomiquement le fichier actif sans créer de doublon, avec gestion complète du mot de passe AES-256 et `try/catch`.
+- **WebDAV ETag `412` câblé de bout en bout** : persistance de `webdavHref`/`webdavEtag`, envoi `If-Match`, boîte de dialogue de résolution sur conflit `412`, vidange systématique des flux HTTP (zéro fuite de sockets TCP) et plafond 100 Mo en streaming.
+
+### Analytique, Architecture & Qualité
+- **Filtre compte espèces seul corrigé** : `_scopeAccount` convertit désormais `buy`/`sell` hors périmètre en `removal`/`deposit` (zéro faux krach/pic TTWROR sur un compte espèces isolé).
+- **Modularisation du moteur analytique** : découpage de `portfolio_analytics.dart` (2 031 lignes) en **8 modules spécialisés** (`<= 385` lignes chacun).
+- **Zéro fuite `TextEditingController`** : tous les contrôleurs de boîtes de dialogue sont désormais libérés dans des blocs `try / finally`.
+- **Couleur exacte du widget Android en mode discret**, détection automatique de la locale système (`PlatformDispatcher`), câblage `AppLocalizations` sur les écrans principaux, et **Journal diagnostic local anonymisé** dans Paramètres (`AppLogger`).
+- **Mode strict Dart & CI durcie** : activation de `strict-casts`, `strict-raw-types`, `unawaited_futures`, `use_build_context_synchronously`, version Flutter épinglée (`3.50.3`) et échec explicite en CI si le keystore de release manque sur un tag `v*`.
+
+---
+
 ## v1.6.0 — Consolidation (Android SAF sans OAuth, Intégrité édition, Maths FX/Transferts, Sécurité & Perfs)
 
 ### Nouveauté majeure — Synchro sans OAuth

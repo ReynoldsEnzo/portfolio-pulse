@@ -3,6 +3,13 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
+class WebDavConflictException implements Exception {
+  final String message;
+  const WebDavConflictException(this.message);
+  @override
+  String toString() => message;
+}
+
 class WebDavFileEntry {
   final String href;
   final String name;
@@ -20,6 +27,7 @@ class WebDavFileEntry {
 /// HTTPS-enforced WebDAV client compatible with Nextcloud, OwnCloud, kDrive,
 /// Synology NAS, and standard WebDAV servers.
 class WebDavSyncService {
+  static const int maxDownloadBytes = 100 * 1024 * 1024; // 100 MB safety cap
   final http.Client _http;
 
   WebDavSyncService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
@@ -30,7 +38,7 @@ class WebDavSyncService {
     final token = base64Encode(utf8.encode('$username:$password'));
     return {
       'Authorization': 'Basic $token',
-      'User-Agent': 'PortfolioPulse/1.6',
+      'User-Agent': 'PortfolioPulse/1.7',
     };
   }
 
@@ -114,15 +122,27 @@ class WebDavSyncService {
       ..headers.addAll(_authHeaders(username, password));
     final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      await streamed.stream.drain<void>();
       throw const FormatException(
         'Sécurité WebDAV : redirection HTTP bloquée (protège vos identifiants).',
       );
     }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      await streamed.stream.drain<void>();
       throw Exception('Erreur téléchargement WebDAV (${streamed.statusCode})');
     }
-    final bytes = await streamed.stream.toBytes();
-    return (bytes, streamed.headers['etag']);
+    final builder = BytesBuilder(copy: false);
+    int total = 0;
+    await for (final chunk in streamed.stream) {
+      total += chunk.length;
+      if (total > maxDownloadBytes) {
+        throw const FormatException(
+          'Fichier WebDAV trop volumineux (> 100 Mo).',
+        );
+      }
+      builder.add(chunk);
+    }
+    return (builder.toBytes(), streamed.headers['etag']);
   }
 
   /// Uploads a `.portfolio` file via HTTP PUT (with redirects strictly disabled).
@@ -147,6 +167,8 @@ class WebDavSyncService {
       ..headers.addAll(headers)
       ..bodyBytes = bytes;
     final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
+    // Always drain response stream so the underlying TCP socket is returned to the pool.
+    await streamed.stream.drain<void>();
 
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
       throw const FormatException(
@@ -154,7 +176,7 @@ class WebDavSyncService {
       );
     }
     if (streamed.statusCode == 412) {
-      throw const FormatException(
+      throw const WebDavConflictException(
         'Conflit WebDAV (412) : le fichier distant a été modifié par un autre appareil.',
       );
     }

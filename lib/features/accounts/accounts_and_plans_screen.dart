@@ -111,8 +111,8 @@ class _AccountsTab extends ConsumerWidget {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final currCtrl = TextEditingController(text: existing?.currencyCode ?? client.baseCurrency);
     final noteCtrl = TextEditingController(text: existing?.note ?? '');
-
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(existing == null ? 'Nouveau compte espèces' : 'Modifier le compte'),
@@ -132,13 +132,18 @@ class _AccountsTab extends ConsumerWidget {
         ],
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      final acc = existing ?? Account(name: nameCtrl.text.trim());
-      acc.name = nameCtrl.text.trim();
-      acc.currencyCode = currCtrl.text.trim().toUpperCase();
-      acc.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
-      acc.updatedAt = DateTime.now();
-      await ref.read(portfolioProvider.notifier).saveAccount(acc);
+      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+        final acc = existing ?? Account(name: nameCtrl.text.trim());
+        acc.name = nameCtrl.text.trim();
+        acc.currencyCode = currCtrl.text.trim().toUpperCase();
+        acc.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
+        acc.updatedAt = DateTime.now();
+        await ref.read(portfolioProvider.notifier).saveAccount(acc);
+      }
+    } finally {
+      nameCtrl.dispose();
+      currCtrl.dispose();
+      noteCtrl.dispose();
     }
   }
 }
@@ -187,8 +192,8 @@ class _PortfoliosTab extends ConsumerWidget {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final noteCtrl = TextEditingController(text: existing?.note ?? '');
     String? refAccUuid = existing?.referenceAccountUuid ?? client.accounts.firstOrNull?.uuid;
-
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
@@ -217,13 +222,17 @@ class _PortfoliosTab extends ConsumerWidget {
         ),
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      final p = existing ?? Portfolio(name: nameCtrl.text.trim());
-      p.name = nameCtrl.text.trim();
-      p.referenceAccountUuid = refAccUuid;
-      p.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
-      p.updatedAt = DateTime.now();
-      await ref.read(portfolioProvider.notifier).savePortfolio(p);
+      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+        final p = existing ?? Portfolio(name: nameCtrl.text.trim());
+        p.name = nameCtrl.text.trim();
+        p.referenceAccountUuid = refAccUuid;
+        p.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
+        p.updatedAt = DateTime.now();
+        await ref.read(portfolioProvider.notifier).savePortfolio(p);
+      }
+    } finally {
+      nameCtrl.dispose();
+      noteCtrl.dispose();
     }
   }
 }
@@ -323,8 +332,8 @@ class _PlansTab extends ConsumerWidget {
     String? secUuid = existing?.securityUuid ?? client.securities.firstOrNull?.uuid;
     String? portUuid = existing?.portfolioUuid ?? client.portfolios.firstOrNull?.uuid;
     String? accUuid = existing?.accountUuid ?? client.accounts.firstOrNull?.uuid;
-
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
@@ -392,19 +401,24 @@ class _PlansTab extends ConsumerWidget {
         ),
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      final plan = InvestmentPlan(
-        name: nameCtrl.text.trim(),
-        securityUuid: secUuid,
-        portfolioUuid: portUuid,
-        accountUuid: accUuid,
-        startDate: existing?.startDate ?? DateTime.now(),
-        intervalMonths: existing?.intervalMonths ?? 1,
-        amountRaw: PpScale.doubleToAmount(double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0),
-        feesRaw: PpScale.doubleToAmount(double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? 0),
-        transactionUuids: existing?.transactionUuids,
-      );
-      await ref.read(portfolioProvider.notifier).saveInvestmentPlan(plan, replaceIndex: index);
+      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+        final plan = InvestmentPlan(
+          name: nameCtrl.text.trim(),
+          securityUuid: secUuid,
+          portfolioUuid: portUuid,
+          accountUuid: accUuid,
+          startDate: existing?.startDate ?? DateTime.now(),
+          intervalMonths: existing?.intervalMonths ?? 1,
+          amountRaw: PpScale.doubleToAmount(double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0),
+          feesRaw: PpScale.doubleToAmount(double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? 0),
+          transactionUuids: existing?.transactionUuids,
+        );
+        await ref.read(portfolioProvider.notifier).saveInvestmentPlan(plan, replaceIndex: index);
+      }
+    } finally {
+      nameCtrl.dispose();
+      amtCtrl.dispose();
+      feesCtrl.dispose();
     }
   }
 }
@@ -480,7 +494,8 @@ class _WatchlistsTab extends ConsumerWidget {
   Future<void> _createWatchlist(BuildContext context, WidgetRef ref) async {
     final nameCtrl = TextEditingController();
     final selected = <String>{};
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
@@ -523,10 +538,13 @@ class _WatchlistsTab extends ConsumerWidget {
         ),
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      await ref
-          .read(portfolioProvider.notifier)
-          .saveWatchlist(Watchlist(name: nameCtrl.text.trim(), securityUuids: selected.toList()));
+      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+        await ref
+            .read(portfolioProvider.notifier)
+            .saveWatchlist(Watchlist(name: nameCtrl.text.trim(), securityUuids: selected.toList()));
+      }
+    } finally {
+      nameCtrl.dispose();
     }
   }
 }

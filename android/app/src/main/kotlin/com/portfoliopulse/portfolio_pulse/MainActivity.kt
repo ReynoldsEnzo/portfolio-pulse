@@ -29,7 +29,11 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
@@ -41,6 +45,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         private const val REQ_OPEN_SAF_DOCUMENT = 2002
         private const val SHAKE_THRESHOLD_G = 2.35
         private const val SHAKE_DEBOUNCE_MS = 1200L
+        private const val MAX_SAF_FILE_BYTES = 100 * 1024 * 1024 // 100 MB OOM safety cap
     }
 
     private var methodChannel: MethodChannel? = null
@@ -88,9 +93,11 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val updated = call.argument<String>("updated") ?: ""
                     val sparkline = call.argument<String>("sparkline") ?: ""
                     val discreet = call.argument<Boolean>("discreet") ?: false
+                    val perfNegative = call.argument<Boolean>("perfNegative")
+                    val dailyNegative = call.argument<Boolean>("dailyNegative")
 
                     val prefs = getSharedPreferences(PortfolioPulseWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
-                    prefs.edit()
+                    val editor = prefs.edit()
                         .putString("widget_name", name)
                         .putString("widget_wealth", wealth)
                         .putString("widget_perf", perf)
@@ -98,7 +105,13 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                         .putString("widget_updated", updated)
                         .putString("widget_sparkline", sparkline)
                         .putBoolean("widget_discreet", discreet)
-                        .apply()
+                    if (perfNegative != null) {
+                        editor.putBoolean("widget_perf_negative", perfNegative)
+                    }
+                    if (dailyNegative != null) {
+                        editor.putBoolean("widget_daily_negative", dailyNegative)
+                    }
+                    editor.apply()
 
                     val intent = Intent(this, PortfolioPulseWidgetProvider::class.java).apply {
                         action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
@@ -189,10 +202,12 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     } else {
                         bgExecutor.execute {
                             try {
-                                val bytes = contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
+                                val bytes = contentResolver.openInputStream(Uri.parse(uriStr))?.use {
+                                    readBoundedBytes(it, MAX_SAF_FILE_BYTES)
+                                }
                                 runOnUiThread { result.success(bytes) }
-                            } catch (_: Exception) {
-                                runOnUiThread { result.success(null) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("SAF_READ_ERROR", e.message ?: "SAF read failed", null) }
                             }
                         }
                     }
@@ -201,17 +216,14 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val uriStr = call.argument<String>("uri")
                     val bytes = call.argument<ByteArray>("bytes")
                     if (uriStr == null || bytes == null) {
-                        result.success(false)
+                        result.error("INVALID_ARG", "Missing SAF URI or bytes", null)
                     } else {
                         bgExecutor.execute {
                             try {
-                                contentResolver.openOutputStream(Uri.parse(uriStr), "wt")?.use { out ->
-                                    out.write(bytes)
-                                    out.flush()
-                                }
+                                writeSafDocumentBytes(Uri.parse(uriStr), bytes)
                                 runOnUiThread { result.success(true) }
-                            } catch (_: Exception) {
-                                runOnUiThread { result.success(false) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("SAF_WRITE_ERROR", e.message ?: "SAF write failed", null) }
                             }
                         }
                     }
@@ -262,7 +274,9 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                             if (idx >= 0) displayName = c.getString(idx) ?: displayName
                         }
                     }
-                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    val bytes = contentResolver.openInputStream(uri)?.use {
+                        readBoundedBytes(it, MAX_SAF_FILE_BYTES)
+                    }
                     runOnUiThread {
                         if (bytes != null) {
                             cb.success(mapOf("uri" to uri.toString(), "name" to displayName, "bytes" to bytes))
@@ -346,6 +360,48 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             .setAutoCancel(true)
             .build()
         manager.notify(id, notification)
+    }
+
+    private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IOException("Fichier SAF trop volumineux (> ${maxBytes / (1024 * 1024)} Mo).")
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun writeSafDocumentBytes(uri: Uri, bytes: ByteArray) {
+        try {
+            val out = contentResolver.openOutputStream(uri, "wt")
+            if (out != null) {
+                out.use {
+                    it.write(bytes)
+                    it.flush()
+                }
+                return
+            }
+        } catch (_: Exception) {
+            // Some SAF providers (Nextcloud, OneDrive, Google Drive) reject mode "wt";
+            // fall back to ParcelFileDescriptor("w") with explicit channel truncation.
+        }
+        val pfd = contentResolver.openFileDescriptor(uri, "w")
+            ?: throw IOException("Impossible d'ouvrir le document SAF en écriture.")
+        pfd.use { descriptor ->
+            FileOutputStream(descriptor.fileDescriptor).use { fos ->
+                fos.channel.truncate(0)
+                fos.write(bytes)
+                fos.flush()
+                fos.fd.sync()
+            }
+        }
     }
 
     private fun installApkFile(filePath: String) {

@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../data/sync/google_drive_sync_service.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../domain/models/portfolio_models.dart';
+import '../../domain/parser/portfolio_crypto.dart';
 import '../../state/portfolio_providers.dart';
 import '../alerts/alerts_screen.dart';
 
@@ -38,6 +40,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final fullClient = pState.client;
 
     // Identify standalone accounts (not dedicated reference accounts of a single portfolio)
@@ -137,7 +140,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             onPressed: () => _showQuickDcaSheet(context, fullClient, discreet),
           ),
           IconButton(
-            tooltip: 'Mode discret',
+            tooltip: l10n?.discreetMode ?? 'Mode discret',
             icon: Icon(
               discreet ? Icons.visibility_off_rounded : Icons.visibility_rounded,
               size: 21,
@@ -145,7 +148,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             onPressed: () => ref.read(appSettingsProvider.notifier).toggleDiscreetMode(),
           ),
           IconButton(
-            tooltip: 'Actualiser les cours',
+            tooltip: l10n?.updateQuotes ?? 'Actualiser les cours',
             icon: pState.isUpdatingQuotes
                 ? const SizedBox(
                     width: 18,
@@ -249,6 +252,97 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               const SizedBox(height: 10),
             ],
 
+            // Pending Android SAF Conflict Banner (protects concurrent Syncthing/Nextcloud/PC edits)
+            if (pState.pendingSafConflict != null) ...[
+              FintechCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.folder_off_rounded, color: AppColors.warning, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Conflit fichier Android SAF',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.warning,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () =>
+                              ref.read(portfolioProvider.notifier).clearSafConflict(),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      pState.pendingSafConflict!,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: () async {
+                            try {
+                              await ref
+                                  .read(portfolioProvider.notifier)
+                                  .resolveSafConflictKeepExternal();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Version PC/SAF rechargée avec succès.'),
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Erreur rechargement SAF : $e')),
+                                );
+                              }
+                            }
+                          },
+                          child: const Text('Recharger version PC (SAF)'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () async {
+                            try {
+                              await ref
+                                  .read(portfolioProvider.notifier)
+                                  .resolveSafConflictForceLocal();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Modifications mobiles enregistrées sur le fichier SAF.'),
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Erreur écriture SAF : $e')),
+                                );
+                              }
+                            }
+                          },
+                          child: const Text('Écraser avec mobile'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+
             // Static FX Fallback Warning Banner (never silently show estimated FX rates)
             if (stmt.usedStaticFxFallback) ...[
               FintechCard(
@@ -335,7 +429,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Patrimoine total', style: theme.textTheme.bodySmall),
+                          Text(l10n?.totalWealth ?? 'Patrimoine total', style: theme.textTheme.bodySmall),
                           const SizedBox(height: 3),
                           Text(
                             AppFormatters.currency(
@@ -578,7 +672,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   Future<void> _pickStartDate(
     BuildContext context,
-    dynamic client,
+    PortfolioClient? client,
     DateTime currentStart,
   ) async {
     final now = DateTime.now();
@@ -771,8 +865,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       text: sec.latestPrice > 0 ? sec.latestPrice.toStringAsFixed(2) : '',
     );
     final feesCtrl = TextEditingController(text: plan.fees.toStringAsFixed(2));
-
-    final confirmed = await showDialog<bool>(
+    try {
+      final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
@@ -846,11 +940,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             customUnitPrice: price,
             customFees: fees,
           );
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('DCA "${plan.name}" enregistré !')),
-        );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('DCA "${plan.name}" enregistré !')),
+          );
+        }
       }
+    } finally {
+      amountCtrl.dispose();
+      priceCtrl.dispose();
+      feesCtrl.dispose();
     }
   }
 
@@ -862,8 +961,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (client == null) return;
     final allTxs = ref.read(unifiedTransactionsProvider);
     final queryCtrl = TextEditingController();
-
-    await showModalBottomSheet<void>(
+    try {
+      await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
@@ -962,6 +1061,35 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         },
       ),
     );
+    } finally {
+      queryCtrl.dispose();
+    }
+  }
+
+  Future<String?> _askPasswordPrompt(BuildContext context, String title) async {
+    final pwdCtrl = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: pwdCtrl,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Mot de passe AES-256'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, pwdCtrl.text),
+              child: const Text('Déchiffrer'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      pwdCtrl.dispose();
+    }
   }
 
   Future<void> _resolveConflict(
@@ -970,35 +1098,48 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     String action,
   ) async {
     final notifier = ref.read(portfolioProvider.notifier);
-    if (action == 'local') {
-      final out = await notifier.syncWithGoogleDrive(forceOverwriteRemote: true);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(out.message)));
-      }
-    } else if (action == 'remote' && res.remoteInfo != null) {
-      final drive = ref.read(driveSyncServiceProvider);
-      final (summary, bytes) = await drive.downloadFile(res.remoteInfo!.id);
-      await notifier.importPortfolioBytes(
-        name: summary.name.replaceAll(RegExp(r'\.(portfolio|xml)$', caseSensitive: false), ''),
-        bytes: bytes,
-        driveFileId: summary.id,
-        driveMd5: summary.md5Checksum,
-        driveModifiedTime: summary.modifiedTime,
-      );
-      notifier.clearPendingConflict();
-    } else if (action == 'copy') {
-      final entry = ref.read(portfolioProvider).activeEntry;
-      if (entry != null) {
-        final bytes = await File(entry.localPath).readAsBytes();
-        final drive = ref.read(driveSyncServiceProvider);
-        final ts = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
-        await drive.saveAsNewCopyOnDrive('${entry.name}_mobile_$ts.portfolio', bytes);
-        notifier.clearPendingConflict();
+    try {
+      if (action == 'local') {
+        final out = await notifier.syncWithGoogleDrive(forceOverwriteRemote: true);
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Copie enregistrée sur Google Drive.')),
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(out.message)));
+        }
+      } else if (action == 'remote' && res.remoteInfo != null) {
+        SyncResult out;
+        try {
+          out = await notifier.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
+        } on IncorrectPortfolioPasswordException {
+          if (!context.mounted) return;
+          final pwd = await _askPasswordPrompt(context, 'Fichier Drive chiffré');
+          if (pwd == null || pwd.isEmpty) return;
+          out = await notifier.resolveDriveConflictKeepRemote(
+            res.remoteInfo!.id,
+            password: pwd,
           );
         }
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(out.message)));
+        }
+      } else if (action == 'copy') {
+        final entry = ref.read(portfolioProvider).activeEntry;
+        if (entry != null) {
+          final bytes = await File(entry.localPath).readAsBytes();
+          final drive = ref.read(driveSyncServiceProvider);
+          final ts = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
+          await drive.saveAsNewCopyOnDrive('${entry.name}_mobile_$ts.portfolio', bytes);
+          notifier.clearPendingConflict();
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Copie enregistrée sur Google Drive.')),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erreur résolution conflit : $e')),
+        );
       }
     }
   }

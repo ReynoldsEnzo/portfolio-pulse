@@ -37,8 +37,16 @@ class PortfolioPulseWidgetProvider : AppWidgetProvider() {
             .split(",")
             .mapNotNull { it.trim().toFloatOrNull() }
 
-        val isPerfNeg = perf.contains("-") || (points.size >= 2 && points.last() < points.first())
-        val isDailyNeg = daily.contains("-")
+        val isPerfNeg = if (prefs.contains("widget_perf_negative")) {
+            prefs.getBoolean("widget_perf_negative", false)
+        } else {
+            perf.contains("-") || (points.size >= 2 && points.last() < points.first())
+        }
+        val isDailyNeg = if (prefs.contains("widget_daily_negative")) {
+            prefs.getBoolean("widget_daily_negative", false)
+        } else {
+            daily.contains("-")
+        }
         val gainColor = Color.parseColor("#10B981")
         val lossColor = Color.parseColor("#F43F5E")
         val sparkBitmap = if (points.size >= 2) {

@@ -60,7 +60,21 @@ class PortfolioProtobufCodec {
             tx.crossEntry?.type == CrossEntryType.accountTransfer) {
           continue; // emitted with transferOut
         }
-        w.writeBytesField(5, _encodeAccountTransaction(acc, tx));
+        AccountTransaction? pairedTransferIn;
+        if (tx.type == AccountTransactionType.transferOut &&
+            tx.crossEntry?.type == CrossEntryType.accountTransfer &&
+            tx.crossEntry?.accountToUuid != null) {
+          final toAcc = client.findAccountByUuid(tx.crossEntry!.accountToUuid);
+          if (toAcc != null && tx.crossEntry!.accountToTxUuid != null) {
+            pairedTransferIn = toAcc.transactions
+                .where((t) => t.uuid == tx.crossEntry!.accountToTxUuid)
+                .firstOrNull;
+          }
+        }
+        w.writeBytesField(
+          5,
+          _encodeAccountTransaction(acc, tx, pairedTransferIn: pairedTransferIn),
+        );
       }
     }
     // 6: plans
@@ -199,6 +213,9 @@ class PortfolioProtobufCodec {
         ..writeVarintField(3, s.latest!.highRaw)
         ..writeVarintField(4, s.latest!.lowRaw)
         ..writeVarintField(5, s.latest!.volume);
+      for (final raw in s.latest!.preservedProtobufFields) {
+        lw.writeRawBytes(raw);
+      }
       w.writeBytesField(16, lw.toBytes());
     }
     for (final ev in s.events) {
@@ -207,6 +224,9 @@ class PortfolioProtobufCodec {
         ..writeStringField(2, ev.type);
       if (ev.details != null && ev.details!.isNotEmpty) ew.writeStringField(3, ev.details!);
       if (ev.source != null && ev.source!.isNotEmpty) ew.writeStringField(4, ev.source!);
+      for (final raw in ev.preservedProtobufFields) {
+        ew.writeRawBytes(raw);
+      }
       w.writeBytesField(18, ew.toBytes());
     }
     if (s.isRetired) w.writeVarintField(20, 1);
@@ -289,7 +309,11 @@ class PortfolioProtobufCodec {
     return w.toBytes();
   }
 
-  static Uint8List _encodeAccountTransaction(Account acc, AccountTransaction tx) {
+  static Uint8List _encodeAccountTransaction(
+    Account acc,
+    AccountTransaction tx, {
+    AccountTransaction? pairedTransferIn,
+  }) {
     final w = _ProtoWriter();
     w.writeStringField(1, tx.uuid);
     final protoType = switch (tx.type) {
@@ -318,8 +342,33 @@ class PortfolioProtobufCodec {
     if (tx.sharesRaw != 0) w.writeVarintField(12, tx.sharesRaw);
     if (tx.note != null && tx.note!.isNotEmpty) w.writeStringField(13, tx.note!);
     if (tx.securityUuid != null) w.writeStringField(14, tx.securityUuid!);
+
+    // Preserve multi-currency cash transfer destination amount as a GROSS_VALUE forex unit
+    // (matches Portfolio Performance Desktop client.proto).
+    bool hasMatchingForexGross = false;
     for (final u in tx.units) {
+      if (pairedTransferIn != null &&
+          u.type == TransactionUnitType.grossValue &&
+          u.forexCurrencyCode == pairedTransferIn.currencyCode &&
+          u.forexAmountRaw == pairedTransferIn.amountRaw) {
+        hasMatchingForexGross = true;
+      }
       w.writeBytesField(15, _encodeUnit(u));
+    }
+    if (pairedTransferIn != null &&
+        pairedTransferIn.currencyCode != tx.currencyCode &&
+        !hasMatchingForexGross) {
+      final forexUnit = TransactionUnit(
+        type: TransactionUnitType.grossValue,
+        currencyCode: tx.currencyCode,
+        amountRaw: tx.amountRaw,
+        forexCurrencyCode: pairedTransferIn.currencyCode,
+        forexAmountRaw: pairedTransferIn.amountRaw,
+        exchangeRate: pairedTransferIn.amountRaw > 0
+            ? tx.amountRaw / pairedTransferIn.amountRaw
+            : null,
+      );
+      w.writeBytesField(15, _encodeUnit(forexUnit));
     }
     if (tx.updatedAt != null) w.writeBytesField(16, _encodeTimestamp(tx.updatedAt!));
     if (tx.source != null && tx.source!.isNotEmpty) w.writeStringField(17, tx.source!);
@@ -343,6 +392,9 @@ class PortfolioProtobufCodec {
     if (u.forexCurrencyCode != null) w.writeStringField(5, u.forexCurrencyCode!);
     if (u.exchangeRate != null && u.exchangeRate! > 0) {
       w.writeBytesField(6, _encodeDecimalValue(u.exchangeRate!));
+    }
+    for (final raw in u.preservedProtobufFields) {
+      w.writeRawBytes(raw);
     }
     return w.toBytes();
   }
@@ -460,6 +512,9 @@ class PortfolioProtobufCodec {
           ..writeStringField(1, a.vehicleUuid)
           ..writeVarintField(2, a.weight)
           ..writeVarintField(3, a.rank);
+        for (final raw in a.preservedProtobufFields) {
+          aw.writeRawBytes(raw);
+        }
         cw.writeBytesField(9, aw.toBytes());
       }
       for (final raw in cls.preservedProtobufFields) {
@@ -478,8 +533,17 @@ class PortfolioProtobufCodec {
     return w.toBytes();
   }
 
+  /// Encodes wall-clock LocalDateTime components as UTC epoch seconds
+  /// (exact match with Portfolio Performance Desktop's `client.proto` LocalDateTime convention).
   static Uint8List _encodeTimestamp(DateTime dt) {
-    final secs = dt.toUtc().millisecondsSinceEpoch ~/ 1000;
+    final secs = DateTime.utc(
+      dt.year,
+      dt.month,
+      dt.day,
+      dt.hour,
+      dt.minute,
+      dt.second,
+    ).millisecondsSinceEpoch ~/ 1000;
     final w = _ProtoWriter()..writeVarintField(1, secs);
     return w.toBytes();
   }
@@ -571,7 +635,9 @@ class PortfolioProtobufCodec {
     String type = 'NOTE';
     String? details;
     String? source;
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -585,7 +651,7 @@ class PortfolioProtobufCodec {
         case 4:
           source = r.readString();
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     return SecurityEvent(
@@ -593,6 +659,7 @@ class PortfolioProtobufCodec {
       date: _fromEpochDay(epochDay),
       details: details,
       source: source,
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -617,7 +684,9 @@ class PortfolioProtobufCodec {
   static LatestSecurityPrice _decodeFullPrice(Uint8List bytes) {
     final r = _ProtoReader(bytes);
     int epochDay = 0, close = 0, high = -1, low = -1, vol = -1;
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -633,7 +702,7 @@ class PortfolioProtobufCodec {
         case 5:
           vol = r.readVarint();
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     return LatestSecurityPrice(
@@ -642,6 +711,7 @@ class PortfolioProtobufCodec {
       highRaw: high,
       lowRaw: low,
       volume: vol,
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -893,11 +963,27 @@ class PortfolioProtobufCodec {
       if (typeInt == 5 && otherAccUuid != null) {
         final toAcc = client.findAccountByUuid(otherAccUuid);
         if (toAcc != null) {
+          // Multi-currency cash transfers store the destination amount in a GROSS_VALUE forex unit.
+          int destAmountRaw = amount;
+          if (toAcc.currencyCode != currencyCode) {
+            final fxGross = units
+                .where(
+                  (u) =>
+                      u.type == TransactionUnitType.grossValue &&
+                      u.forexAmountRaw != null &&
+                      (u.forexCurrencyCode == null ||
+                          u.forexCurrencyCode == toAcc.currencyCode),
+                )
+                .firstOrNull;
+            if (fxGross != null && fxGross.forexAmountRaw != null) {
+              destAmountRaw = fxGross.forexAmountRaw!;
+            }
+          }
           final inTx = AccountTransaction(
             uuid: otherUuid,
             date: date,
             currencyCode: toAcc.currencyCode,
-            amountRaw: amount,
+            amountRaw: destAmountRaw,
             type: AccountTransactionType.transferIn,
             note: note,
             updatedAt: updatedAt,
@@ -920,12 +1006,14 @@ class PortfolioProtobufCodec {
 
   static TransactionUnit _decodeUnit(Uint8List bytes) {
     final r = _ProtoReader(bytes);
-    int typeInt = 2, amount = 0;
+    int typeInt = 0, amount = 0; // proto3 default enum value 0 = GROSS_VALUE
     int? fxAmt;
     String curr = 'EUR';
     String? fxCurr;
     double? exRate;
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -943,7 +1031,7 @@ class PortfolioProtobufCodec {
         case 6:
           exRate = _decodeDecimalValue(r.readBytes());
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     return TransactionUnit(
@@ -957,6 +1045,7 @@ class PortfolioProtobufCodec {
       forexAmountRaw: fxAmt,
       forexCurrencyCode: fxCurr,
       exchangeRate: exRate,
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -1140,7 +1229,9 @@ class PortfolioProtobufCodec {
     final r = _ProtoReader(bytes);
     String? vehicleUuid;
     int weight = PpScale.weightFactor, rank = 0;
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -1152,7 +1243,7 @@ class PortfolioProtobufCodec {
         case 3:
           rank = r.readVarint();
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     if (vehicleUuid == null) return null;
@@ -1161,6 +1252,7 @@ class PortfolioProtobufCodec {
       vehicleUuid: vehicleUuid,
       weight: weight,
       rank: rank,
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -1183,6 +1275,8 @@ class PortfolioProtobufCodec {
     return (k, v ?? '');
   }
 
+  /// Decodes UTC epoch seconds back into wall-clock LocalDateTime components
+  /// without applying any local timezone offset shift (prevents -1 day bug west of UTC).
   static DateTime _decodeTimestamp(Uint8List bytes) {
     final r = _ProtoReader(bytes);
     int secs = 0;
@@ -1196,7 +1290,8 @@ class PortfolioProtobufCodec {
         r.skipField(wire);
       }
     }
-    return DateTime.fromMillisecondsSinceEpoch(secs * 1000, isUtc: true).toLocal();
+    final utc = DateTime.fromMillisecondsSinceEpoch(secs * 1000, isUtc: true);
+    return DateTime(utc.year, utc.month, utc.day, utc.hour, utc.minute, utc.second);
   }
 
   static int _toEpochDay(DateTime dt) =>
@@ -1269,8 +1364,13 @@ class _ProtoReader {
   int readVarint() {
     int result = 0;
     int shift = 0;
+    int bytesRead = 0;
     while (_pos < _data.length) {
+      if (bytesRead >= 10) {
+        throw const FormatException('Corrupted protobuf varint (exceeds 10 bytes)');
+      }
       final b = _data[_pos++];
+      bytesRead++;
       result |= (b & 0x7F) << shift;
       if ((b & 0x80) == 0) return result;
       shift += 7;

@@ -239,8 +239,8 @@ class SecurityDetailScreen extends ConsumerWidget {
   Future<void> _showManualPriceDialog(BuildContext context, WidgetRef ref, Security sec) async {
     final priceCtrl = TextEditingController(text: sec.latestPrice.toStringAsFixed(2));
     DateTime date = DateTime.now();
-
-    final saved = await showDialog<bool>(
+    try {
+      final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
@@ -282,11 +282,14 @@ class SecurityDetailScreen extends ConsumerWidget {
       ),
     );
 
-    if (saved == true) {
-      final val = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
-      if (val != null && val > 0) {
-        await ref.read(portfolioProvider.notifier).upsertSecurityPrice(sec, date, val);
+      if (saved == true) {
+        final val = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
+        if (val != null && val > 0) {
+          await ref.read(portfolioProvider.notifier).upsertSecurityPrice(sec, date, val);
+        }
       }
+    } finally {
+      priceCtrl.dispose();
     }
   }
 }
@@ -656,8 +659,8 @@ Future<void> showSecurityEditorDialog(
     text: existing != null && existing.latestPrice > 0 ? existing.latestPrice.toStringAsFixed(2) : '',
   );
   String feed = existing?.feed ?? 'YAHOO';
-
-  final saved = await showDialog<bool>(
+  try {
+    final saved = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setLocal) => AlertDialog(
@@ -749,10 +752,18 @@ Future<void> showSecurityEditorDialog(
     sec.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
     sec.updatedAt = DateTime.now();
 
-    final initPrice = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
-    if (existing == null && initPrice != null && initPrice > 0) {
-      sec.upsertPrice(DateTime.now(), initPrice);
+      final initPrice = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
+      if (existing == null && initPrice != null && initPrice > 0) {
+        sec.upsertPrice(DateTime.now(), initPrice);
+      }
+      await ref.read(portfolioProvider.notifier).saveSecurity(sec);
     }
-    await ref.read(portfolioProvider.notifier).saveSecurity(sec);
+  } finally {
+    nameCtrl.dispose();
+    tickerCtrl.dispose();
+    isinCtrl.dispose();
+    currCtrl.dispose();
+    noteCtrl.dispose();
+    priceCtrl.dispose();
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
+import '../logging/app_logger.dart';
 
 /// Bridge to native Android capabilities (FLAG_SECURE screenshot protection,
 /// Home Screen AppWidget updates with sparkline, local notifications, APK install,
@@ -25,14 +26,18 @@ class NativeBridge {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('setShakeDetectorEnabled', {'enabled': enabled});
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'setShakeDetectorEnabled failed', e);
+    }
   }
 
   static Future<void> setFlagSecure(bool enabled) async {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('setFlagSecure', {'enabled': enabled});
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'setFlagSecure failed', e);
+    }
   }
 
   static Future<void> updateHomeWidget({
@@ -43,6 +48,8 @@ class NativeBridge {
     String daily = '',
     List<double> sparkline = const [],
     bool discreet = false,
+    bool? isPerfNegative,
+    bool? isDailyNegative,
   }) async {
     if (!Platform.isAndroid) return;
     try {
@@ -54,8 +61,12 @@ class NativeBridge {
         'updated': updated,
         'sparkline': sparkline.map((v) => v.toStringAsFixed(4)).join(','),
         'discreet': discreet,
+        'perfNegative': ?isPerfNegative,
+        'dailyNegative': ?isDailyNegative,
       });
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'updateHomeWidget failed', e);
+    }
   }
 
   static Future<void> showLocalNotification({
@@ -70,7 +81,9 @@ class NativeBridge {
         'title': title,
         'body': body,
       });
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'showLocalNotification failed', e);
+    }
   }
 
   static Future<String> getDeviceAbi() async {
@@ -130,8 +143,9 @@ class NativeBridge {
     if (!Platform.isAndroid) return null;
     try {
       return await _channel.invokeMethod<Uint8List>('readSafUri', {'uri': uri});
-    } catch (_) {
-      return null;
+    } catch (e) {
+      AppLogger.error('NativeBridge', 'readSafUri failed', e);
+      rethrow;
     }
   }
 
@@ -143,8 +157,9 @@ class NativeBridge {
         'bytes': bytes,
       });
       return ok ?? false;
-    } catch (_) {
-      return false;
+    } catch (e) {
+      AppLogger.error('NativeBridge', 'writeSafUri failed', e);
+      rethrow;
     }
   }
 }

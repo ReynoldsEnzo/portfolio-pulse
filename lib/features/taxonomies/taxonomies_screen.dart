@@ -254,7 +254,8 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
   Future<void> _showCreateTaxonomyDialog(BuildContext context, WidgetRef ref) async {
     final nameCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Nouvelle taxonomie'),
@@ -268,22 +269,26 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
         ],
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      final name = nameCtrl.text.trim();
-      await ref.read(portfolioProvider.notifier).saveTaxonomy(
-            Taxonomy(
-              name: name,
-              dimensions: [name],
-              root: Classification(name: name, weight: 10000),
-            ),
-          );
+      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+        final name = nameCtrl.text.trim();
+        await ref.read(portfolioProvider.notifier).saveTaxonomy(
+              Taxonomy(
+                name: name,
+                dimensions: [name],
+                root: Classification(name: name, weight: 10000),
+              ),
+            );
+      }
+    } finally {
+      nameCtrl.dispose();
     }
   }
 
   Future<void> _showAddCategoryDialog(BuildContext context, WidgetRef ref, Taxonomy tax) async {
     final nameCtrl = TextEditingController();
     final targetCtrl = TextEditingController(text: '20');
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Nouvelle catégorie'),
@@ -308,16 +313,20 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
         ],
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
-      tax.root.children.add(
-        Classification(
-          name: nameCtrl.text.trim(),
-          weight: (pct * 100).round().clamp(0, 10000),
-          rank: tax.root.children.length,
-        ),
-      );
-      await ref.read(portfolioProvider.notifier).saveTaxonomy(tax);
+      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+        final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
+        tax.root.children.add(
+          Classification(
+            name: nameCtrl.text.trim(),
+            weight: (pct * 100).round().clamp(0, 10000),
+            rank: tax.root.children.length,
+          ),
+        );
+        await ref.read(portfolioProvider.notifier).saveTaxonomy(tax);
+      }
+    } finally {
+      nameCtrl.dispose();
+      targetCtrl.dispose();
     }
   }
 
@@ -330,8 +339,8 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
     if (client == null) return;
     final targetCtrl =
         TextEditingController(text: (cls.targetWeightRatio * 100).toStringAsFixed(1));
-
-    await showModalBottomSheet(
+    try {
+      await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
@@ -411,6 +420,9 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
         ),
       ),
     );
+    } finally {
+      targetCtrl.dispose();
+    }
   }
 }
 

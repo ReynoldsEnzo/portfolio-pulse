@@ -1,16 +1,21 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/logging/app_logger.dart';
 import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../data/storage/portfolio_storage.dart';
 import '../../data/sync/google_drive_sync_service.dart';
+import '../../data/sync/webdav_sync_service.dart';
 import '../../data/update/github_update_service.dart';
 import '../../domain/models/portfolio_models.dart';
+import '../../domain/parser/portfolio_crypto.dart';
 import '../../domain/parser/portfolio_xml_codec.dart';
 import '../../state/portfolio_providers.dart';
 
@@ -65,8 +70,10 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     final activeEntry = pState.activeEntry;
     final theme = Theme.of(context);
 
+    final l10n = AppLocalizations.of(context);
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Sécurité, Sync & Paramètres')),
+      appBar: AppBar(title: Text(l10n?.settings ?? 'Paramètres')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [
@@ -692,8 +699,57 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                         .setLocale(code == 'sys' ? null : Locale(code));
                   },
                 ),
+                const Divider(height: 24),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.bug_report_outlined, color: AppColors.primaryLight),
+                  title: const Text('Journal diagnostic local'),
+                  subtitle: Text(
+                    '${AppLogger.entries.length} événement(s) • aucun montant ni mot de passe',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _showDiagnosticsLogDialog,
+                ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showDiagnosticsLogDialog() async {
+    final text = AppLogger.exportAnonymizedText();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Journal diagnostic (anonymisé)'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              AppLogger.clear();
+              Navigator.pop(ctx);
+              setState(() {});
+              _snack('Journal effacé.');
+            },
+            child: const Text('Effacer'),
+          ),
+          FilledButton.tonal(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: text));
+              if (ctx.mounted) Navigator.pop(ctx);
+              _snack('Journal copié dans le presse-papiers.');
+            },
+            child: const Text('Copier'),
           ),
         ],
       ),
@@ -735,8 +791,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     final pwdCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     String? err;
-
-    return showDialog<String>(
+    try {
+      return await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
@@ -784,6 +840,10 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
         ),
       ),
     );
+    } finally {
+      pwdCtrl.dispose();
+      confirmCtrl.dispose();
+    }
   }
 
   Future<void> _configureWebDavDialog() async {
@@ -792,8 +852,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     final urlCtrl = TextEditingController(text: existing?.$1 ?? 'https://');
     final userCtrl = TextEditingController(text: existing?.$2 ?? '');
     final passCtrl = TextEditingController(text: existing?.$3 ?? '');
-
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Serveur WebDAV (HTTPS)'),
@@ -826,37 +886,97 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
       ),
     );
 
-    if (ok == true) {
-      final url = urlCtrl.text.trim();
-      if (!url.toLowerCase().startsWith('https://')) {
-        _snack('Sécurité : seule une URL HTTPS chiffrée est acceptée.');
-        return;
+      if (ok == true) {
+        final url = urlCtrl.text.trim();
+        if (!url.toLowerCase().startsWith('https://')) {
+          _snack('Sécurité : seule une URL HTTPS chiffrée est acceptée.');
+          return;
+        }
+        await ref.read(secureVaultProvider).saveWebDavCredentials(
+              url: url,
+              username: userCtrl.text.trim(),
+              password: passCtrl.text,
+            );
+        setState(() => _webDavUrl = url);
+        _snack('Serveur WebDAV enregistré dans le coffre sécurisé.');
       }
-      await ref.read(secureVaultProvider).saveWebDavCredentials(
-            url: url,
-            username: userCtrl.text.trim(),
-            password: passCtrl.text,
-          );
-      setState(() => _webDavUrl = url);
-      _snack('Serveur WebDAV enregistré dans le coffre sécurisé.');
+    } finally {
+      urlCtrl.dispose();
+      userCtrl.dispose();
+      passCtrl.dispose();
     }
   }
 
-  Future<void> _uploadToWebDav() async {
+  Future<void> _uploadToWebDav({bool ignoreEtag = false}) async {
     final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
     final entry = ref.read(portfolioProvider).activeEntry;
     if (creds == null || entry == null) return;
+    final ext = entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+    final targetHref = entry.webdavHref ?? '${entry.name}$ext';
     try {
       final bytes = await File(entry.localPath).readAsBytes();
-      final ext = entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
-      await ref.read(webDavSyncServiceProvider).uploadFile(
+      final newEtag = await ref.read(webDavSyncServiceProvider).uploadFile(
             baseUrl: creds.$1,
-            fileName: '${entry.name}$ext',
+            fileName: targetHref,
             bytes: bytes,
             username: creds.$2,
             password: creds.$3,
+            expectedEtag: ignoreEtag ? null : entry.webdavEtag,
+          );
+      await ref.read(portfolioProvider.notifier).updateActiveEntryWebDav(
+            href: targetHref,
+            etag: newEtag ?? entry.webdavEtag,
           );
       _snack('Envoyé avec succès sur WebDAV (${entry.name}$ext).');
+    } on WebDavConflictException catch (e) {
+      if (!mounted) return;
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Conflit WebDAV (HTTP 412)'),
+          content: Text(
+            '${e.message}\n\nSouhaitez-vous recharger la version distante ou forcer l\'envoi mobile ?',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'remote'),
+              child: const Text('Recharger WebDAV'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'force'),
+              child: const Text('Forcer l\'envoi'),
+            ),
+          ],
+        ),
+      );
+      if (choice == 'force') {
+        await _uploadToWebDav(ignoreEtag: true);
+      } else if (choice == 'remote') {
+        try {
+          final (remoteBytes, remoteEtag) =
+              await ref.read(webDavSyncServiceProvider).downloadFile(
+                    baseUrl: creds.$1,
+                    fileHrefOrName: targetHref,
+                    username: creds.$2,
+                    password: creds.$3,
+                  );
+          String? pwd;
+          if (PortfolioXmlCodec.isEncrypted(remoteBytes)) {
+            pwd = await _askPasswordDialog(title: 'Fichier WebDAV chiffré');
+            if (pwd == null) return;
+          }
+          await ref.read(portfolioProvider.notifier).replaceActivePortfolioBytes(
+                bytes: remoteBytes,
+                password: pwd,
+                webdavHref: targetHref,
+                webdavEtag: remoteEtag,
+              );
+          _snack('Version WebDAV rechargée sur ce portefeuille.');
+        } catch (err) {
+          _snack('Erreur rechargement WebDAV : $err');
+        }
+      }
     } catch (e) {
       _snack('Erreur WebDAV : $e');
     }
@@ -876,7 +996,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
         _snack('Aucun fichier .portfolio trouvé dans ce dossier WebDAV.');
         return;
       }
-      final picked = await showModalBottomSheet(
+      final picked = await showModalBottomSheet<WebDavFileEntry>(
         context: context,
         builder: (ctx) => ListView.separated(
           padding: const EdgeInsets.all(16),
@@ -890,7 +1010,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
         ),
       );
       if (picked != null) {
-        final (bytes, _) = await ref.read(webDavSyncServiceProvider).downloadFile(
+        final (bytes, etag) = await ref.read(webDavSyncServiceProvider).downloadFile(
               baseUrl: creds.$1,
               fileHrefOrName: picked.href,
               username: creds.$2,
@@ -899,6 +1019,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
         await _importBytesWithOptionalPassword(
           p.basenameWithoutExtension(picked.name),
           bytes,
+          webdavHref: picked.href,
+          webdavEtag: etag ?? picked.etag,
         );
       }
     } catch (e) {
@@ -1029,15 +1151,23 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     if (action == 'local') {
       await _runSync(forceOverwriteRemote: true);
     } else if (action == 'remote' && res.remoteInfo != null) {
-      final drive = ref.read(driveSyncServiceProvider);
-      final (summary, bytes) = await drive.downloadFile(res.remoteInfo!.id);
-      await _importBytesWithOptionalPassword(
-        summary.name,
-        bytes,
-        driveFileId: summary.id,
-        driveMd5: summary.md5Checksum,
-        driveModifiedTime: summary.modifiedTime,
-      );
+      final notifier = ref.read(portfolioProvider.notifier);
+      try {
+        SyncResult out;
+        try {
+          out = await notifier.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
+        } on IncorrectPortfolioPasswordException {
+          final pwd = await _askPasswordDialog(title: 'Fichier Drive chiffré');
+          if (pwd == null || pwd.isEmpty) return;
+          out = await notifier.resolveDriveConflictKeepRemote(
+            res.remoteInfo!.id,
+            password: pwd,
+          );
+        }
+        _snack(out.message);
+      } catch (e) {
+        _snack('Erreur Google Drive : $e');
+      }
     } else if (action == 'copy') {
       final entry = ref.read(portfolioProvider).activeEntry;
       if (entry != null) {
@@ -1086,6 +1216,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     Uint8List bytes, {
     String? driveFileId,
     String? safUri,
+    String? webdavHref,
+    String? webdavEtag,
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
@@ -1101,6 +1233,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
             password: password,
             driveFileId: driveFileId,
             safUri: safUri,
+            webdavHref: webdavHref,
+            webdavEtag: webdavEtag,
             driveMd5: driveMd5,
             driveModifiedTime: driveModifiedTime,
           );
@@ -1123,9 +1257,10 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     );
   }
 
-  Future<void> _renamePortfolioDialog(dynamic entry) async {
-    final ctrl = TextEditingController(text: entry.name as String);
-    final ok = await showDialog<bool>(
+  Future<void> _renamePortfolioDialog(PortfolioFileEntry entry) async {
+    final ctrl = TextEditingController(text: entry.name);
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Renommer le fichier .portfolio'),
@@ -1143,16 +1278,20 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
         ],
       ),
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      await ref.read(portfolioProvider.notifier).renamePortfolioFile(entry, ctrl.text.trim());
-      _snack('Renommé en "${ctrl.text.trim()}".');
+      if (ok == true && ctrl.text.trim().isNotEmpty) {
+        await ref.read(portfolioProvider.notifier).renamePortfolioFile(entry, ctrl.text.trim());
+        _snack('Renommé en "${ctrl.text.trim()}".');
+      }
+    } finally {
+      ctrl.dispose();
     }
   }
 
   Future<void> _createBlankPortfolioDialog() async {
     final nameCtrl = TextEditingController();
     final currCtrl = TextEditingController(text: 'EUR');
-    final ok = await showDialog<bool>(
+    try {
+      final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Nouveau fichier .portfolio'),
@@ -1170,11 +1309,15 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
         ],
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      await ref.read(portfolioProvider.notifier).createBlankPortfolio(
-            nameCtrl.text.trim(),
-            currCtrl.text.trim().isEmpty ? 'EUR' : currCtrl.text.trim().toUpperCase(),
-          );
+      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+        await ref.read(portfolioProvider.notifier).createBlankPortfolio(
+              nameCtrl.text.trim(),
+              currCtrl.text.trim().isEmpty ? 'EUR' : currCtrl.text.trim().toUpperCase(),
+            );
+      }
+    } finally {
+      nameCtrl.dispose();
+      currCtrl.dispose();
     }
   }
 
@@ -1190,7 +1333,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
       _snack(
         info.isUpdateAvailable
             ? 'Nouvelle version disponible : ${info.tagName} !'
-            : 'Déjà à jour (v${GitHubUpdateService.currentVersion}).',
+            : 'Déjà à jour (v$_installedVersion).',
       );
     } catch (e) {
       if (!mounted) return;

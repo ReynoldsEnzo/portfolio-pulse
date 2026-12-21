@@ -7,12 +7,26 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import '../../core/logging/app_logger.dart';
 import '../../core/security/native_bridge.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/demo_portfolio_generator.dart';
 import '../../domain/parser/portfolio_xml_codec.dart';
 
 const _uuid = Uuid();
+
+class SafConflictException implements Exception {
+  final PortfolioFileEntry entry;
+  final String message;
+
+  const SafConflictException({
+    required this.entry,
+    required this.message,
+  });
+
+  @override
+  String toString() => message;
+}
 
 class PortfolioFileEntry {
   final String id;
@@ -21,6 +35,9 @@ class PortfolioFileEntry {
   final PortfolioFileFormat format;
   final String? driveFileId;
   final String? safUri;
+  final String? lastKnownSafSha256;
+  final String? webdavHref;
+  final String? webdavEtag;
   final String? lastSyncedMd5;
   final DateTime? lastSyncedRemoteModified;
   final DateTime lastModifiedLocal;
@@ -33,6 +50,9 @@ class PortfolioFileEntry {
     required this.format,
     this.driveFileId,
     this.safUri,
+    this.lastKnownSafSha256,
+    this.webdavHref,
+    this.webdavEtag,
     this.lastSyncedMd5,
     this.lastSyncedRemoteModified,
     required this.lastModifiedLocal,
@@ -45,6 +65,9 @@ class PortfolioFileEntry {
     PortfolioFileFormat? format,
     String? driveFileId,
     String? safUri,
+    String? lastKnownSafSha256,
+    String? webdavHref,
+    String? webdavEtag,
     String? lastSyncedMd5,
     DateTime? lastSyncedRemoteModified,
     DateTime? lastModifiedLocal,
@@ -57,6 +80,9 @@ class PortfolioFileEntry {
       format: format ?? this.format,
       driveFileId: driveFileId ?? this.driveFileId,
       safUri: safUri ?? this.safUri,
+      lastKnownSafSha256: lastKnownSafSha256 ?? this.lastKnownSafSha256,
+      webdavHref: webdavHref ?? this.webdavHref,
+      webdavEtag: webdavEtag ?? this.webdavEtag,
       lastSyncedMd5: lastSyncedMd5 ?? this.lastSyncedMd5,
       lastSyncedRemoteModified: lastSyncedRemoteModified ?? this.lastSyncedRemoteModified,
       lastModifiedLocal: lastModifiedLocal ?? this.lastModifiedLocal,
@@ -71,6 +97,9 @@ class PortfolioFileEntry {
         'format': format.name,
         'driveFileId': driveFileId,
         'safUri': safUri,
+        'lastKnownSafSha256': lastKnownSafSha256,
+        'webdavHref': webdavHref,
+        'webdavEtag': webdavEtag,
         'lastSyncedMd5': lastSyncedMd5,
         'lastSyncedRemoteModified': lastSyncedRemoteModified?.toIso8601String(),
         'lastModifiedLocal': lastModifiedLocal.toIso8601String(),
@@ -87,6 +116,9 @@ class PortfolioFileEntry {
         ),
         driveFileId: j['driveFileId'] as String?,
         safUri: j['safUri'] as String?,
+        lastKnownSafSha256: j['lastKnownSafSha256'] as String?,
+        webdavHref: j['webdavHref'] as String?,
+        webdavEtag: j['webdavEtag'] as String?,
         lastSyncedMd5: j['lastSyncedMd5'] as String?,
         lastSyncedRemoteModified: j['lastSyncedRemoteModified'] != null
             ? DateTime.tryParse(j['lastSyncedRemoteModified'] as String)
@@ -193,7 +225,9 @@ class PortfolioStorageRepository {
     final id = _uuid.v4();
     final filePath = p.join(dir.path, 'demo_$id.portfolio');
     final client = DemoPortfolioGenerator.generate();
-    final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
+    final bytes = await Isolate.run(
+      () => PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip),
+    );
     await File(filePath).writeAsBytes(bytes, flush: true);
 
     final entry = PortfolioFileEntry(
@@ -204,9 +238,7 @@ class PortfolioStorageRepository {
       lastModifiedLocal: DateTime.now(),
     );
 
-    final entries = await listEntries();
-    entries.add(entry);
-    await saveEntries(entries);
+    await _mutateRegistry((entries) => [...entries, entry]);
     await setActivePortfolioId(entry.id);
     return (entry, client);
   }
@@ -231,7 +263,9 @@ class PortfolioStorageRepository {
       portfolios: [defaultPort],
     );
 
-    final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
+    final bytes = await Isolate.run(
+      () => PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip),
+    );
     await File(filePath).writeAsBytes(bytes, flush: true);
 
     final entry = PortfolioFileEntry(
@@ -241,9 +275,7 @@ class PortfolioStorageRepository {
       format: PortfolioFileFormat.zip,
       lastModifiedLocal: DateTime.now(),
     );
-    final entries = await listEntries();
-    entries.add(entry);
-    await saveEntries(entries);
+    await _mutateRegistry((entries) => [...entries, entry]);
     await setActivePortfolioId(entry.id);
     return (entry, client);
   }
@@ -273,7 +305,9 @@ class PortfolioStorageRepository {
           });
         }
       });
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('Storage', 'Failed to hydrate FX cache', e);
+    }
   }
 
   /// Merges fetched FX rates into the separate local cache file (`fx_rates_cache.json`)
@@ -309,10 +343,13 @@ class PortfolioStorageRepository {
         try {
           await tmp.writeAsString(jsonEncode(merged), flush: true);
           await tmp.rename(f.path);
-        } catch (_) {
+        } catch (e) {
+          AppLogger.warn('Storage', 'Failed to write FX cache temp file', e);
           if (await tmp.exists()) await tmp.delete();
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.warn('Storage', 'Failed to save FX cache', e);
+      }
     });
   }
 
@@ -322,6 +359,8 @@ class PortfolioStorageRepository {
     String? password,
     String? driveFileId,
     String? safUri,
+    String? webdavHref,
+    String? webdavEtag,
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
@@ -342,6 +381,9 @@ class PortfolioStorageRepository {
       format: decoded.format,
       driveFileId: driveFileId,
       safUri: safUri,
+      lastKnownSafSha256: safUri != null ? sha256.convert(bytes).toString() : null,
+      webdavHref: webdavHref,
+      webdavEtag: webdavEtag,
       lastSyncedMd5: driveMd5 ?? md5.convert(bytes).toString(),
       lastSyncedRemoteModified: driveModifiedTime,
       lastModifiedLocal: DateTime.now(),
@@ -353,23 +395,53 @@ class PortfolioStorageRepository {
     return (entry, decoded.client);
   }
 
+  /// Updates metadata fields of [entryId] atomically inside the serialized registry queue.
+  Future<PortfolioFileEntry?> updateEntryMetadata(
+    String entryId,
+    PortfolioFileEntry Function(PortfolioFileEntry current) updater,
+  ) async {
+    PortfolioFileEntry? result;
+    await _mutateRegistry((entries) {
+      final idx = entries.indexWhere((e) => e.id == entryId);
+      if (idx >= 0) {
+        result = updater(entries[idx]);
+        entries[idx] = result!;
+      }
+      return entries;
+    });
+    return result;
+  }
+
   Future<DecodedPortfolio> loadFromEntry(
     PortfolioFileEntry entry, {
     String? password,
   }) async {
     Uint8List bytes;
     // If linked to an Android SAF document URI (Syncthing, Nextcloud, Drive app, etc.),
-    // read the latest bytes directly from the SAF URI and keep local cache in sync.
+    // read the latest bytes directly from the SAF URI and keep local cache + baseline hash in sync.
     if (entry.safUri != null) {
-      final safBytes = await NativeBridge.readSafUri(entry.safUri!);
+      Uint8List? safBytes;
+      try {
+        safBytes = await NativeBridge.readSafUri(entry.safUri!);
+      } catch (e) {
+        AppLogger.warn('Storage', 'SAF read failed on load; falling back to local cache', e);
+      }
       if (safBytes != null && safBytes.isNotEmpty) {
         bytes = safBytes;
+        final safHash = sha256.convert(bytes).toString();
         final tmp = File('${entry.localPath}.${_uuid.v4()}.tmp');
         try {
           await tmp.writeAsBytes(bytes, flush: true);
           await tmp.rename(entry.localPath);
-        } catch (_) {
+        } catch (e) {
+          AppLogger.warn('Storage', 'Failed to refresh local cache from SAF', e);
           if (await tmp.exists()) await tmp.delete();
+        }
+        if (safHash != entry.lastKnownSafSha256) {
+          await updateEntryMetadata(
+            entry.id,
+            (curr) => curr.copyWith(lastKnownSafSha256: safHash),
+          );
         }
       } else {
         bytes = await File(entry.localPath).readAsBytes();
@@ -384,13 +456,15 @@ class PortfolioStorageRepository {
     return decoded;
   }
 
-  /// Atomically replaces the local file bytes (e.g., on Google Drive download) through
+  /// Atomically replaces the local file bytes (e.g., on Google Drive/WebDAV download) through
   /// the serialized per-entry write queue after creating a local `.bak` snapshot.
   Future<PortfolioFileEntry> replaceFileBytesAtomic(
     PortfolioFileEntry entry,
     Uint8List bytes, {
     required PortfolioFileFormat format,
     String? driveFileId,
+    String? webdavHref,
+    String? webdavEtag,
     String? lastSyncedMd5,
     DateTime? lastSyncedRemoteModified,
     bool hasUnsyncedChanges = false,
@@ -410,13 +484,18 @@ class PortfolioStorageRepository {
         rethrow;
       }
 
+      String? newSafHash = entry.lastKnownSafSha256;
       if (entry.safUri != null) {
         await NativeBridge.writeSafUri(entry.safUri!, bytes);
+        newSafHash = sha256.convert(bytes).toString();
       }
 
       final updated = entry.copyWith(
         format: format,
         driveFileId: driveFileId ?? entry.driveFileId,
+        lastKnownSafSha256: newSafHash,
+        webdavHref: webdavHref ?? entry.webdavHref,
+        webdavEtag: webdavEtag ?? entry.webdavEtag,
         lastSyncedMd5: lastSyncedMd5 ?? entry.lastSyncedMd5,
         lastSyncedRemoteModified: lastSyncedRemoteModified ?? entry.lastSyncedRemoteModified,
         lastModifiedLocal: DateTime.now(),
@@ -439,11 +518,14 @@ class PortfolioStorageRepository {
   /// Writes the updated [PortfolioClient] to disk after creating a rotating `.bak` backup.
   /// Serialized per portfolio ID with unique temp filenames so concurrent saves/syncs
   /// can never race on `.tmp`. Heavy XML/Protobuf + PBKDF2/AES-256 runs in Isolate.run.
+  /// For Android SAF documents, computes SHA-256 of the external document before writing
+  /// to prevent blindly overwriting concurrent PC / Syncthing / Nextcloud edits.
   Future<PortfolioFileEntry> saveClient(
     PortfolioFileEntry entry,
     PortfolioClient client, {
     String? password,
     bool markUnsynced = true,
+    bool forceOverwriteSaf = false,
   }) {
     return _enqueueWrite(entry.id, () async {
       final targetFile = File(entry.localPath);
@@ -470,13 +552,42 @@ class PortfolioStorageRepository {
         rethrow;
       }
 
-      // If linked to an Android SAF document URI, write directly back in-place!
+      // If linked to an Android SAF document URI, verify it hasn't changed externally before writing!
       bool syncedViaSaf = false;
+      String? newSafHash = entry.lastKnownSafSha256;
       if (entry.safUri != null) {
+        if (!forceOverwriteSaf && entry.lastKnownSafSha256 != null) {
+          final currentExternal = await NativeBridge.readSafUri(entry.safUri!);
+          if (currentExternal != null && currentExternal.isNotEmpty) {
+            final currentHash = sha256.convert(currentExternal).toString();
+            if (currentHash != entry.lastKnownSafSha256) {
+              // Persist local copy safely with unsynced flag, then raise conflict!
+              final conflictEntry = entry.copyWith(
+                lastModifiedLocal: DateTime.now(),
+                hasUnsyncedChanges: true,
+              );
+              await _mutateRegistry((entries) {
+                final idx = entries.indexWhere((e) => e.id == entry.id);
+                if (idx >= 0) entries[idx] = conflictEntry;
+                return entries;
+              });
+              throw SafConflictException(
+                entry: conflictEntry,
+                message:
+                    'Conflit SAF détecté : le fichier lié (Syncthing/Nextcloud/PC) a été modifié '
+                    'depuis son ouverture. Vos modifications locales sont préservées.',
+              );
+            }
+          }
+        }
         syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, bytes);
+        if (syncedViaSaf) {
+          newSafHash = sha256.convert(bytes).toString();
+        }
       }
 
       final updated = entry.copyWith(
+        lastKnownSafSha256: newSafHash,
         lastModifiedLocal: DateTime.now(),
         hasUnsyncedChanges: syncedViaSaf
             ? false
@@ -576,17 +687,26 @@ class PortfolioStorageRepository {
         rethrow;
       }
 
+      String? newSafHash = entry.lastKnownSafSha256;
+      bool syncedViaSaf = false;
+      if (entry.safUri != null) {
+        syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, backupBytes);
+        if (syncedViaSaf) {
+          newSafHash = sha256.convert(backupBytes).toString();
+        }
+      }
+
       final updated = entry.copyWith(
         format: decoded.format,
+        lastKnownSafSha256: newSafHash,
         lastModifiedLocal: DateTime.now(),
-        hasUnsyncedChanges: true,
+        hasUnsyncedChanges: syncedViaSaf ? false : true,
       );
-      final entries = await listEntries();
-      final idx = entries.indexWhere((e) => e.id == entry.id);
-      if (idx >= 0) {
-        entries[idx] = updated;
-        await saveEntries(entries);
-      }
+      await _mutateRegistry((entries) {
+        final idx = entries.indexWhere((e) => e.id == entry.id);
+        if (idx >= 0) entries[idx] = updated;
+        return entries;
+      });
       return (updated, decoded);
     });
   }

@@ -76,7 +76,7 @@ void main() {
 
     await tester.pumpWidget(wrap(const PerformanceScreen()));
     await tester.pump();
-    expect(find.text('Performance détaillée'), findsOneWidget);
+    expect(find.text('Performance'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Heatmap des rendements mensuels (%)'),
       250,

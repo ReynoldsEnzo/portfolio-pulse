@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -26,6 +27,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final settings = ref.watch(appSettingsProvider);
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
 
     final filtered = allTxs.where((tx) {
       final matchesFilter = switch (_filter) {
@@ -50,7 +52,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Opérations (${filtered.length})'),
+        title: Text('${l10n?.navTransactions ?? 'Opérations'} (${filtered.length})'),
       ),
       body: Column(
         children: [
@@ -59,9 +61,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             child: Column(
               children: [
                 TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'Rechercher une opération, titre, note...',
-                    prefixIcon: Icon(Icons.search_rounded, size: 20),
+                  decoration: InputDecoration(
+                    hintText: l10n?.search ?? 'Rechercher une opération, titre, note...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   ),
                   onChanged: (v) => setState(() => _query = v.trim()),
                 ),

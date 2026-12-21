@@ -229,13 +229,15 @@ class SecurityEvent {
   final DateTime date;
   final String? details;
   final String? source;
+  final List<Uint8List> preservedProtobufFields;
 
   SecurityEvent({
     required this.type,
     required this.date,
     this.details,
     this.source,
-  });
+    List<Uint8List>? preservedProtobufFields,
+  }) : preservedProtobufFields = preservedProtobufFields ?? [];
 
   /// Parses split ratio string such as `"10:1"` -> `10.0` (newShares / oldShares).
   double? get splitRatio {
@@ -273,6 +275,7 @@ class LatestSecurityPrice {
   final int highRaw;
   final int lowRaw;
   final int volume;
+  final List<Uint8List> preservedProtobufFields;
 
   LatestSecurityPrice({
     required this.date,
@@ -280,7 +283,8 @@ class LatestSecurityPrice {
     this.highRaw = -1,
     this.lowRaw = -1,
     this.volume = -1,
-  });
+    List<Uint8List>? preservedProtobufFields,
+  }) : preservedProtobufFields = preservedProtobufFields ?? [];
 
   double get value => PpScale.priceToDouble(valueRaw);
 }
@@ -468,6 +472,8 @@ class TransactionUnit {
   final int? forexAmountRaw; // 10^2
   final double? exchangeRate;
 
+  final List<Uint8List> preservedProtobufFields;
+
   TransactionUnit({
     required this.type,
     required this.currencyCode,
@@ -475,7 +481,8 @@ class TransactionUnit {
     this.forexCurrencyCode,
     this.forexAmountRaw,
     this.exchangeRate,
-  });
+    List<Uint8List>? preservedProtobufFields,
+  }) : preservedProtobufFields = preservedProtobufFields ?? [];
 
   double get amount => PpScale.amountToDouble(amountRaw);
   double? get forexAmount =>
@@ -866,13 +873,15 @@ class ClassificationAssignment {
   final String vehicleUuid;
   int weight; // out of 10000
   int rank;
+  final List<Uint8List> preservedProtobufFields;
 
   ClassificationAssignment({
     required this.vehicleType,
     required this.vehicleUuid,
     this.weight = PpScale.weightFactor,
     this.rank = 0,
-  });
+    List<Uint8List>? preservedProtobufFields,
+  }) : preservedProtobufFields = preservedProtobufFields ?? [];
 
   double get weightRatio => weight / PpScale.weightFactor;
 }

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../state/portfolio_providers.dart';
@@ -12,16 +13,17 @@ class MoreHubScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pState = ref.watch(portfolioProvider);
     final client = pState.client;
+    final l10n = AppLocalizations.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Outils & Analyses')),
+      appBar: AppBar(title: Text(l10n?.navMore ?? 'Outils & Analyses')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
           _HubTile(
             icon: Icons.account_balance_wallet_rounded,
             color: AppColors.primary,
-            title: 'État du patrimoine détaillé (FIFO)',
+            title: l10n?.navHoldings ?? 'État du patrimoine détaillé (FIFO)',
             subtitle: 'Répartition graphique, PRU FIFO, recherche & comptes espèces',
             onTap: () => context.push('/holdings'),
           ),
@@ -29,7 +31,7 @@ class MoreHubScreen extends ConsumerWidget {
           _HubTile(
             icon: Icons.payments_rounded,
             color: AppColors.gain,
-            title: 'Dividendes & Revenus',
+            title: l10n?.dividends ?? 'Dividendes & Revenus',
             subtitle: 'Historique mensuel, annuel, rendement sur coût',
             onTap: () => context.push('/dividends'),
           ),
@@ -37,7 +39,7 @@ class MoreHubScreen extends ConsumerWidget {
           _HubTile(
             icon: Icons.pie_chart_rounded,
             color: AppColors.primaryLight,
-            title: 'Taxonomies & Rééquilibrage',
+            title: '${l10n?.taxonomies ?? 'Taxonomies'} & ${l10n?.rebalancing ?? 'Rééquilibrage'}',
             subtitle: '${client?.taxonomies.length ?? 0} taxonomies • Allocation cible vs réel',
             onTap: () => context.push('/taxonomies'),
           ),
@@ -45,7 +47,7 @@ class MoreHubScreen extends ConsumerWidget {
           _HubTile(
             icon: Icons.candlestick_chart_rounded,
             color: AppColors.secondary,
-            title: 'Tous les titres',
+            title: l10n?.securities ?? 'Tous les titres',
             subtitle: '${client?.securities.length ?? 0} titres • Cours, fiches, création & notes',
             onTap: () => context.push('/securities'),
           ),
@@ -94,7 +96,7 @@ class MoreHubScreen extends ConsumerWidget {
           _HubTile(
             icon: Icons.cloud_sync_rounded,
             color: Colors.lightBlueAccent,
-            title: 'Sécurité AES-256, Cloud Sync & Paramètres',
+            title: l10n?.settings ?? 'Sécurité AES-256, Cloud Sync & Paramètres',
             subtitle: 'Chiffrement .portfolio, Google Drive, WebDAV/Nextcloud, biométrie',
             onTap: () => context.push('/settings'),
           ),

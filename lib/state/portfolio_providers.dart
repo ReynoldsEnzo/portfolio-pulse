@@ -1,10 +1,13 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:ui' show PlatformDispatcher;
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/formatting/formatters.dart';
+import '../core/logging/app_logger.dart';
 import '../core/security/biometric_lock_service.dart';
 import '../core/security/native_bridge.dart';
 import '../core/security/secure_vault_service.dart';
@@ -15,6 +18,7 @@ import '../data/sync/webdav_sync_service.dart';
 import '../data/update/github_update_service.dart';
 import '../domain/engine/portfolio_analytics.dart';
 import '../domain/models/portfolio_models.dart';
+import '../domain/parser/portfolio_crypto.dart';
 import '../domain/parser/portfolio_xml_codec.dart';
 
 // =============================================================================
@@ -109,7 +113,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
       _ => ThemeMode.dark,
     };
     final resolvedLocale = localeStr != null && localeStr.isNotEmpty ? Locale(localeStr) : null;
-    AppFormatters.defaultLocale = resolvedLocale?.languageCode == 'en' ? 'en_US' : 'fr_FR';
+    AppFormatters.defaultLocale = _resolveFormatterLocale(resolvedLocale);
     state = AppSettingsState(
       themeMode: themeMode,
       locale: resolvedLocale,
@@ -132,8 +136,17 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     await prefs.setString('app_theme_mode', mode.name);
   }
 
+  static String _resolveFormatterLocale(Locale? explicitLocale) {
+    final lang = (explicitLocale ?? PlatformDispatcher.instance.locale).languageCode.toLowerCase();
+    return switch (lang) {
+      'en' => 'en_US',
+      'de' => 'de_DE',
+      _ => 'fr_FR',
+    };
+  }
+
   Future<void> setLocale(Locale? locale) async {
-    AppFormatters.defaultLocale = locale?.languageCode == 'en' ? 'en_US' : 'fr_FR';
+    AppFormatters.defaultLocale = _resolveFormatterLocale(locale);
     state = state.copyWith(locale: locale, clearLocale: locale == null);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('app_locale', locale?.languageCode ?? '');
@@ -243,6 +256,7 @@ class PortfolioState {
   final String? selectedPortfolioUuid;
   final String? selectedAccountUuid;
   final SyncResult? pendingDriveConflict;
+  final String? pendingSafConflict;
   final int revision; // incremented on every mutation to trigger derived recomputes
   final String? errorMessage;
 
@@ -258,6 +272,7 @@ class PortfolioState {
     this.selectedPortfolioUuid,
     this.selectedAccountUuid,
     this.pendingDriveConflict,
+    this.pendingSafConflict,
     this.revision = 0,
     this.errorMessage,
   });
@@ -279,6 +294,8 @@ class PortfolioState {
     bool clearScopeFilter = false,
     SyncResult? pendingDriveConflict,
     bool clearPendingConflict = false,
+    String? pendingSafConflict,
+    bool clearSafConflict = false,
     int? revision,
     String? errorMessage,
     bool clearError = false,
@@ -299,6 +316,9 @@ class PortfolioState {
       pendingDriveConflict: clearPendingConflict
           ? null
           : (pendingDriveConflict ?? this.pendingDriveConflict),
+      pendingSafConflict: clearSafConflict
+          ? null
+          : (pendingSafConflict ?? this.pendingSafConflict),
       revision: revision ?? this.revision,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -352,16 +372,22 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           : null;
       _activePassword = savedPwd;
       final decoded = await _storage.loadFromEntry(selected, password: savedPwd);
+      final refreshedEntries = await _storage.listEntries();
+      final refreshedSelected = refreshedEntries.firstWhere(
+        (e) => e.id == selected.id,
+        orElse: () => selected,
+      );
       state = state.copyWith(
         isLoading: false,
         client: decoded.client,
-        activeEntry: selected,
-        entries: entries,
+        activeEntry: refreshedSelected,
+        entries: refreshedEntries,
         revision: state.revision + 1,
       );
-      _syncHomeWidget(decoded.client, selected);
-      _maybeAutoSyncDriveOnLaunch(selected);
+      unawaited(_syncHomeWidget(decoded.client, refreshedSelected));
+      unawaited(_maybeAutoSyncDriveOnLaunch(refreshedSelected));
     } catch (e) {
+      AppLogger.error('PortfolioController', 'initialize failed', e);
       state = state.copyWith(isLoading: false, errorMessage: e.toString());
     }
   }
@@ -376,7 +402,9 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       if (res.status == SyncStatus.conflict) {
         state = state.copyWith(pendingDriveConflict: res);
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('DriveSync', 'Auto-sync on launch failed', e);
+    }
   }
 
   Future<void> refreshHomeWidgetNow({bool? overrideDiscreet}) async {
@@ -447,8 +475,12 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         updated: AppFormatters.dateShort(now),
         sparkline: widgetData.spark,
         discreet: widgetDiscreet,
+        isPerfNegative: widgetData.ttwror < 0,
+        isDailyNegative: widgetData.dailyRatio < 0,
       );
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('HomeWidget', 'Widget refresh failed', e);
+    }
   }
 
   void setPeriod(ReportingPeriod period) {
@@ -507,26 +539,163 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       clearScopeFilter: true,
       revision: state.revision + 1,
     );
-    _syncHomeWidget(decoded.client, updated);
+    unawaited(_syncHomeWidget(decoded.client, updated));
   }
 
-  Future<void> _persistMutation({bool markUnsynced = true}) async {
+  Future<void> _persistMutation({
+    bool markUnsynced = true,
+    bool forceOverwriteSaf = false,
+  }) async {
     final client = state.client;
     final entry = state.activeEntry;
     if (client == null || entry == null) return;
-    final updatedEntry = await _storage.saveClient(
-      entry,
-      client,
-      password: _activePassword,
-      markUnsynced: markUnsynced,
+    try {
+      final updatedEntry = await _storage.saveClient(
+        entry,
+        client,
+        password: _activePassword,
+        markUnsynced: markUnsynced,
+        forceOverwriteSaf: forceOverwriteSaf,
+      );
+      final entries = await _storage.listEntries();
+      state = state.copyWith(
+        activeEntry: updatedEntry,
+        entries: entries,
+        clearSafConflict: true,
+        clearError: true,
+        revision: state.revision + 1,
+      );
+      unawaited(_syncHomeWidget(client, updatedEntry));
+    } on SafConflictException catch (e) {
+      AppLogger.warn('SAF', 'External modification conflict detected', e);
+      final entries = await _storage.listEntries();
+      state = state.copyWith(
+        activeEntry: e.entry,
+        entries: entries,
+        pendingSafConflict: e.message,
+        revision: state.revision + 1,
+      );
+      unawaited(_syncHomeWidget(client, e.entry));
+    } catch (e) {
+      AppLogger.error('Storage', 'Save mutation failed', e);
+      state = state.copyWith(
+        errorMessage: 'Échec d\'enregistrement : $e',
+        revision: state.revision + 1,
+      );
+      rethrow;
+    }
+  }
+
+  void clearSafConflict() {
+    state = state.copyWith(clearSafConflict: true);
+  }
+
+  /// Resolves a SAF conflict by reloading the external file (PC/Syncthing/Nextcloud) in-place.
+  Future<void> resolveSafConflictKeepExternal({String? password}) async {
+    final entry = state.activeEntry;
+    if (entry == null || entry.safUri == null) return;
+    state = state.copyWith(isSyncing: true, clearError: true);
+    try {
+      final pwd = password ?? _activePassword;
+      final decoded = await _storage.loadFromEntry(entry, password: pwd);
+      final entries = await _storage.listEntries();
+      final updated = entries.firstWhere((e) => e.id == entry.id, orElse: () => entry);
+      if (pwd != null && updated.format.isEncrypted) {
+        _activePassword = pwd;
+        await _vault.savePortfolioPassword(updated.id, pwd);
+      }
+      state = state.copyWith(
+        isSyncing: false,
+        client: decoded.client,
+        activeEntry: updated,
+        entries: entries,
+        clearSafConflict: true,
+        revision: state.revision + 1,
+      );
+      unawaited(_syncHomeWidget(decoded.client, updated));
+    } catch (e) {
+      AppLogger.error('SAF', 'Reload external SAF document failed', e);
+      state = state.copyWith(isSyncing: false, errorMessage: 'Erreur SAF : $e');
+      rethrow;
+    }
+  }
+
+  /// Resolves a SAF conflict by forcing the mobile version onto the linked SAF document.
+  Future<void> resolveSafConflictForceLocal() async {
+    await _persistMutation(markUnsynced: false, forceOverwriteSaf: true);
+  }
+
+  /// Updates the active portfolio's WebDAV href & ETag metadata atomically in the registry.
+  Future<void> updateActiveEntryWebDav({
+    required String href,
+    required String? etag,
+  }) async {
+    final entry = state.activeEntry;
+    if (entry == null) return;
+    final updated = await _storage.updateEntryMetadata(
+      entry.id,
+      (curr) => curr.copyWith(
+        webdavHref: href,
+        webdavEtag: etag,
+        hasUnsyncedChanges: false,
+      ),
     );
-    final entries = await _storage.listEntries();
-    state = state.copyWith(
-      activeEntry: updatedEntry,
-      entries: entries,
-      revision: state.revision + 1,
-    );
-    _syncHomeWidget(client, updatedEntry);
+    if (updated != null) {
+      final entries = await _storage.listEntries();
+      state = state.copyWith(activeEntry: updated, entries: entries);
+    }
+  }
+
+  /// Replaces the active portfolio file bytes in-place (e.g., on WebDAV 412 conflict reload).
+  Future<void> replaceActivePortfolioBytes({
+    required Uint8List bytes,
+    String? password,
+    String? webdavHref,
+    String? webdavEtag,
+    String? driveFileId,
+    String? driveMd5,
+    DateTime? driveModifiedTime,
+  }) async {
+    final entry = state.activeEntry;
+    if (entry == null) return;
+    state = state.copyWith(isSyncing: true, clearError: true);
+    try {
+      final pwd = password ?? _activePassword;
+      final decoded = await Isolate.run(
+        () => PortfolioXmlCodec.decodeBytes(bytes, password: pwd),
+      );
+      await _storage.hydrateFxRatesCache(decoded.client);
+      final updated = await _storage.replaceFileBytesAtomic(
+        entry,
+        bytes,
+        format: decoded.format,
+        driveFileId: driveFileId ?? entry.driveFileId,
+        webdavHref: webdavHref ?? entry.webdavHref,
+        webdavEtag: webdavEtag ?? entry.webdavEtag,
+        lastSyncedMd5: driveMd5,
+        lastSyncedRemoteModified: driveModifiedTime,
+        hasUnsyncedChanges: false,
+      );
+      if (pwd != null && updated.format.isEncrypted) {
+        _activePassword = pwd;
+        await _vault.savePortfolioPassword(updated.id, pwd);
+      }
+      final entries = await _storage.listEntries();
+      state = state.copyWith(
+        isSyncing: false,
+        client: decoded.client,
+        activeEntry: updated,
+        entries: entries,
+        clearPendingConflict: true,
+        clearSafConflict: true,
+        revision: state.revision + 1,
+      );
+      unawaited(_syncHomeWidget(decoded.client, updated));
+    } catch (e) {
+      AppLogger.error('Storage', 'In-place portfolio replace failed', e);
+      state = state.copyWith(isSyncing: false, errorMessage: 'Erreur remplacement : $e');
+      rethrow;
+    }
   }
 
   /// Changes the storage format of the active portfolio (e.g. ZIP -> AES-256 Encrypted XML
@@ -588,7 +757,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         clearPendingConflict: true,
         revision: state.revision + 1,
       );
-      _syncHomeWidget(decoded.client, entry);
+      unawaited(_syncHomeWidget(decoded.client, entry));
     } catch (e) {
       state = state.copyWith(isLoading: false, errorMessage: e.toString());
     }
@@ -600,6 +769,8 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     String? password,
     String? driveFileId,
     String? safUri,
+    String? webdavHref,
+    String? webdavEtag,
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
@@ -611,6 +782,8 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         password: password,
         driveFileId: driveFileId,
         safUri: safUri,
+        webdavHref: webdavHref,
+        webdavEtag: webdavEtag,
         driveMd5: driveMd5,
         driveModifiedTime: driveModifiedTime,
       );
@@ -626,7 +799,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         entries: entries,
         revision: state.revision + 1,
       );
-      _syncHomeWidget(client, entry);
+      unawaited(_syncHomeWidget(client, entry));
     } catch (e) {
       state = state.copyWith(isLoading: false, errorMessage: 'Erreur d\'import : $e');
       rethrow;
@@ -664,7 +837,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       entries: entries,
     );
     if (isActive && state.client != null) {
-      _syncHomeWidget(state.client!, updated);
+      unawaited(_syncHomeWidget(state.client!, updated));
     }
   }
 
@@ -1166,18 +1339,19 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           clearPendingConflict: true,
           revision: state.revision + 1,
         );
-        _syncHomeWidget(decoded.client, updated);
+        unawaited(_syncHomeWidget(decoded.client, updated));
       } else if (res.status == SyncStatus.uploaded && res.remoteInfo != null) {
-        final updated = entry.copyWith(
-          driveFileId: res.remoteInfo!.id,
-          lastSyncedMd5: res.remoteInfo!.md5Checksum,
-          lastSyncedRemoteModified: res.remoteInfo!.modifiedTime,
-          hasUnsyncedChanges: false,
-        );
+        final updated = await _storage.updateEntryMetadata(
+              entry.id,
+              (curr) => curr.copyWith(
+                driveFileId: res.remoteInfo!.id,
+                lastSyncedMd5: res.remoteInfo!.md5Checksum,
+                lastSyncedRemoteModified: res.remoteInfo!.modifiedTime,
+                hasUnsyncedChanges: false,
+              ),
+            ) ??
+            entry;
         final entries = await _storage.listEntries();
-        final idx = entries.indexWhere((e) => e.id == entry.id);
-        if (idx >= 0) entries[idx] = updated;
-        await _storage.saveEntries(entries);
         state = state.copyWith(
           isSyncing: false,
           activeEntry: updated,
@@ -1191,8 +1365,44 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       }
       return res;
     } catch (e) {
+      AppLogger.error('DriveSync', 'syncWithGoogleDrive failed', e);
       state = state.copyWith(isSyncing: false);
       return SyncResult(status: SyncStatus.error, message: 'Erreur sync : $e');
+    }
+  }
+
+  /// Resolves a Google Drive conflict by replacing the active portfolio IN-PLACE
+  /// (never creates a duplicate entry) with full AES-256 password support.
+  Future<SyncResult> resolveDriveConflictKeepRemote(
+    String remoteFileId, {
+    String? password,
+  }) async {
+    final entry = state.activeEntry;
+    if (entry == null) {
+      return SyncResult(status: SyncStatus.error, message: 'Aucun portefeuille actif.');
+    }
+    state = state.copyWith(isSyncing: true, clearError: true);
+    try {
+      final (summary, bytes) = await _drive.downloadFile(remoteFileId);
+      await replaceActivePortfolioBytes(
+        bytes: bytes,
+        password: password,
+        driveFileId: summary.id,
+        driveMd5: summary.md5Checksum,
+        driveModifiedTime: summary.modifiedTime,
+      );
+      return SyncResult(
+        status: SyncStatus.downloaded,
+        message: 'Version PC (Google Drive) restaurée sur ce portefeuille.',
+        remoteInfo: summary,
+      );
+    } on IncorrectPortfolioPasswordException {
+      state = state.copyWith(isSyncing: false);
+      rethrow;
+    } catch (e) {
+      AppLogger.error('DriveSync', 'resolveDriveConflictKeepRemote failed', e);
+      state = state.copyWith(isSyncing: false);
+      return SyncResult(status: SyncStatus.error, message: 'Erreur Drive : $e');
     }
   }
 }

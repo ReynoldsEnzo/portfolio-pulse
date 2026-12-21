@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -33,6 +34,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
 
     // Compute optional benchmark overlay series
     List<double>? benchReturns;
@@ -68,7 +70,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Performance détaillée'),
+        title: Text(l10n?.navPerformance ?? 'Performance'),
         actions: [
           IconButton(
             tooltip: 'Risques, Sharpe & Corrélation',
@@ -105,17 +107,17 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: 'TTWROR (cumulé)',
+                  label: l10n?.ttwror ?? 'TTWROR (cumulé)',
                   value: AppFormatters.percent(perf.ttwror),
                   valueColor: perf.ttwror >= 0 ? AppColors.gain : AppColors.loss,
-                  subtitle: 'Annualisé : ${AppFormatters.percent(perf.ttwrorAnnualized)}',
+                  subtitle: '${l10n?.ttwrorAnnualized ?? 'Annualisé'} : ${AppFormatters.percent(perf.ttwrorAnnualized)}',
                   icon: Icons.show_chart_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: 'TRI / IRR (annualisé)',
+                  label: l10n?.irr ?? 'TRI (IRR)',
                   value: AppFormatters.percent(perf.irr),
                   valueColor: perf.irr >= 0 ? AppColors.gain : AppColors.loss,
                   subtitle: 'Rendement pondéré flux',
