@@ -1,6 +1,13 @@
 # Portfolio Pulse — Compagnon Mobile pour Portfolio Performance
 
-Application mobile **Flutter (Android & iOS + Linux)** open-source permettant de **lire, analyser et modifier** nativement les fichiers `.portfolio` (XML clair et ZIP) du logiciel [Portfolio Performance](https://www.portfolio-performance.info/), avec synchronisation **Google Drive**, **verrouillage par empreinte digitale** et interface Fintech moderne.
+> [!WARNING]
+> **Avertissement — Application « vibe codée » avec l'IA**
+>
+> Cette application a été **entièrement vibe codée à l'aide d'une IA**. Même si elle est conçue pour que tout reste local sur votre appareil (sans serveur tiers), **je ne garantis rien** concernant la sécurité, la confidentialité ou la fiabilité des calculs : on n'est jamais sûr à 100 % avec du code généré par IA.
+>
+> **Utilisez-la à vos propres risques**, gardez toujours une sauvegarde séparée de votre fichier `.portfolio` original, et n'hésitez pas à auditer le code source avant d'y charger des données sensibles.
+
+Application mobile **Flutter (Android & iOS + Linux)** open-source permettant de **lire, analyser et modifier** nativement les fichiers `.portfolio` (XML clair, ZIP, binaire Protobuf `PPPBV1` et chiffrés **AES-256**) du logiciel [Portfolio Performance](https://www.portfolio-performance.info/), avec synchronisation **Google Drive / WebDAV**, **verrouillage par empreinte digitale** et interface Fintech moderne.
 
 ## Fonctionnalités clés
 
