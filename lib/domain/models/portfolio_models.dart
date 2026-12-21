@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 
 const _uuid = Uuid();
@@ -55,6 +56,13 @@ class PortfolioClient {
   /// to guarantee lossless round-trip compatibility with Portfolio Performance Desktop.
   final Map<String, String> preservedSections;
 
+  /// Preserved raw Protobuf (tag + payload) field chunks for desktop-only PClient fields
+  /// (dashboards, settings, custom attributes, etc.) so PPPBV1 round-trips are 100% lossless.
+  final List<Uint8List> preservedProtobufFields;
+
+  /// Lazily maintained sorted dayKey -> rate index for O(log N) FX lookups.
+  final Map<String, (int length, List<(int, double)> sorted)> _fxSortedCache = {};
+
   PortfolioClient({
     this.version = 66,
     this.baseCurrency = 'EUR',
@@ -67,6 +75,7 @@ class PortfolioClient {
     Map<String, String>? properties,
     Map<String, Map<DateTime, double>>? exchangeRates,
     Map<String, String>? preservedSections,
+    List<Uint8List>? preservedProtobufFields,
   })  : securities = securities ?? [],
         watchlists = watchlists ?? [],
         accounts = accounts ?? [],
@@ -75,7 +84,8 @@ class PortfolioClient {
         taxonomies = taxonomies ?? [],
         properties = properties ?? {},
         exchangeRates = exchangeRates ?? {},
-        preservedSections = preservedSections ?? {};
+        preservedSections = preservedSections ?? {},
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
   Security? findSecurityByUuid(String? uuid) {
     if (uuid == null) return null;
@@ -118,11 +128,11 @@ class PortfolioClient {
     if (from == to) return 1.0;
 
     final directKey = '$from/$to';
-    final direct = _lookupRate(exchangeRates[directKey], date);
+    final direct = _lookupRate(directKey, exchangeRates[directKey], date);
     if (direct != null && direct > 0) return direct;
 
     final inverseKey = '$to/$from';
-    final inverse = _lookupRate(exchangeRates[inverseKey], date);
+    final inverse = _lookupRate(inverseKey, exchangeRates[inverseKey], date);
     if (inverse != null && inverse > 0) return 1.0 / inverse;
 
     // Fallback reasonable static approximations if offline and no rate series stored
@@ -146,30 +156,67 @@ class PortfolioClient {
     return 1.0;
   }
 
-  double? _lookupRate(Map<DateTime, double>? series, DateTime date) {
+  double? _lookupRate(String key, Map<DateTime, double>? series, DateTime date) {
     if (series == null || series.isEmpty) return null;
     final target = DateTime(date.year, date.month, date.day);
-    if (series.containsKey(target)) return series[target];
+    final exact = series[target];
+    if (exact != null) return exact;
 
-    DateTime? bestDate;
-    double? bestRate;
-    DateTime? earliestDate;
-    double? earliestRate;
+    final cached = _fxSortedCache[key];
+    List<(int, double)> sorted;
+    if (cached != null && cached.$1 == series.length) {
+      sorted = cached.$2;
+    } else {
+      sorted = [
+        for (final e in series.entries) (_dayKeyOf(e.key), e.value),
+      ]..sort((a, b) => a.$1.compareTo(b.$1));
+      _fxSortedCache[key] = (series.length, sorted);
+    }
 
-    for (final entry in series.entries) {
-      final d = entry.key;
-      if (earliestDate == null || d.isBefore(earliestDate)) {
-        earliestDate = d;
-        earliestRate = entry.value;
-      }
-      if (!d.isAfter(target)) {
-        if (bestDate == null || d.isAfter(bestDate)) {
-          bestDate = d;
-          bestRate = entry.value;
-        }
+    final targetKey = _dayKeyOf(target);
+    // O(log N) upper-bound binary search for latest entry <= targetKey
+    int lo = 0;
+    int hi = sorted.length - 1;
+    int bestIdx = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (sorted[mid].$1 <= targetKey) {
+        bestIdx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
-    return bestRate ?? earliestRate;
+    return bestIdx >= 0 ? sorted[bestIdx].$2 : sorted.first.$2;
+  }
+
+  static int _dayKeyOf(DateTime d) => d.year * 10000 + d.month * 100 + d.day;
+}
+
+class SecurityEvent {
+  final String type; // e.g. STOCK_SPLIT, NOTE, DIVIDEND_PAYMENT
+  final DateTime date;
+  final String? details;
+  final String? source;
+
+  SecurityEvent({
+    required this.type,
+    required this.date,
+    this.details,
+    this.source,
+  });
+
+  /// Parses split ratio string such as `"10:1"` -> `10.0` (newShares / oldShares).
+  double? get splitRatio {
+    if (type.toUpperCase() != 'STOCK_SPLIT' || details == null) return null;
+    final parts = details!.split(':');
+    if (parts.length != 2) return null;
+    final num = double.tryParse(parts[0].trim().replaceAll(',', '.'));
+    final den = double.tryParse(parts[1].trim().replaceAll(',', '.'));
+    if (num != null && den != null && num > 0 && den > 0) {
+      return num / den;
+    }
+    return null;
   }
 }
 
@@ -224,7 +271,9 @@ class Security {
   final List<SecurityPrice> prices;
   LatestSecurityPrice? latest;
   DateTime? updatedAt;
+  final List<SecurityEvent> events;
   final List<String> preservedChildrenXml;
+  final List<Uint8List> preservedProtobufFields;
 
   Security({
     String? uuid,
@@ -243,29 +292,47 @@ class Security {
     List<SecurityPrice>? prices,
     this.latest,
     this.updatedAt,
+    List<SecurityEvent>? events,
     List<String>? preservedChildrenXml,
+    List<Uint8List>? preservedProtobufFields,
   })  : uuid = uuid ?? _uuid.v4(),
         prices = prices ?? [],
-        preservedChildrenXml = preservedChildrenXml ?? [];
+        events = events ?? [],
+        preservedChildrenXml = preservedChildrenXml ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
-  /// Returns the quote price on or immediately before [date].
+  /// Returns the quote price on or immediately before [date] in O(log P) via binary search.
+  /// Assumes [prices] is sorted ascending by date (enforced on load & upsert).
   double getPriceOn(DateTime date) {
-    final target = DateTime(date.year, date.month, date.day);
+    final targetKey = date.year * 10000 + date.month * 100 + date.day;
 
-    // Check latest price if it is closer or exact
     SecurityPrice? best;
-    for (final p in prices) {
-      if (!p.date.isAfter(target)) {
-        if (best == null || p.date.isAfter(best.date)) {
-          best = p;
+    if (prices.isNotEmpty) {
+      int lo = 0;
+      int hi = prices.length - 1;
+      int bestIdx = -1;
+      while (lo <= hi) {
+        final mid = (lo + hi) >> 1;
+        final d = prices[mid].date;
+        final k = d.year * 10000 + d.month * 100 + d.day;
+        if (k <= targetKey) {
+          bestIdx = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
         }
       }
+      if (bestIdx >= 0) best = prices[bestIdx];
     }
 
     if (latest != null) {
-      final latestDate = DateTime(latest!.date.year, latest!.date.month, latest!.date.day);
-      if (!latestDate.isAfter(target)) {
-        if (best == null || !latestDate.isBefore(best.date)) {
+      final ld = latest!.date;
+      final latestKey = ld.year * 10000 + ld.month * 100 + ld.day;
+      if (latestKey <= targetKey) {
+        final bestKey = best == null
+            ? -1
+            : (best.date.year * 10000 + best.date.month * 100 + best.date.day);
+        if (best == null || latestKey >= bestKey) {
           return latest!.value;
         }
       }

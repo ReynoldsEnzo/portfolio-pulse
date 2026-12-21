@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' as io show ZLibDecoder;
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
@@ -75,68 +76,105 @@ class PortfolioXmlCodec {
   }
 
   static DecodedPortfolio _decodeZipChecked(Uint8List zipBytes) {
-    final archive = ZipDecoder().decodeBytes(zipBytes);
-    if (archive.files.length > maxZipEntries) {
+    final zipDir = ZipDirectory()..read(InputMemoryStream(zipBytes));
+    if (zipDir.fileHeaders.length > maxZipEntries) {
       throw const FormatException(
         'Security error: archive contains too many entries (possible Zip Bomb).',
       );
     }
 
-    int totalSize = 0;
-    ArchiveFile? xmlEntry;
-    ArchiveFile? protoEntry;
+    int totalDeclaredSize = 0;
+    ZipFileHeader? xmlHeader;
+    ZipFileHeader? protoHeader;
 
-    for (final file in archive.files) {
-      if (!file.isFile) continue;
-      if (file.size > maxDecompressedBytes) {
+    for (final hdr in zipDir.fileHeaders) {
+      if (hdr.filename.endsWith('/')) continue;
+      if (hdr.uncompressedSize > maxDecompressedBytes) {
         throw const FormatException(
           'Security error: archive entry exceeds 100 MB limit (possible Zip Bomb).',
         );
       }
-      totalSize += file.size;
-      if (totalSize > maxDecompressedBytes) {
+      totalDeclaredSize += hdr.uncompressedSize;
+      if (totalDeclaredSize > maxDecompressedBytes) {
         throw const FormatException(
           'Security error: total decompressed size exceeds 100 MB limit.',
         );
       }
-      final lower = file.name.toLowerCase();
+      final lower = hdr.filename.toLowerCase();
       if (lower == 'data.portfolio') {
-        protoEntry = file;
+        protoHeader = hdr;
       } else if (lower == 'data.xml' || lower == 'portfolio.xml') {
-        xmlEntry = file;
-      } else if (lower.endsWith('.xml') && xmlEntry == null) {
-        xmlEntry = file;
+        xmlHeader = hdr;
+      } else if (lower.endsWith('.xml') && xmlHeader == null) {
+        xmlHeader = hdr;
       }
     }
 
-    if (protoEntry != null) {
-      final raw = Uint8List.fromList(protoEntry.content as List<int>);
-      if (raw.length > maxDecompressedBytes) {
-        throw const FormatException('Security error: payload exceeds 100 MB limit.');
-      }
+    if (protoHeader != null) {
+      final raw = _decompressZipHeaderBounded(zipBytes, protoHeader, maxDecompressedBytes);
       return DecodedPortfolio(
         client: PortfolioProtobufCodec.decode(raw),
         format: PortfolioFileFormat.protobuf,
-        zipEntryName: protoEntry.name,
+        zipEntryName: protoHeader.filename,
       );
     }
 
-    if (xmlEntry != null) {
-      final raw = xmlEntry.content as List<int>;
-      if (raw.length > maxDecompressedBytes) {
-        throw const FormatException('Security error: XML payload exceeds 100 MB limit.');
-      }
+    if (xmlHeader != null) {
+      final raw = _decompressZipHeaderBounded(zipBytes, xmlHeader, maxDecompressedBytes);
       final xmlContent = utf8.decode(raw);
       return DecodedPortfolio(
         client: decodeXml(xmlContent),
         format: PortfolioFileFormat.zip,
-        zipEntryName: xmlEntry.name,
+        zipEntryName: xmlHeader.filename,
       );
     }
 
     throw const FormatException(
       'ZIP archive does not contain a Portfolio Performance entry (data.xml or data.portfolio).',
     );
+  }
+
+  /// Decompresses a ZIP entry directly from [zipBytes] with a strict hard output cap
+  /// so a Zip Bomb with a spoofed header size is aborted mid-stream before exhausting RAM.
+  static Uint8List _decompressZipHeaderBounded(
+    Uint8List zipBytes,
+    ZipFileHeader hdr,
+    int maxBytes,
+  ) {
+    final lfh = hdr.localHeaderOffset;
+    if (lfh < 0 || lfh + 30 > zipBytes.length) {
+      throw const FormatException('Corrupted ZIP entry: invalid local file header offset.');
+    }
+    final bd = ByteData.sublistView(zipBytes);
+    final fnLen = bd.getUint16(lfh + 26, Endian.little);
+    final extraLen = bd.getUint16(lfh + 28, Endian.little);
+    final dataStart = lfh + 30 + fnLen + extraLen;
+    final dataEnd = dataStart + hdr.compressedSize;
+    if (dataStart < 0 || dataEnd > zipBytes.length || dataEnd < dataStart) {
+      throw const FormatException('Corrupted ZIP entry: compressed range out of bounds.');
+    }
+    final compressed = Uint8List.sublistView(zipBytes, dataStart, dataEnd);
+
+    if (hdr.compressionMethod == 0) {
+      // Stored (uncompressed)
+      if (compressed.length > maxBytes) {
+        throw const FormatException('Security error: payload exceeds 100 MB limit.');
+      }
+      return compressed;
+    }
+    if (hdr.compressionMethod == 8) {
+      // Raw DEFLATE streamed through bounded sink (aborts immediately at maxBytes + 1)
+      final sink = _BoundedByteSink(maxBytes);
+      final conv = io.ZLibDecoder(raw: true).startChunkedConversion(sink);
+      const chunkSize = 64 * 1024;
+      for (int off = 0; off < compressed.length; off += chunkSize) {
+        final end = (off + chunkSize < compressed.length) ? off + chunkSize : compressed.length;
+        conv.add(Uint8List.sublistView(compressed, off, end));
+      }
+      conv.close();
+      return sink.toBytes();
+    }
+    throw FormatException('Unsupported ZIP compression method: ${hdr.compressionMethod}');
   }
 
   /// Encodes a [PortfolioClient] back into bytes in the requested format
@@ -1172,23 +1210,9 @@ class PortfolioXmlCodec {
           });
         }
       });
-
-      // 9. Optional stored exchange rates
-      if (client.exchangeRates.isNotEmpty) {
-        builder.element('exchangeRates', nest: () {
-          for (final entry in client.exchangeRates.entries) {
-            builder.element('series', attributes: {'pair': entry.key}, nest: () {
-              final dates = entry.value.keys.toList()..sort();
-              for (final d in dates) {
-                builder.element('rate', attributes: {
-                  't': _formatIsoDate(d),
-                  'v': entry.value[d]!.toStringAsFixed(6),
-                });
-              }
-            });
-          }
-        });
-      }
+      // NOTE: Exchange rates are intentionally NOT written inside `<client>` XML
+      // because Portfolio Performance Desktop's XStream Client schema does not have
+      // an `<exchangeRates>` field. FX rates are persisted in a separate local cache.
     });
 
     return builder.buildDocument().toXmlString(pretty: true, indent: '  ');
@@ -1482,4 +1506,29 @@ class PortfolioXmlCodec {
   static String _formatIsoDateTimeUtc(DateTime dt) {
     return dt.toUtc().toIso8601String();
   }
+}
+
+/// Bounded sink that aborts decompression immediately if output exceeds [maxBytes].
+class _BoundedByteSink implements Sink<List<int>> {
+  final int maxBytes;
+  final BytesBuilder _builder = BytesBuilder(copy: false);
+  int _total = 0;
+
+  _BoundedByteSink(this.maxBytes);
+
+  @override
+  void add(List<int> data) {
+    _total += data.length;
+    if (_total > maxBytes) {
+      throw const FormatException(
+        'Security error: decompressed ZIP payload exceeded 100 MB limit (Zip Bomb blocked).',
+      );
+    }
+    _builder.add(data);
+  }
+
+  @override
+  void close() {}
+
+  Uint8List toBytes() => _builder.toBytes();
 }

@@ -354,7 +354,14 @@ class PortfolioAnalyticsEngine {
         if (!tx.date.isAfter(endOfDay)) allPortTxs.add(tx);
       }
     }
-    allPortTxs.sort((a, b) => a.date.compareTo(b.date));
+    // Sort chronologically, breaking ties so purchases/inflows always precede sales/outflows
+    allPortTxs.sort((a, b) {
+      final cmp = a.date.compareTo(b.date);
+      if (cmp != 0) return cmp;
+      final aIn = a.type.isPurchaseOrInbound ? 0 : 1;
+      final bIn = b.type.isPurchaseOrInbound ? 0 : 1;
+      return aIn.compareTo(bIn);
+    });
 
     final lotsBySec = <String, List<_FifoLot>>{};
     final realizedBySec = <String, double>{};
@@ -617,6 +624,7 @@ class PortfolioAnalyticsEngine {
     PortfolioClient client, {
     required DateTime startDate,
     DateTime? endDate,
+    double riskFreeRate = 0.03,
   }) {
     final end = _dayOnly(endDate ?? DateTime.now());
     var start = _dayOnly(startDate);
@@ -704,8 +712,10 @@ class PortfolioAnalyticsEngine {
             if (tx.type == AccountTransactionType.dividends) {
               dividendsInPeriod += baseAmt;
               taxesInPeriod += client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, cur);
+              feesInPeriod += client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, cur);
             } else if (tx.type == AccountTransactionType.interest) {
               interestInPeriod += baseAmt;
+              taxesInPeriod += client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, cur);
             } else if (tx.type == AccountTransactionType.interestCharge) {
               interestInPeriod -= baseAmt;
             } else if (tx.type == AccountTransactionType.fees) {
@@ -774,13 +784,17 @@ class PortfolioAnalyticsEngine {
 
       final totalWealth = secVal + cashVal;
 
-      // Compute daily TTWROR return (Modified Dietz / Portfolio Performance exact daily formula)
+      // Compute daily TTWROR return (exact Portfolio Performance convention:
+      // inflows enter at start of day -> denom = prevWealth + inflow;
+      // outflows leave at end of day -> denom = prevWealth).
       double dailyReturn = 0.0;
-      final denom = prevWealth + (dayExternalFlow > 0 ? dayExternalFlow : 0.0);
-      if (prevWealth > 1e-4) {
+      if (dayExternalFlow > 1e-6) {
+        final denom = prevWealth + dayExternalFlow;
+        if (denom > 1e-4) {
+          dailyReturn = (totalWealth - denom) / denom;
+        }
+      } else if (prevWealth > 1e-4) {
         dailyReturn = (totalWealth - dayExternalFlow) / prevWealth - 1.0;
-      } else if (denom > 1e-4) {
-        dailyReturn = (totalWealth - dayExternalFlow) / denom;
       }
       // Guard against extreme division artifacts when portfolio empties completely
       if (dailyReturn.isNaN || dailyReturn.isInfinite || dailyReturn < -0.99 || dailyReturn > 5.0) {
@@ -812,7 +826,11 @@ class PortfolioAnalyticsEngine {
         }
 
         ttwrorFactor *= (1.0 + dailyReturn);
-        dailyReturnsInPeriod.add(dailyReturn);
+        // Track only active trading days (Mon-Fri, plus weekends ONLY if non-zero e.g. crypto)
+        final isWeekend = cur.weekday == DateTime.saturday || cur.weekday == DateTime.sunday;
+        if (!isWeekend || dailyReturn.abs() > 1e-10) {
+          dailyReturnsInPeriod.add(dailyReturn);
+        }
 
         if (ttwrorFactor > periodPeakFactor) {
           periodPeakFactor = ttwrorFactor;
@@ -851,12 +869,22 @@ class PortfolioAnalyticsEngine {
         : -1.0;
 
     final irr = _solveIrr(irrCashFlows);
-    final volatility = _computeAnnualizedVolatility(dailyReturnsInPeriod);
+    final totalDaysForAnnual = max(1, end.difference(start).inDays);
+    // Estimate effective trading periods/year from observed active days (~252 for equities, ~365 for 24/7 crypto)
+    final observedPerYear = (dailyReturnsInPeriod.length * 365.25 / totalDaysForAnnual)
+        .clamp(252.0, 365.25);
+    final periodsPerYear = observedPerYear > 300.0 ? 365.25 : 252.0;
+
+    final volatility = _computeAnnualizedVolatility(
+      dailyReturnsInPeriod,
+      periodsPerYear: periodsPerYear,
+    );
     final (sharpe, sortino) = _computeSharpeAndSortino(
       dailyReturnsInPeriod,
       annualizedReturn: ttwrorAnnualized,
       annualizedVolatility: volatility,
-      riskFreeRate: 0.03,
+      riskFreeRate: riskFreeRate,
+      periodsPerYear: periodsPerYear,
     );
 
     final heatmap = <int, Map<int, double>>{};
@@ -1161,7 +1189,10 @@ class PortfolioAnalyticsEngine {
     return (low + high) * 0.5;
   }
 
-  static double _computeAnnualizedVolatility(List<double> dailyReturns) {
+  static double _computeAnnualizedVolatility(
+    List<double> dailyReturns, {
+    double periodsPerYear = 252.0,
+  }) {
     if (dailyReturns.length < 2) return 0.0;
     final mean = dailyReturns.reduce((a, b) => a + b) / dailyReturns.length;
     double variance = 0.0;
@@ -1170,7 +1201,7 @@ class PortfolioAnalyticsEngine {
       variance += diff * diff;
     }
     variance /= (dailyReturns.length - 1);
-    return sqrt(variance) * sqrt(252.0);
+    return sqrt(variance) * sqrt(periodsPerYear);
   }
 
   static (double, double) _computeSharpeAndSortino(
@@ -1178,18 +1209,19 @@ class PortfolioAnalyticsEngine {
     required double annualizedReturn,
     required double annualizedVolatility,
     double riskFreeRate = 0.03,
+    double periodsPerYear = 252.0,
   }) {
     if (dailyReturns.length < 5) return (0.0, 0.0);
     final excess = annualizedReturn - riskFreeRate;
     final sharpe = annualizedVolatility > 1e-6 ? excess / annualizedVolatility : 0.0;
 
-    final dailyRf = riskFreeRate / 252.0;
+    final dailyRf = riskFreeRate / periodsPerYear;
     double downsideSqSum = 0.0;
     for (final r in dailyReturns) {
       final diff = r - dailyRf;
       if (diff < 0) downsideSqSum += diff * diff;
     }
-    final downsideDev = sqrt(downsideSqSum / dailyReturns.length) * sqrt(252.0);
+    final downsideDev = sqrt(downsideSqSum / dailyReturns.length) * sqrt(periodsPerYear);
     final sortino = downsideDev > 1e-6 ? excess / downsideDev : 0.0;
     return (sharpe, sortino);
   }
@@ -1331,9 +1363,15 @@ class PortfolioAnalyticsEngine {
         if (tx.type == AccountTransactionType.fees) {
           feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + amt;
           totalFees += amt;
+        } else if (tx.type == AccountTransactionType.feesRefund) {
+          feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) - amt;
+          totalFees -= amt;
         } else if (tx.type == AccountTransactionType.taxes) {
           taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + amt;
           totalTaxes += amt;
+        } else if (tx.type == AccountTransactionType.taxRefund) {
+          taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) - amt;
+          totalTaxes -= amt;
         }
       }
     }
@@ -1428,12 +1466,15 @@ class PortfolioAnalyticsEngine {
     }
     final includedAccUuids = includedAccounts.map((a) => a.uuid).toSet();
 
-    // Clone portfolio transactions, converting Buy/Sell whose cash account is excluded
-    // into DeliveryInbound/DeliveryOutbound so external flows are accurately accounted for.
+    // Clone portfolio transactions:
+    // 1. Convert Buy/Sell whose cash account is excluded into DeliveryInbound/Outbound
+    // 2. Convert TransferIn/TransferOut into DeliveryInbound/Outbound so FIFO holdings
+    //    and performance calculations agree 100% on single-portfolio envelopes!
     final scopedTxs = port.transactions.map((tx) {
       final linkedAcc = tx.crossEntry?.accountUuid;
       final accountIncluded = linkedAcc != null && includedAccUuids.contains(linkedAcc);
-      if (!accountIncluded && tx.type == PortfolioTransactionType.buy) {
+      if ((!accountIncluded && tx.type == PortfolioTransactionType.buy) ||
+          tx.type == PortfolioTransactionType.transferIn) {
         return PortfolioTransaction(
           uuid: tx.uuid,
           date: tx.date,
@@ -1447,7 +1488,8 @@ class PortfolioAnalyticsEngine {
           updatedAt: tx.updatedAt,
         );
       }
-      if (!accountIncluded && tx.type == PortfolioTransactionType.sell) {
+      if ((!accountIncluded && tx.type == PortfolioTransactionType.sell) ||
+          tx.type == PortfolioTransactionType.transferOut) {
         return PortfolioTransaction(
           uuid: tx.uuid,
           date: tx.date,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -202,6 +203,53 @@ class PortfolioStorageRepository {
     return (entry, client);
   }
 
+  Future<File> _fxCacheFile() async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory(p.join(appDir.path, 'portfolio_pulse'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File(p.join(dir.path, 'fx_rates_cache.json'));
+  }
+
+  /// Loads locally cached FX rates into [client.exchangeRates] (kept outside the
+  /// `.portfolio` XML file to preserve 100% Portfolio Performance Desktop schema compatibility).
+  Future<void> hydrateFxRatesCache(PortfolioClient client) async {
+    try {
+      final f = await _fxCacheFile();
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      raw.forEach((pair, seriesVal) {
+        if (seriesVal is Map<String, dynamic>) {
+          final targetMap = client.exchangeRates.putIfAbsent(pair, () => {});
+          seriesVal.forEach((dateStr, rateVal) {
+            final dt = DateTime.tryParse(dateStr);
+            if (dt != null && rateVal is num && rateVal > 0) {
+              targetMap.putIfAbsent(DateTime(dt.year, dt.month, dt.day), () => rateVal.toDouble());
+            }
+          });
+        }
+      });
+    } catch (_) {}
+  }
+
+  /// Saves fetched FX rates to the separate local cache file (`fx_rates_cache.json`).
+  Future<void> saveFxRatesCache(PortfolioClient client) async {
+    if (client.exchangeRates.isEmpty) return;
+    try {
+      final f = await _fxCacheFile();
+      final out = <String, Map<String, double>>{};
+      client.exchangeRates.forEach((pair, map) {
+        final inner = <String, double>{};
+        map.forEach((dt, rate) {
+          final iso =
+              '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+          inner[iso] = rate;
+        });
+        out[pair] = inner;
+      });
+      await f.writeAsString(jsonEncode(out), flush: true);
+    } catch (_) {}
+  }
+
   Future<(PortfolioFileEntry, PortfolioClient)> importBytes({
     required String displayName,
     required Uint8List bytes,
@@ -210,7 +258,10 @@ class PortfolioStorageRepository {
     String? driveMd5,
     DateTime? driveModifiedTime,
   }) async {
-    final decoded = PortfolioXmlCodec.decodeBytes(bytes, password: password);
+    final decoded = await Isolate.run(
+      () => PortfolioXmlCodec.decodeBytes(bytes, password: password),
+    );
+    await hydrateFxRatesCache(decoded.client);
     final dir = await _portfoliosDir();
     final id = _uuid.v4();
     final ext = decoded.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
@@ -241,10 +292,15 @@ class PortfolioStorageRepository {
     String? password,
   }) async {
     final bytes = await File(entry.localPath).readAsBytes();
-    return PortfolioXmlCodec.decodeBytes(bytes, password: password);
+    final decoded = await Isolate.run(
+      () => PortfolioXmlCodec.decodeBytes(bytes, password: password),
+    );
+    await hydrateFxRatesCache(decoded.client);
+    return decoded;
   }
 
   /// Writes the updated [PortfolioClient] to disk after creating a rotating `.bak` backup.
+  /// Heavy XML/Protobuf encoding + PBKDF2/AES-256 encryption runs off the UI isolate.
   Future<PortfolioFileEntry> saveClient(
     PortfolioFileEntry entry,
     PortfolioClient client, {
@@ -256,11 +312,15 @@ class PortfolioStorageRepository {
       await _createBackup(entry.id, targetFile);
     }
 
-    final bytes = PortfolioXmlCodec.encodeBytes(
-      client,
-      format: entry.format,
-      password: password,
+    final format = entry.format;
+    final bytes = await Isolate.run(
+      () => PortfolioXmlCodec.encodeBytes(
+        client,
+        format: format,
+        password: password,
+      ),
     );
+    await saveFxRatesCache(client);
     // Atomic-style write via temp file then rename
     final tmpFile = File('${entry.localPath}.tmp');
     await tmpFile.writeAsBytes(bytes, flush: true);
@@ -336,8 +396,11 @@ class PortfolioStorageRepository {
     String? password,
   }) async {
     final backupBytes = await backupFile.readAsBytes();
-    // Validate backup decodes cleanly before touching active file
-    final decoded = PortfolioXmlCodec.decodeBytes(backupBytes, password: password);
+    // Validate backup decodes cleanly off the UI thread before touching active file
+    final decoded = await Isolate.run(
+      () => PortfolioXmlCodec.decodeBytes(backupBytes, password: password),
+    );
+    await hydrateFxRatesCache(decoded.client);
 
     final targetFile = File(entry.localPath);
     if (await targetFile.exists()) {

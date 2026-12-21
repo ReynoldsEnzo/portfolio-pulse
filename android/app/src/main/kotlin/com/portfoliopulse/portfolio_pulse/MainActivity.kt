@@ -1,11 +1,13 @@
 package com.portfoliopulse.portfolio_pulse
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -14,18 +16,26 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
 class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     companion object {
         private const val CHANNEL = "com.portfoliopulse/native"
         private const val NOTIF_CHANNEL_ID = "portfolio_pulse_alerts"
+        private const val REQ_POST_NOTIFICATIONS = 2001
         private const val SHAKE_THRESHOLD_G = 2.35
         private const val SHAKE_DEBOUNCE_MS = 1200L
     }
@@ -35,6 +45,8 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     private var accelerometer: Sensor? = null
     private var shakeDetectorEnabled = false
     private var lastShakeTimestamp = 0L
+    private var pdfBoxInitialized = false
+    private val bgExecutor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -104,6 +116,40 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
                     result.success(primaryAbi)
                 }
+                "getAppVersion" -> {
+                    try {
+                        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getPackageInfo(packageName, 0)
+                        }
+                        result.success(pkgInfo.versionName)
+                    } catch (e: Exception) {
+                        result.success(null)
+                    }
+                }
+                "extractPdfText" -> {
+                    val pdfBytes = call.argument<ByteArray>("bytes")
+                    if (pdfBytes == null || pdfBytes.isEmpty()) {
+                        result.error("INVALID_ARG", "Missing PDF bytes", null)
+                    } else {
+                        bgExecutor.execute {
+                            try {
+                                if (!pdfBoxInitialized) {
+                                    PDFBoxResourceLoader.init(applicationContext)
+                                    pdfBoxInitialized = true
+                                }
+                                val text = PDDocument.load(ByteArrayInputStream(pdfBytes)).use { doc ->
+                                    PDFTextStripper().getText(doc)
+                                }
+                                runOnUiThread { result.success(text) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("PDF_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+                }
                 "installApk" -> {
                     val path = call.argument<String>("path")
                     if (path == null) {
@@ -161,6 +207,21 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     private fun showNotification(id: Int, title: String, body: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQ_POST_NOTIFICATIONS
+                )
+                return
+            }
+        }
+
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(

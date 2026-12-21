@@ -69,3 +69,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Apache-2.0 licensed open-source PDF text extractor (replaces proprietary Syncfusion PDF)
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+}

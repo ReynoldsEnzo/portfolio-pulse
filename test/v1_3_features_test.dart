@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_pulse/domain/engine/portfolio_analytics.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
 import 'package:portfolio_pulse/domain/parser/broker_pdf_importer.dart';
-import 'package:portfolio_pulse/features/transactions/transaction_editor_screen.dart';
 
 void main() {
   group('v1.3.0 Analytics & Features', () {
@@ -223,7 +222,7 @@ Montant total net à votre débit : 2 429,90 EUR
 ''';
       final f = BrokerPdfImporter.parseStatementText(fortuneoText);
       expect(f.brokerName, 'Fortuneo');
-      expect(f.mode, TransactionEditorMode.buy);
+      expect(f.mode, ParsedBrokerMode.buy);
       expect(f.isin, 'LU1681043599');
       expect(f.shares, closeTo(5.0, 0.001));
       expect(f.unitPrice, closeTo(485.20, 0.01));
@@ -244,7 +243,7 @@ Net à créditer : 1 717,92 EUR
 ''';
       final bd = BrokerPdfImporter.parseStatementText(bourseDirectText);
       expect(bd.brokerName, 'Bourse Direct');
-      expect(bd.mode, TransactionEditorMode.sell);
+      expect(bd.mode, ParsedBrokerMode.sell);
       expect(bd.isin, 'FR0000120073');
       expect(bd.shares, closeTo(10.0, 0.001));
       expect(bd.taxes, closeTo(5.18, 0.01));

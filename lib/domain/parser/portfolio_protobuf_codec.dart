@@ -79,6 +79,10 @@ class PortfolioProtobufCodec {
     }
     // 12: baseCurrency
     w.writeStringField(12, client.baseCurrency);
+    // Preserve any unknown desktop fields (dashboards, settings, attributes, etc.) losslessly
+    for (final rawField in client.preservedProtobufFields) {
+      w.writeRawBytes(rawField);
+    }
 
     final out = BytesBuilder(copy: false)
       ..add(magicHeader)
@@ -96,6 +100,7 @@ class PortfolioProtobufCodec {
     final rawTxs = <Uint8List>[];
 
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -122,7 +127,7 @@ class PortfolioProtobufCodec {
         case 12:
           client.baseCurrency = r.readString();
         default:
-          r.skipField(wire);
+          client.preservedProtobufFields.add(r.captureUnknownField(fieldStart, wire));
       }
     }
 
@@ -191,8 +196,19 @@ class PortfolioProtobufCodec {
         ..writeVarintField(5, s.latest!.volume);
       w.writeBytesField(16, lw.toBytes());
     }
+    for (final ev in s.events) {
+      final ew = _ProtoWriter()
+        ..writeVarintField(1, _toEpochDay(ev.date))
+        ..writeStringField(2, ev.type);
+      if (ev.details != null && ev.details!.isNotEmpty) ew.writeStringField(3, ev.details!);
+      if (ev.source != null && ev.source!.isNotEmpty) ew.writeStringField(4, ev.source!);
+      w.writeBytesField(18, ew.toBytes());
+    }
     if (s.isRetired) w.writeVarintField(20, 1);
     if (s.updatedAt != null) w.writeBytesField(21, _encodeTimestamp(s.updatedAt!));
+    for (final rawField in s.preservedProtobufFields) {
+      w.writeRawBytes(rawField);
+    }
     return w.toBytes();
   }
 
@@ -377,10 +393,13 @@ class PortfolioProtobufCodec {
     String? uuid, onlineId, name, currency, note, isin, ticker, wkn, feed, feedUrl, lFeed, lFeedUrl;
     bool isRetired = false;
     final prices = <SecurityPrice>[];
+    final events = <SecurityEvent>[];
+    final preserved = <Uint8List>[];
     LatestSecurityPrice? latest;
     DateTime? updatedAt;
 
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -413,12 +432,14 @@ class PortfolioProtobufCodec {
           lFeedUrl = r.readString();
         case 16:
           latest = _decodeFullPrice(r.readBytes());
+        case 18:
+          events.add(_decodeSecurityEvent(r.readBytes()));
         case 20:
           isRetired = r.readVarint() != 0;
         case 21:
           updatedAt = _decodeTimestamp(r.readBytes());
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     prices.sort((a, b) => a.date.compareTo(b.date));
@@ -439,6 +460,39 @@ class PortfolioProtobufCodec {
       latest: latest,
       isRetired: isRetired,
       updatedAt: updatedAt,
+      events: events,
+      preservedProtobufFields: preserved,
+    );
+  }
+
+  static SecurityEvent _decodeSecurityEvent(Uint8List bytes) {
+    final r = _ProtoReader(bytes);
+    int epochDay = 0;
+    String type = 'NOTE';
+    String? details;
+    String? source;
+    while (!r.isEof) {
+      final tag = r.readVarint();
+      final field = tag >> 3;
+      final wire = tag & 0x7;
+      switch (field) {
+        case 1:
+          epochDay = r.readVarint();
+        case 2:
+          type = r.readString();
+        case 3:
+          details = r.readString();
+        case 4:
+          source = r.readString();
+        default:
+          r.skipField(wire);
+      }
+    }
+    return SecurityEvent(
+      type: type,
+      date: _fromEpochDay(epochDay),
+      details: details,
+      source: source,
     );
   }
 
@@ -1053,6 +1107,11 @@ class _ProtoWriter {
     _buf.add(bytes);
   }
 
+  /// Appends a verbatim raw Protobuf field (tag + payload) captured on decode.
+  void writeRawBytes(Uint8List rawField) {
+    _buf.add(rawField);
+  }
+
   void _writeVarint(int value) {
     var v = value;
     while (true) {
@@ -1075,6 +1134,12 @@ class _ProtoReader {
   _ProtoReader(this._data);
 
   bool get isEof => _pos >= _data.length;
+  int get position => _pos;
+
+  Uint8List captureUnknownField(int fieldStartPos, int wireType) {
+    skipField(wireType);
+    return Uint8List.fromList(Uint8List.sublistView(_data, fieldStartPos, _pos));
+  }
 
   int readVarint() {
     int result = 0;

@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/models/portfolio_models.dart';
@@ -18,9 +19,13 @@ class PdfImportScreen extends ConsumerStatefulWidget {
 }
 
 class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
-  ParsedBrokerTransaction? _parsed;
+  List<ParsedBrokerTransaction> _parsedList = const [];
+  int _selectedIdx = 0;
   String? _error;
   bool _isReading = false;
+
+  ParsedBrokerTransaction? get _parsed =>
+      _parsedList.isNotEmpty && _selectedIdx < _parsedList.length ? _parsedList[_selectedIdx] : null;
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +66,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                         children: [
                           Text('Avis d\'opéré / Dividende PDF', style: theme.textTheme.titleMedium),
                           Text(
-                            'BoursoBank, Trade Republic, Interactive Brokers, Degiro, Scalable Capital...',
+                            'BoursoBank, Fortuneo, Bourse Direct, Saxo, Trade Republic, IBKR, Degiro...',
                             style: theme.textTheme.bodySmall,
                           ),
                         ],
@@ -92,6 +97,25 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
             ),
           ),
           if (_parsed != null) ...[
+            if (_parsedList.length > 1) ...[
+              const SizedBox(height: 12),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (int i = 0; i < _parsedList.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text('Ordre #${i + 1} (${_parsedList[i].isin ?? '?'})'),
+                          selected: i == _selectedIdx,
+                          onSelected: (_) => setState(() => _selectedIdx = i),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             FintechCard(
               child: Column(
@@ -106,7 +130,12 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                   ),
                   const SizedBox(height: 10),
                   _InfoRow('Type détecté', _parsed!.mode.name.toUpperCase()),
-                  _InfoRow('Date', AppFormatters.dateShort(_parsed!.date)),
+                  _InfoRow(
+                    'Date',
+                    _parsed!.dateDetected
+                        ? AppFormatters.dateShort(_parsed!.date)
+                        : '${AppFormatters.dateShort(_parsed!.date)} (non détectée — à vérifier)',
+                  ),
                   _InfoRow('ISIN', _parsed!.isin ?? 'Non détecté'),
                   _InfoRow(
                     'Titre associé',
@@ -166,9 +195,13 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
           (picked.path != null ? await File(picked.path!).readAsBytes() : null);
       if (bytes == null) throw Exception('Impossible de lire le fichier PDF.');
 
-      final parsed = BrokerPdfImporter.parsePdfBytes(bytes);
+      final parsedList = await BrokerPdfImporter.parsePdfBytes(
+        bytes,
+        nativeTextExtractor: NativeBridge.extractPdfText,
+      );
       setState(() {
-        _parsed = parsed;
+        _parsedList = parsedList;
+        _selectedIdx = 0;
         _isReading = false;
       });
     } catch (e) {

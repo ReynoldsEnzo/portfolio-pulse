@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1057,10 +1058,12 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       );
 
       if (res.status == SyncStatus.downloaded && res.downloadedBytes != null) {
-        final decoded = PortfolioXmlCodec.decodeBytes(
-          res.downloadedBytes!,
-          password: _activePassword,
+        final dlBytes = res.downloadedBytes!;
+        final pwd = _activePassword;
+        final decoded = await Isolate.run(
+          () => PortfolioXmlCodec.decodeBytes(dlBytes, password: pwd),
         );
+        await _storage.hydrateFxRatesCache(decoded.client);
         // Safely create a local snapshot before replacing with remote Drive file
         await _storage.createManualBackup(entry);
         await File(entry.localPath).writeAsBytes(res.downloadedBytes!, flush: true);
@@ -1119,69 +1122,74 @@ final portfolioProvider = StateNotifierProvider<PortfolioController, PortfolioSt
     ref.read(storageRepositoryProvider),
     ref.read(liveQuoteServiceProvider),
     ref.read(driveSyncServiceProvider),
+    vault: ref.read(secureVaultProvider),
   );
 });
 
 // =============================================================================
-// DERIVED ANALYTICS PROVIDERS (automatically recomputed on revision/period/scope)
+// DERIVED ANALYTICS PROVIDERS (fine-grained .select to avoid useless recomputes!)
 // =============================================================================
 
 final filteredClientProvider = Provider<PortfolioClient?>((ref) {
-  final st = ref.watch(portfolioProvider);
-  if (st.client == null) return null;
-  final _ = st.revision;
+  final key = ref.watch(
+    portfolioProvider.select((s) => (
+          s.client,
+          s.revision,
+          s.selectedPortfolioUuid,
+          s.selectedAccountUuid,
+        )),
+  );
+  final client = key.$1;
+  if (client == null) return null;
   return PortfolioAnalyticsEngine.createFilteredClient(
-    st.client!,
-    portfolioUuid: st.selectedPortfolioUuid,
-    accountUuid: st.selectedAccountUuid,
+    client,
+    portfolioUuid: key.$3,
+    accountUuid: key.$4,
   );
 });
 
 final statementOfAssetsProvider = Provider<StatementOfAssets?>((ref) {
-  final st = ref.watch(portfolioProvider);
   final client = ref.watch(filteredClientProvider);
   if (client == null) return null;
-  final _ = st.revision;
+  ref.watch(portfolioProvider.select((s) => s.revision));
   return PortfolioAnalyticsEngine.computeStatementOfAssets(client);
 });
 
 final performanceReportProvider = Provider<PerformanceReport?>((ref) {
-  final st = ref.watch(portfolioProvider);
   final client = ref.watch(filteredClientProvider);
   if (client == null) return null;
-  final _ = st.revision;
+  final cfg = ref.watch(
+    portfolioProvider.select((s) => (s.revision, s.period, s.customStartDate)),
+  );
   final now = DateTime.now();
   final start = PortfolioAnalyticsEngine.resolvePeriodStart(
     client,
-    st.period,
+    cfg.$2,
     now,
-    customStartDate: st.customStartDate,
+    customStartDate: cfg.$3,
   );
   return PortfolioAnalyticsEngine.computePerformance(client, startDate: start, endDate: now);
 });
 
 final dividendAnalyticsProvider = Provider<DividendAnalytics?>((ref) {
-  final st = ref.watch(portfolioProvider);
   final client = ref.watch(filteredClientProvider);
   final stmt = ref.watch(statementOfAssetsProvider);
   if (client == null) return null;
-  final _ = st.revision;
+  ref.watch(portfolioProvider.select((s) => s.revision));
   return PortfolioAnalyticsEngine.computeDividends(client, statement: stmt);
 });
 
 final dividendForecastProvider = Provider<DividendForecastReport?>((ref) {
-  final st = ref.watch(portfolioProvider);
   final client = ref.watch(filteredClientProvider);
   final stmt = ref.watch(statementOfAssetsProvider);
   if (client == null) return null;
-  final _ = st.revision;
+  ref.watch(portfolioProvider.select((s) => s.revision));
   return PortfolioAnalyticsEngine.computeDividendForecast(client, statement: stmt);
 });
 
 final unifiedTransactionsProvider = Provider<List<UnifiedTransaction>>((ref) {
-  final st = ref.watch(portfolioProvider);
   final client = ref.watch(filteredClientProvider);
   if (client == null) return const [];
-  final _ = st.revision;
+  ref.watch(portfolioProvider.select((s) => s.revision));
   return PortfolioAnalyticsEngine.buildUnifiedTransactions(client);
 });

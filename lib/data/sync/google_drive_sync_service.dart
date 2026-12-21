@@ -55,6 +55,12 @@ class _GoogleAuthClient extends http.BaseClient {
     request.headers.addAll(_headers);
     return _inner.send(request);
   }
+
+  @override
+  void close() {
+    _inner.close();
+    super.close();
+  }
 }
 
 /// Google Drive v3 synchronization service with MD5 & modifiedTime conflict detection.
@@ -87,46 +93,62 @@ class GoogleDriveSyncService {
     _currentUser = null;
   }
 
-  Future<drive.DriveApi?> _getApi() async {
+  Future<(_GoogleAuthClient, drive.DriveApi)?> _openApi() async {
     final user = _currentUser ?? await signIn(silent: true);
     if (user == null) return null;
     final headers = await user.authHeaders;
-    return drive.DriveApi(_GoogleAuthClient(headers));
+    final client = _GoogleAuthClient(headers);
+    return (client, drive.DriveApi(client));
   }
 
   /// Lists all `.portfolio` and `.xml` files stored on the user's Google Drive.
   Future<List<DriveFileSummary>> listPortfolioFiles() async {
-    final api = await _getApi();
-    if (api == null) return [];
+    final session = await _openApi();
+    if (session == null) return [];
+    final (authClient, api) = session;
+    try {
+      final res = await api.files.list(
+        q: "trashed = false and (name contains '.portfolio' or name contains '.xml')",
+        $fields: 'files(id, name, md5Checksum, modifiedTime, size)',
+        orderBy: 'modifiedTime desc',
+        pageSize: 50,
+      );
 
-    final res = await api.files.list(
-      q: "trashed = false and (name contains '.portfolio' or name contains '.xml')",
-      $fields: 'files(id, name, md5Checksum, modifiedTime, size)',
-      orderBy: 'modifiedTime desc',
-      pageSize: 50,
-    );
-
-    final files = res.files ?? [];
-    return files
-        .where((f) => f.id != null && f.name != null)
-        .map(
-          (f) => DriveFileSummary(
-            id: f.id!,
-            name: f.name!,
-            md5Checksum: f.md5Checksum,
-            modifiedTime: f.modifiedTime,
-            sizeBytes: int.tryParse(f.size ?? ''),
-          ),
-        )
-        .toList();
+      final files = res.files ?? [];
+      return files
+          .where((f) => f.id != null && f.name != null)
+          .map(
+            (f) => DriveFileSummary(
+              id: f.id!,
+              name: f.name!,
+              md5Checksum: f.md5Checksum,
+              modifiedTime: f.modifiedTime,
+              sizeBytes: int.tryParse(f.size ?? ''),
+            ),
+          )
+          .toList();
+    } finally {
+      authClient.close();
+    }
   }
 
   Future<(DriveFileSummary, Uint8List)> downloadFile(String fileId) async {
-    final api = await _getApi();
-    if (api == null) {
+    final session = await _openApi();
+    if (session == null) {
       throw StateError('Not connected to Google Drive');
     }
+    final (authClient, api) = session;
+    try {
+      return await _downloadFileWithApi(api, fileId);
+    } finally {
+      authClient.close();
+    }
+  }
 
+  Future<(DriveFileSummary, Uint8List)> _downloadFileWithApi(
+    drive.DriveApi api,
+    String fileId,
+  ) async {
     final meta = await api.files.get(
       fileId,
       $fields: 'id, name, md5Checksum, modifiedTime, size',
@@ -165,85 +187,94 @@ class GoogleDriveSyncService {
       );
     }
 
-    final api = await _getApi();
-    if (api == null) {
+    final session = await _openApi();
+    if (session == null) {
       return SyncResult(
         status: SyncStatus.notConnected,
         message: 'Veuillez vous connecter à Google Drive.',
       );
     }
+    final (authClient, api) = session;
+    try {
+      final localBytes = await File(entry.localPath).readAsBytes();
 
-    final localBytes = await File(entry.localPath).readAsBytes();
+      // Case 1: New file never uploaded to Drive -> upload & link
+      if (entry.driveFileId == null) {
+        final created = await _uploadNewFile(api, '${entry.name}.portfolio', localBytes);
+        return SyncResult(
+          status: SyncStatus.uploaded,
+          message: 'Fichier envoyé sur Google Drive (${created.name}).',
+          remoteInfo: created,
+        );
+      }
 
-    // Case 1: New file never uploaded to Drive -> upload & link
-    if (entry.driveFileId == null) {
-      final created = await _uploadNewFile(api, '${entry.name}.portfolio', localBytes);
+      // Case 2: Linked file -> fetch remote metadata first
+      final remoteMeta = await api.files.get(
+        entry.driveFileId!,
+        $fields: 'id, name, md5Checksum, modifiedTime, size',
+      ) as drive.File;
+
+      final remoteSummary = DriveFileSummary(
+        id: remoteMeta.id ?? entry.driveFileId!,
+        name: remoteMeta.name ?? entry.name,
+        md5Checksum: remoteMeta.md5Checksum,
+        modifiedTime: remoteMeta.modifiedTime,
+        sizeBytes: int.tryParse(remoteMeta.size ?? ''),
+      );
+
+      final remoteChanged =
+          entry.lastSyncedMd5 != null && remoteSummary.md5Checksum != entry.lastSyncedMd5;
+      final localChanged = entry.hasUnsyncedChanges ||
+          (entry.lastSyncedMd5 != null && localMd5 != entry.lastSyncedMd5);
+
+      if (!remoteChanged && !localChanged) {
+        return SyncResult(
+          status: SyncStatus.upToDate,
+          message: 'Déjà à jour avec Google Drive.',
+          remoteInfo: remoteSummary,
+        );
+      }
+
+      if (remoteChanged && localChanged && !forceOverwriteRemote) {
+        return SyncResult(
+          status: SyncStatus.conflict,
+          message:
+              'Conflit détecté : le fichier a été modifié à la fois sur PC (Google Drive) et sur ce téléphone.',
+          remoteInfo: remoteSummary,
+        );
+      }
+
+      if (remoteChanged && !localChanged) {
+        final (summary, bytes) = await _downloadFileWithApi(api, entry.driveFileId!);
+        return SyncResult(
+          status: SyncStatus.downloaded,
+          message: 'Version plus récente téléchargée depuis Google Drive.',
+          remoteInfo: summary,
+          downloadedBytes: bytes,
+        );
+      }
+
+      // Upload local version to existing Drive file
+      final updated = await _updateExistingFile(api, entry.driveFileId!, localBytes);
       return SyncResult(
         status: SyncStatus.uploaded,
-        message: 'Fichier envoyé sur Google Drive (${created.name}).',
-        remoteInfo: created,
+        message: 'Modifications enregistrées sur Google Drive.',
+        remoteInfo: updated,
       );
+    } finally {
+      authClient.close();
     }
-
-    // Case 2: Linked file -> fetch remote metadata first
-    final remoteMeta = await api.files.get(
-      entry.driveFileId!,
-      $fields: 'id, name, md5Checksum, modifiedTime, size',
-    ) as drive.File;
-
-    final remoteSummary = DriveFileSummary(
-      id: remoteMeta.id ?? entry.driveFileId!,
-      name: remoteMeta.name ?? entry.name,
-      md5Checksum: remoteMeta.md5Checksum,
-      modifiedTime: remoteMeta.modifiedTime,
-      sizeBytes: int.tryParse(remoteMeta.size ?? ''),
-    );
-
-    final remoteChanged =
-        entry.lastSyncedMd5 != null && remoteSummary.md5Checksum != entry.lastSyncedMd5;
-    final localChanged = entry.hasUnsyncedChanges ||
-        (entry.lastSyncedMd5 != null && localMd5 != entry.lastSyncedMd5);
-
-    if (!remoteChanged && !localChanged) {
-      return SyncResult(
-        status: SyncStatus.upToDate,
-        message: 'Déjà à jour avec Google Drive.',
-        remoteInfo: remoteSummary,
-      );
-    }
-
-    if (remoteChanged && localChanged && !forceOverwriteRemote) {
-      return SyncResult(
-        status: SyncStatus.conflict,
-        message:
-            'Conflit détecté : le fichier a été modifié à la fois sur PC (Google Drive) et sur ce téléphone.',
-        remoteInfo: remoteSummary,
-      );
-    }
-
-    if (remoteChanged && !localChanged) {
-      final (summary, bytes) = await downloadFile(entry.driveFileId!);
-      return SyncResult(
-        status: SyncStatus.downloaded,
-        message: 'Version plus récente téléchargée depuis Google Drive.',
-        remoteInfo: summary,
-        downloadedBytes: bytes,
-      );
-    }
-
-    // Upload local version to existing Drive file
-    final updated = await _updateExistingFile(api, entry.driveFileId!, localBytes);
-    return SyncResult(
-      status: SyncStatus.uploaded,
-      message: 'Modifications enregistrées sur Google Drive.',
-      remoteInfo: updated,
-    );
   }
 
   Future<DriveFileSummary> saveAsNewCopyOnDrive(String name, Uint8List bytes) async {
-    final api = await _getApi();
-    if (api == null) throw StateError('Not signed in');
-    return _uploadNewFile(api, name, bytes);
+    final session = await _openApi();
+    if (session == null) throw StateError('Not signed in');
+    final (authClient, api) = session;
+    try {
+      return await _uploadNewFile(api, name, bytes);
+    } finally {
+      authClient.close();
+    }
   }
 
   Future<DriveFileSummary> _uploadNewFile(

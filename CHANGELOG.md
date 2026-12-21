@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.4.0 — Audit Correctifs Critiques (Licence 100 % Open Source, Maths TTWROR/Volatilité, Protobuf Lossless, Sécurité & Perfs ×250)
+
+### Corrections critiques & Compatibilité Desktop
+- **Licence 100 % Open Source (MIT / Apache-2.0)** : suppression définitive du package propriétaire `syncfusion_flutter_pdf`, remplacé par **Apache PDFBox-Android** (Apache-2.0) + extracteur PDF pur Dart en fallback (compatible F-Droid & redistribution MIT).
+- **Round-trip Protobuf (`PPPBV1`) sans perte** : préservation binaire intégrale des champs desktop inconnus (dashboards, settings, attributs personnalisés…) et des événements `SecurityEvent` (`STOCK_SPLIT`).
+- **XML 100 % conforme XStream Desktop** : suppression de la balise non standard `<exchangeRates>` dans `<client>` (les taux FX sont désormais stockés dans un cache local séparé `fx_rates_cache.json`).
+- **Formule TTWROR corrigée les jours d'apports / DCA** : utilisation du dénominateur exact `prevWealth + inflow` (évite les pics aberrants lors des gros versements).
+- **Volatilité annualisée, Sharpe & Sortino corrigés** : exclusion des week-ends à 0 % sur les marchés actions/ETF (et adaptation automatique à 365,25 j pour les portefeuilles actifs le week-end).
+- **Cohérence comptable FIFO & Filtres** : tri déterministe achats avant ventes à horodatage égal, conversion de `transferIn`/`transferOut` dans le filtre d'enveloppe, soustraction de `feesRefund`/`taxRefund`, prise en compte des frais sur dividendes et taxes sur intérêts.
+
+### Sécurité & Confidentialité
+- **WebDAV durci contre SSRF & downgrade HTTP** : blocage strict de toute redirection vers `http://` ou un hôte/port différent avant envoi des identifiants.
+- **Auto-updater GitHub « fail-closed » + SHA-256 en streaming** : l'installation est refusée si `SHA256SUMS.txt` manque ou est invalide, calcul du hash en O(1) RAM et lecture dynamique de la version installée via `PackageManager`.
+- **Anti-Zip-Bomb borné en streaming** : décompression DEFLATE interrompue immédiatement à 100 Mo sans charger l'archive complète en RAM.
+- **Permission Android 13+ `POST_NOTIFICATIONS`** vérifiée/demandée proprement avant notification, fermeture propre des sockets Google Drive (`_GoogleAuthClient.close()`), et workflow CI à privilèges minimaux (`contents: read` par défaut).
+
+### Performances & Import PDF
+- **Recherche binaire $O(\log P)$** sur les cours historiques (`Security.getPriceOn`) et les taux FX (×100 à ×250 plus rapide sur les portefeuilles multi-années).
+- **Déport sur `Isolate.run`** du décodage/encodage XML/Protobuf et du chiffrement PBKDF2/AES-256 (zéro freeze UI).
+- **Providers Riverpod optimisés via `.select(...)`** + injection propre de `SecureVaultService`.
+- **Actualisation des cours en parallèle** (lots de 6), support `onlineId` pour CoinGecko et plage Yahoo Finance adaptative (`1mo` → `5y`).
+- **Import PDF amélioré** : support multi-transactions par relevé, gestion de l'espace fine insécable (`\u202F`), signalement si la date n'est pas détectée, et séparation propre des couches `domain`/`features`.
+
+---
+
 ## v1.3.0 — Méga mise à jour (Filtre enveloppes, PRU/Achats sur courbe, DCA 2 taps, FIRE, Sparkline Widget, 2 doigts & Snapshots)
 
 ### Nouveautés majeures

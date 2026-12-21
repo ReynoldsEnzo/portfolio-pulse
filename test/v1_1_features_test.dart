@@ -3,7 +3,6 @@ import 'package:portfolio_pulse/data/update/github_update_service.dart';
 import 'package:portfolio_pulse/domain/engine/portfolio_analytics.dart';
 import 'package:portfolio_pulse/domain/parser/broker_pdf_importer.dart';
 import 'package:portfolio_pulse/domain/parser/demo_portfolio_generator.dart';
-import 'package:portfolio_pulse/features/transactions/transaction_editor_screen.dart';
 
 void main() {
   group('v1.1.0 Features — Broker PDF Importer & Advanced Risk Analytics', () {
@@ -21,7 +20,7 @@ Montant net à votre débit : 6 130,90 EUR
 ''';
       final parsed = BrokerPdfImporter.parseStatementText(sample);
       expect(parsed.brokerName, 'BoursoBank');
-      expect(parsed.mode, TransactionEditorMode.buy);
+      expect(parsed.mode, ParsedBrokerMode.buy);
       expect(parsed.isin, 'LU1681043599');
       expect(parsed.date, DateTime(2026, 5, 15));
       expect(parsed.shares, closeTo(12.0, 1e-6));
@@ -44,7 +43,7 @@ Gesamtbetrag: 21,25 USD
 ''';
       final parsed = BrokerPdfImporter.parseStatementText(sample);
       expect(parsed.brokerName, 'Trade Republic');
-      expect(parsed.mode, TransactionEditorMode.dividend);
+      expect(parsed.mode, ParsedBrokerMode.dividend);
       expect(parsed.isin, 'US0378331005');
       expect(parsed.date, DateTime(2026, 8, 14));
       expect(parsed.taxes, closeTo(3.75, 1e-2));

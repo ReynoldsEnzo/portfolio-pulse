@@ -14,9 +14,10 @@ class QuoteUpdateSummary {
   });
 }
 
-/// Fetches latest & recent historical prices from Yahoo Finance and CoinGecko,
-/// plus live FX rates for multi-currency portfolios.
+/// Fetches latest & historical prices from Yahoo Finance and CoinGecko in parallel
+/// batches, plus live FX rates for multi-currency portfolios.
 class LiveQuoteService {
+  static const int _maxConcurrency = 6;
   final http.Client _http;
 
   LiveQuoteService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
@@ -26,26 +27,37 @@ class LiveQuoteService {
     int updatedFx = 0;
     final errors = <String>[];
 
-    // 1. Update securities
-    for (final sec in client.securities) {
-      if (sec.isRetired) continue;
+    // 1. Update active securities in parallel batches
+    final targets = client.securities.where((sec) {
+      if (sec.isRetired) return false;
       final feed = (sec.feed ?? 'YAHOO').toUpperCase();
-      if (feed == 'MANUAL' || feed == 'NONE') continue;
+      return feed != 'MANUAL' && feed != 'NONE';
+    }).toList();
 
-      try {
-        bool ok = false;
-        if (feed.contains('COINGECKO')) {
-          ok = await _updateFromCoinGecko(sec);
-        } else if (sec.tickerSymbol != null && sec.tickerSymbol!.trim().isNotEmpty) {
-          ok = await _updateFromYahoo(sec);
-        }
-        if (ok) updatedSec++;
-      } catch (e) {
-        errors.add('${sec.name}: $e');
-      }
+    for (int i = 0; i < targets.length; i += _maxConcurrency) {
+      final batch = targets.sublist(
+        i,
+        (i + _maxConcurrency < targets.length) ? i + _maxConcurrency : targets.length,
+      );
+      await Future.wait(
+        batch.map((sec) async {
+          final feed = (sec.feed ?? 'YAHOO').toUpperCase();
+          try {
+            bool ok = false;
+            if (feed.contains('COINGECKO')) {
+              ok = await _updateFromCoinGecko(sec);
+            } else if (sec.tickerSymbol != null && sec.tickerSymbol!.trim().isNotEmpty) {
+              ok = await _updateFromYahoo(sec);
+            }
+            if (ok) updatedSec++;
+          } catch (e) {
+            errors.add('${sec.name}: $e');
+          }
+        }),
+      );
     }
 
-    // 2. Update FX pairs for all foreign currencies used in securities or accounts
+    // 2. Update FX pairs in parallel for all foreign currencies
     final foreignCurrencies = <String>{};
     for (final s in client.securities) {
       if (s.currencyCode.toUpperCase() != client.baseCurrency.toUpperCase()) {
@@ -58,13 +70,22 @@ class LiveQuoteService {
       }
     }
 
-    for (final curr in foreignCurrencies) {
-      try {
-        final ok = await _updateYahooFxPair(client, curr, client.baseCurrency.toUpperCase());
-        if (ok) updatedFx++;
-      } catch (e) {
-        errors.add('FX $curr/${client.baseCurrency}: $e');
-      }
+    final fxList = foreignCurrencies.toList();
+    for (int i = 0; i < fxList.length; i += _maxConcurrency) {
+      final batch = fxList.sublist(
+        i,
+        (i + _maxConcurrency < fxList.length) ? i + _maxConcurrency : fxList.length,
+      );
+      await Future.wait(
+        batch.map((curr) async {
+          try {
+            final ok = await _updateYahooFxPair(client, curr, client.baseCurrency.toUpperCase());
+            if (ok) updatedFx++;
+          } catch (e) {
+            errors.add('FX $curr/${client.baseCurrency}: $e');
+          }
+        }),
+      );
     }
 
     return QuoteUpdateSummary(
@@ -74,14 +95,25 @@ class LiveQuoteService {
     );
   }
 
+  /// Picks an adaptive Yahoo Finance range so historical gaps are always backfilled.
+  static String chooseAdaptiveRange(DateTime? lastPriceDate, {DateTime? now}) {
+    if (lastPriceDate == null) return '5y';
+    final gapDays = (now ?? DateTime.now()).difference(lastPriceDate).inDays;
+    if (gapDays <= 25) return '1mo';
+    if (gapDays <= 80) return '3mo';
+    if (gapDays <= 340) return '1y';
+    return '5y';
+  }
+
   Future<bool> _updateFromYahoo(Security sec) async {
     final symbol = Uri.encodeComponent(sec.tickerSymbol!.trim());
+    final range = chooseAdaptiveRange(sec.latestPriceDate);
     final uri = Uri.parse(
-      'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=1mo&interval=1d',
+      'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d',
     );
     final res = await _http.get(uri, headers: {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.0',
-    }).timeout(const Duration(seconds: 10));
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.4',
+    }).timeout(const Duration(seconds: 12));
 
     if (res.statusCode != 200) return false;
     final json = jsonDecode(res.body) as Map<String, dynamic>;
@@ -118,8 +150,18 @@ class LiveQuoteService {
     return anyUpdated;
   }
 
+  /// Resolves CoinGecko coin ID using Portfolio Performance's `onlineId` first,
+  /// falling back to `tickerSymbol` or `name`.
+  static String resolveCoinGeckoId(Security sec) {
+    final online = sec.onlineId?.trim();
+    if (online != null && online.isNotEmpty) return online.toLowerCase();
+    final ticker = sec.tickerSymbol?.trim();
+    if (ticker != null && ticker.isNotEmpty) return ticker.toLowerCase();
+    return sec.name.trim().toLowerCase();
+  }
+
   Future<bool> _updateFromCoinGecko(Security sec) async {
-    final coinId = (sec.tickerSymbol ?? sec.name).trim().toLowerCase();
+    final coinId = resolveCoinGeckoId(sec);
     final vs = sec.currencyCode.toLowerCase();
     final uri = Uri.parse(
       'https://api.coingecko.com/api/v3/simple/price?ids=${Uri.encodeComponent(coinId)}&vs_currencies=$vs',
@@ -139,12 +181,19 @@ class LiveQuoteService {
 
   Future<bool> _updateYahooFxPair(PortfolioClient client, String from, String to) async {
     final symbol = Uri.encodeComponent('$from$to=X');
+    final pairKey = '$from/$to';
+    final existing = client.exchangeRates[pairKey];
+    DateTime? latestFxDate;
+    if (existing != null && existing.isNotEmpty) {
+      latestFxDate = existing.keys.reduce((a, b) => a.isAfter(b) ? a : b);
+    }
+    final range = chooseAdaptiveRange(latestFxDate);
     final uri = Uri.parse(
-      'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=1mo&interval=1d',
+      'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d',
     );
     final res = await _http.get(uri, headers: {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.0',
-    }).timeout(const Duration(seconds: 10));
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.4',
+    }).timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) return false;
     final json = jsonDecode(res.body) as Map<String, dynamic>;
     final results = (json['chart'] as Map<String, dynamic>?)?['result'] as List<dynamic>?;
@@ -156,7 +205,6 @@ class LiveQuoteService {
         ?.first as Map<String, dynamic>?;
     final closes = quotes?['close'] as List<dynamic>?;
 
-    final pairKey = '$from/$to';
     final map = client.exchangeRates.putIfAbsent(pairKey, () => {});
     bool updated = false;
     if (timestamps != null && closes != null) {

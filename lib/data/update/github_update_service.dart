@@ -33,10 +33,13 @@ class GitHubReleaseInfo {
 }
 
 /// Checks GitHub Releases for newer versions of Portfolio Pulse, downloads the
-/// ABI-matched APK over HTTPS, verifies its SHA-256 checksum against `SHA256SUMS.txt`,
+/// ABI-matched APK over HTTPS, computes its SHA-256 in streaming O(1) RAM,
+/// strictly enforces fail-closed checksum verification against `SHA256SUMS.txt`,
 /// and invokes the native Android package installer.
 class GitHubUpdateService {
-  static const String currentVersion = '1.3.0';
+  /// Fallback version (used on non-Android platforms or tests); on Android,
+  /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
+  static const String currentVersion = '1.4.0';
   static const String repoOwner = 'reynoldsenzobeta-dotcom';
   static const String repoName = 'portfolio-pulse';
 
@@ -44,7 +47,15 @@ class GitHubUpdateService {
 
   GitHubUpdateService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
 
-  /// Compares two semantic version strings (e.g., "v1.1.4" vs "1.1.3").
+  static Future<String> getInstalledVersion() async {
+    final nativeVer = await NativeBridge.getAppVersion();
+    if (nativeVer != null && nativeVer.trim().isNotEmpty) {
+      return nativeVer.trim();
+    }
+    return currentVersion;
+  }
+
+  /// Compares two semantic version strings (e.g., "v1.4.0" vs "1.3.0").
   /// Returns > 0 if [a] > [b], 0 if equal, < 0 if [a] < [b].
   static int compareVersions(String a, String b) {
     List<int> parse(String v) {
@@ -87,12 +98,10 @@ class GitHubUpdateService {
         .toList();
     if (apks.isEmpty) return null;
 
-    // 1. Exact ABI match (e.g. arm64-v8a)
     for (final a in apks) {
       final name = (a['name'] as String).toLowerCase();
       if (name.contains(deviceAbi.toLowerCase())) return a;
     }
-    // 2. Universal APK fallback
     for (final a in apks) {
       final name = (a['name'] as String).toLowerCase();
       if (name.contains('universal')) return a;
@@ -101,12 +110,13 @@ class GitHubUpdateService {
   }
 
   Future<GitHubReleaseInfo> checkForUpdate({String? overrideCurrentVersion}) async {
+    final installedVersion = overrideCurrentVersion ?? await getInstalledVersion();
     final uri = Uri.parse(
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest',
     );
     final res = await _http.get(uri, headers: {
       'Accept': 'application/vnd.github+json',
-      'User-Agent': 'PortfolioPulse/$currentVersion',
+      'User-Agent': 'PortfolioPulse/$installedVersion',
     }).timeout(const Duration(seconds: 15));
 
     if (res.statusCode != 200) {
@@ -126,8 +136,7 @@ class GitHubUpdateService {
         .where((a) => (a['name'] as String? ?? '').toUpperCase() == 'SHA256SUMS.TXT')
         .firstOrNull;
 
-    final cur = overrideCurrentVersion ?? currentVersion;
-    final hasUpdate = compareVersions(version, cur) > 0;
+    final hasUpdate = compareVersions(version, installedVersion) > 0;
 
     return GitHubReleaseInfo(
       tagName: tag,
@@ -144,8 +153,9 @@ class GitHubUpdateService {
     );
   }
 
-  /// Downloads the release APK, verifies its SHA-256 against `SHA256SUMS.txt`,
-  /// and launches Android's native package installer.
+  /// Downloads the release APK, streams its SHA-256 checksum in O(1) RAM, strictly
+  /// enforces fail-closed verification against `SHA256SUMS.txt`, and launches
+  /// Android's native package installer.
   Future<void> downloadVerifyAndInstall(
     GitHubReleaseInfo release, {
     required void Function(double progress, String status) onProgress,
@@ -159,21 +169,32 @@ class GitHubUpdateService {
       throw const FormatException('Sécurité : URL de téléchargement non HTTPS refusée.');
     }
 
-    // 1. Optional SHA256SUMS fetch
-    String? expectedSha256;
-    if (release.sha256SumsUrl != null &&
-        release.sha256SumsUrl!.toLowerCase().startsWith('https://')) {
-      onProgress(0.02, 'Récupération de l\'empreinte SHA-256...');
-      final sumRes = await _http
-          .get(Uri.parse(release.sha256SumsUrl!))
-          .timeout(const Duration(seconds: 15));
-      if (sumRes.statusCode == 200) {
-        final sums = parseSha256Sums(sumRes.body);
-        expectedSha256 = sums[apkName];
-      }
+    // 1. MANDATORY (fail-closed) SHA256SUMS.txt fetch & lookup
+    final sumsUrl = release.sha256SumsUrl;
+    if (sumsUrl == null || !sumsUrl.toLowerCase().startsWith('https://')) {
+      throw Exception(
+        'Sécurité : fichier SHA256SUMS.txt manquant dans cette release. Installation refusée.',
+      );
     }
 
-    // 2. Stream APK download into app cache directory
+    onProgress(0.02, 'Récupération de l\'empreinte SHA-256...');
+    final sumRes = await _http
+        .get(Uri.parse(sumsUrl))
+        .timeout(const Duration(seconds: 15));
+    if (sumRes.statusCode != 200) {
+      throw Exception(
+        'Sécurité : impossible de récupérer SHA256SUMS.txt (HTTP ${sumRes.statusCode}). Installation refusée.',
+      );
+    }
+    final sums = parseSha256Sums(sumRes.body);
+    final expectedSha256 = sums[apkName];
+    if (expectedSha256 == null || expectedSha256.length != 64) {
+      throw Exception(
+        'Sécurité : aucune empreinte SHA-256 trouvée pour $apkName. Installation refusée.',
+      );
+    }
+
+    // 2. Stream APK download directly to disk while computing SHA-256 in O(1) RAM
     onProgress(0.05, 'Téléchargement de $apkName...');
     final req = http.Request('GET', Uri.parse(apkUrl));
     final streamed = await _http.send(req).timeout(const Duration(seconds: 30));
@@ -184,41 +205,52 @@ class GitHubUpdateService {
     final totalBytes = streamed.contentLength ?? release.apkSizeBytes ?? 0;
     final cacheDir = await getTemporaryDirectory();
     final apkFile = File(p.join(cacheDir.path, 'update_${release.version}.apk'));
-    final sink = apkFile.openWrite();
+    final fileSink = apkFile.openWrite();
+    final digestCapture = _SingleDigestSink();
+    final shaSink = sha256.startChunkedConversion(digestCapture);
 
     int received = 0;
     try {
       await for (final chunk in streamed.stream) {
-        sink.add(chunk);
+        fileSink.add(chunk);
+        shaSink.add(chunk);
         received += chunk.length;
         if (totalBytes > 0) {
           final frac = (received / totalBytes).clamp(0.0, 1.0);
           onProgress(
-            0.05 + frac * 0.85,
+            0.05 + frac * 0.88,
             'Téléchargement ${(frac * 100).toStringAsFixed(0)} % (${(received / 1048576).toStringAsFixed(1)} Mo)...',
           );
         }
       }
-      await sink.flush();
+      await fileSink.flush();
+      shaSink.close();
     } finally {
-      await sink.close();
+      await fileSink.close();
     }
 
-    // 3. Verify SHA-256 cryptographic integrity
-    onProgress(0.94, 'Vérification de l\'intégrité SHA-256...');
-    if (expectedSha256 != null) {
-      final downloadedBytes = await apkFile.readAsBytes();
-      final actualHash = sha256.convert(downloadedBytes).toString().toLowerCase();
-      if (actualHash != expectedSha256) {
-        if (await apkFile.exists()) await apkFile.delete();
-        throw Exception(
-          'Alerte sécurité : empreinte SHA-256 invalide ! Téléchargement supprimé.',
-        );
-      }
+    // 3. Strict fail-closed SHA-256 comparison
+    onProgress(0.95, 'Vérification de l\'intégrité SHA-256...');
+    final actualHash = digestCapture.digest?.toString().toLowerCase();
+    if (actualHash == null || actualHash != expectedSha256) {
+      if (await apkFile.exists()) await apkFile.delete();
+      throw Exception(
+        'Alerte sécurité : empreinte SHA-256 invalide ! Téléchargement supprimé.',
+      );
     }
 
     // 4. Launch native Android installer
     onProgress(1.0, 'Lancement de l\'installateur Android...');
     await NativeBridge.installApk(apkFile.path);
   }
+}
+
+class _SingleDigestSink implements Sink<Digest> {
+  Digest? digest;
+
+  @override
+  void add(Digest data) => digest = data;
+
+  @override
+  void close() {}
 }

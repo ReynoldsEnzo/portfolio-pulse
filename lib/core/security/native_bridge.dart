@@ -89,4 +89,22 @@ class NativeBridge {
     }
     await _channel.invokeMethod('installApk', {'path': filePath});
   }
+
+  static Future<String?> getAppVersion() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('getAppVersion');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> extractPdfText(Uint8List pdfBytes) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('extractPdfText', {'bytes': pdfBytes});
+    } catch (_) {
+      return null;
+    }
+  }
 }

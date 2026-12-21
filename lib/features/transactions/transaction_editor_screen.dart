@@ -95,7 +95,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       _mode = _modeFromExisting(ex);
     } else if (widget.prefilledFromPdf != null) {
       final p = widget.prefilledFromPdf!;
-      _mode = p.mode;
+      _mode = switch (p.mode) {
+        ParsedBrokerMode.buy => TransactionEditorMode.buy,
+        ParsedBrokerMode.sell => TransactionEditorMode.sell,
+        ParsedBrokerMode.dividend => TransactionEditorMode.dividend,
+      };
       _date = p.date;
       if (p.shares > 0) _sharesCtrl.text = p.shares.toString();
       if (p.unitPrice > 0) _priceCtrl.text = p.unitPrice.toStringAsFixed(2);

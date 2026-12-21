@@ -148,12 +148,27 @@ class WebDavSyncService {
 
   Uri _resolveFileUri(String baseUrl, String hrefOrName) {
     final base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
+    late final Uri resolved;
     if (hrefOrName.startsWith('http://') || hrefOrName.startsWith('https://')) {
-      return Uri.parse(hrefOrName);
+      resolved = Uri.parse(hrefOrName);
+    } else if (hrefOrName.startsWith('/')) {
+      resolved = base.replace(path: hrefOrName);
+    } else {
+      resolved = base.resolve(hrefOrName);
     }
-    if (hrefOrName.startsWith('/')) {
-      return base.replace(path: hrefOrName);
+
+    // Strict SSRF & HTTP-downgrade protection: never send Basic Auth credentials
+    // over cleartext HTTP or to a different host/port than the configured WebDAV server!
+    if (resolved.scheme.toLowerCase() != 'https') {
+      throw const FormatException(
+        'Sécurité WebDAV : redirection vers un protocole non HTTPS bloquée.',
+      );
     }
-    return base.resolve(hrefOrName);
+    if (resolved.host.toLowerCase() != base.host.toLowerCase() || resolved.port != base.port) {
+      throw const FormatException(
+        'Sécurité WebDAV : redirection vers un hôte externe bloquée.',
+      );
+    }
+    return resolved;
   }
 }
