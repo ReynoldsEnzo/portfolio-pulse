@@ -155,26 +155,26 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      _percentageChartMode ? 'Performance cumulée (%)' : 'Patrimoine vs Investi',
-                      style: theme.textTheme.titleMedium,
+                Text(
+                  _percentageChartMode ? 'Performance cumulée (%)' : 'Patrimoine vs Investi',
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    SegmentedButton<bool>(
-                      style: const ButtonStyle(
-                        visualDensity: VisualDensity.compact,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      segments: const [
-                        ButtonSegment(value: true, label: Text('TTWROR %')),
-                        ButtonSegment(value: false, label: Text('Valeur')),
-                      ],
-                      selected: {_percentageChartMode},
-                      onSelectionChanged: (v) => setState(() => _percentageChartMode = v.first),
-                    ),
-                  ],
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('TTWROR %')),
+                      ButtonSegment(value: false, label: Text('Valeur (€)')),
+                    ],
+                    selected: {_percentageChartMode},
+                    onSelectionChanged: (v) => setState(() => _percentageChartMode = v.first),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 if (_percentageChartMode) ...[

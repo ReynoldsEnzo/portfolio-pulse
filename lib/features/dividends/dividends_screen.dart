@@ -86,26 +86,26 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      _monthlyView ? 'Revenus (12 mois)' : 'Revenus annuels',
-                      style: theme.textTheme.titleMedium,
+                Text(
+                  _monthlyView ? 'Revenus (12 mois)' : 'Revenus annuels',
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    SegmentedButton<bool>(
-                      style: const ButtonStyle(
-                        visualDensity: VisualDensity.compact,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      segments: const [
-                        ButtonSegment(value: true, label: Text('Mois')),
-                        ButtonSegment(value: false, label: Text('Années')),
-                      ],
-                      selected: {_monthlyView},
-                      onSelectionChanged: (v) => setState(() => _monthlyView = v.first),
-                    ),
-                  ],
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('Mois')),
+                      ButtonSegment(value: false, label: Text('Années')),
+                    ],
+                    selected: {_monthlyView},
+                    onSelectionChanged: (v) => setState(() => _monthlyView = v.first),
+                  ),
                 ),
                 const SizedBox(height: 18),
                 SizedBox(

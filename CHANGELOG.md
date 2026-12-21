@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.1 — Correctif affichage mobile (onglets Performance & Dividendes)
+
+### Corrections
+- **Onglet Performance & Dividendes** : placement du sélecteur `TTWROR %` / `Valeur (€)` (et `Mois` / `Années`) en pleine largeur sous le titre pour éviter tout débordement hors de l'écran sur mobile.
+
+---
+
 ## v1.2.0 — Nouvel onglet Accueil (TTWROR + Actifs à risque 24h/Total + Date précise)
 
 ### Nouveautés
