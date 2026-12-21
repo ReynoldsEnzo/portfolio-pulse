@@ -35,14 +35,6 @@ final appRouter = GoRouter(
         StatefulShellBranch(
           routes: [
             GoRoute(
-              path: '/holdings',
-              builder: (_, _) => const HoldingsScreen(),
-            ),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
               path: '/performance',
               builder: (_, _) => const PerformanceScreen(),
             ),
@@ -65,6 +57,10 @@ final appRouter = GoRouter(
           ],
         ),
       ],
+    ),
+    GoRoute(
+      path: '/holdings',
+      builder: (_, _) => const HoldingsScreen(),
     ),
     GoRoute(
       path: '/security/:uuid',
@@ -116,7 +112,7 @@ class _MainShellScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       body: navigationShell,
-      floatingActionButton: navigationShell.currentIndex <= 3
+      floatingActionButton: navigationShell.currentIndex <= 2
           ? FloatingActionButton(
               tooltip: 'Nouvelle opération',
               onPressed: () => Navigator.of(context).push(
@@ -136,11 +132,6 @@ class _MainShellScaffold extends StatelessWidget {
             icon: Icon(Icons.space_dashboard_outlined),
             selectedIcon: Icon(Icons.space_dashboard_rounded),
             label: 'Accueil',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-            label: 'Patrimoine',
           ),
           NavigationDestination(
             icon: Icon(Icons.trending_up_rounded),

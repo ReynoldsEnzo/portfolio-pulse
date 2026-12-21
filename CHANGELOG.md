@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.3 — Navigation simplifiée à 4 onglets
+
+### Améliorations
+- **Suppression de l'onglet redondant « Patrimoine »** de la barre de navigation inférieure (désormais 4 onglets épurés : **Accueil**, **Perf.**, **Opérations**, **Plus**). La vue détaillée FIFO & Donut reste accessible depuis **Plus → État du patrimoine détaillé (FIFO)**.
+
+---
+
 ## v1.2.2 — Renommage des fichiers `.portfolio`
 
 ### Nouveautés

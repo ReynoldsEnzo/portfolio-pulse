@@ -19,6 +19,14 @@ class MoreHubScreen extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
           _HubTile(
+            icon: Icons.account_balance_wallet_rounded,
+            color: AppColors.primary,
+            title: 'État du patrimoine détaillé (FIFO)',
+            subtitle: 'Répartition graphique, PRU FIFO, recherche & comptes espèces',
+            onTap: () => context.push('/holdings'),
+          ),
+          const SizedBox(height: 10),
+          _HubTile(
             icon: Icons.payments_rounded,
             color: AppColors.gain,
             title: 'Dividendes & Revenus',
