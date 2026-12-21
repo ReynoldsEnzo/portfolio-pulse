@@ -7,7 +7,7 @@
 >
 > **Utilisez-la à vos propres risques**, gardez toujours une sauvegarde séparée de votre fichier `.portfolio` original, et n'hésitez pas à auditer le code source avant d'y charger des données sensibles.
 
-Application mobile **Flutter (Android & iOS + Linux)** open-source permettant de **lire, analyser et modifier** nativement les fichiers `.portfolio` (XML clair, ZIP, binaire Protobuf `PPPBV1` et chiffrés **AES-256**) du logiciel [Portfolio Performance](https://www.portfolio-performance.info/), avec synchronisation **Google Drive / WebDAV**, **verrouillage par empreinte digitale** et interface Fintech moderne.
+Application mobile **Flutter (Android prioritaire ; UI compatible Linux / iOS sans intégrations natives Android)** open-source (100 % MIT / Apache-2.0) permettant de **lire, analyser et modifier** nativement les fichiers `.portfolio` (XML clair, ZIP, binaire Protobuf `PPPBV1` et chiffrés **AES-256**) du logiciel [Portfolio Performance](https://www.portfolio-performance.info/), avec synchronisation **Google Drive / WebDAV**, **verrouillage par empreinte digitale** et interface Fintech moderne.
 
 ## Fonctionnalités clés
 

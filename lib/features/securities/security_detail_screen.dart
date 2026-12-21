@@ -107,6 +107,7 @@ class SecurityDetailScreen extends ConsumerWidget {
                   currency: sec.currencyCode,
                   pruPrice: pruNative,
                   transactions: secTxs,
+                  events: sec.events,
                 ),
               ],
             ),
@@ -297,12 +298,14 @@ class _SecurityPriceChart extends StatefulWidget {
   final String currency;
   final double? pruPrice;
   final List<UnifiedTransaction> transactions;
+  final List<SecurityEvent> events;
 
   const _SecurityPriceChart({
     required this.prices,
     required this.currency,
     this.pruPrice,
     this.transactions = const [],
+    this.events = const [],
   });
 
   @override
@@ -374,6 +377,40 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
       } else {
         sellSpots.add(pt);
       }
+    }
+
+    // Map STOCK_SPLIT events onto vertical chart markers
+    final splitLines = <VerticalLine>[];
+    for (final ev in widget.events) {
+      if (ev.type.toUpperCase() != 'STOCK_SPLIT') continue;
+      if (ev.date.isBefore(firstDate) || ev.date.isAfter(lastDate)) continue;
+      int bestIdx = 0;
+      int bestDiff = 1 << 30;
+      for (int i = 0; i < sampled.length; i++) {
+        final diff = sampled[i].date.difference(ev.date).inDays.abs();
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      splitLines.add(
+        VerticalLine(
+          x: bestIdx.toDouble(),
+          color: Colors.purpleAccent,
+          strokeWidth: 1.4,
+          dashArray: [4, 4],
+          label: VerticalLineLabel(
+            show: true,
+            alignment: Alignment.topCenter,
+            style: const TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              color: Colors.purpleAccent,
+            ),
+            labelResolver: (_) => 'Split ${ev.details ?? ''}',
+          ),
+        ),
+      );
     }
 
     double minY = sampled.map((e) => e.value).reduce(min);
@@ -459,6 +496,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
               ),
               borderData: FlBorderData(show: false),
               extraLinesData: ExtraLinesData(
+                verticalLines: splitLines,
                 horizontalLines: [
                   if (widget.pruPrice != null && widget.pruPrice! > 0)
                     HorizontalLine(

@@ -178,6 +178,12 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         super.onPause()
     }
 
+    override fun onDestroy() {
+        sensorManager?.unregisterListener(this)
+        bgExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
     private fun updateShakeRegistration() {
         val sm = sensorManager ?: return
         val acc = accelerometer ?: return

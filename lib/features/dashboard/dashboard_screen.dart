@@ -240,6 +240,32 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               const SizedBox(height: 10),
             ],
 
+            // Static FX Fallback Warning Banner (never silently show estimated FX rates)
+            if (stmt.usedStaticFxFallback) ...[
+              FintechCard(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.currency_exchange_rounded, color: AppColors.warning, size: 19),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Taux de change estimés (${stmt.fallbackFxCurrencies.join(', ')}) : actualisez les cours pour récupérer les taux FX réels.',
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: pState.isUpdatingQuotes
+                          ? null
+                          : () => ref.read(portfolioProvider.notifier).refreshLiveQuotes(),
+                      child: const Text('Actualiser'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+
             // Envelope / Account Scope Filter Chips (Tous, PEA, CTO, Livrets...)
             if (showScopeBar) ...[
               SingleChildScrollView(

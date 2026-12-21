@@ -27,10 +27,11 @@ class BiometricLockService {
     String reason = 'Authentifiez-vous avec votre empreinte digitale pour ouvrir Portfolio Pulse',
     bool biometricOnly = false,
   }) async {
-    if (!isPlatformSupported) return true;
+    if (!isPlatformSupported) return false; // Fail-closed on unsupported platforms
     try {
       final available = await isBiometricAvailable();
-      if (!available) return true;
+      // Fail-closed: never grant access automatically if biometric hardware/enrollment disappeared
+      if (!available) return false;
       return await _auth.authenticate(
         localizedReason: reason,
         options: AuthenticationOptions(

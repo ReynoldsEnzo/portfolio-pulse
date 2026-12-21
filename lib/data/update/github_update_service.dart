@@ -39,7 +39,7 @@ class GitHubReleaseInfo {
 class GitHubUpdateService {
   /// Fallback version (used on non-Android platforms or tests); on Android,
   /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
-  static const String currentVersion = '1.4.0';
+  static const String currentVersion = '1.5.0';
   static const String repoOwner = 'reynoldsenzobeta-dotcom';
   static const String repoName = 'portfolio-pulse';
 

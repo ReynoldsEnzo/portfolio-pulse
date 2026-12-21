@@ -123,17 +123,27 @@ class PortfolioClient {
   }
 
   double getExchangeRate(String fromCurrency, String toCurrency, DateTime date) {
+    return getExchangeRateInfo(fromCurrency, toCurrency, date).rate;
+  }
+
+  /// Returns both the exchange rate and whether a static hardcoded fallback was used
+  /// (so the UI can explicitly warn the user when live/cached FX rates are missing).
+  ({double rate, bool isFallback}) getExchangeRateInfo(
+    String fromCurrency,
+    String toCurrency,
+    DateTime date,
+  ) {
     final from = fromCurrency.toUpperCase();
     final to = toCurrency.toUpperCase();
-    if (from == to) return 1.0;
+    if (from == to) return (rate: 1.0, isFallback: false);
 
     final directKey = '$from/$to';
     final direct = _lookupRate(directKey, exchangeRates[directKey], date);
-    if (direct != null && direct > 0) return direct;
+    if (direct != null && direct > 0) return (rate: direct, isFallback: false);
 
     final inverseKey = '$to/$from';
     final inverse = _lookupRate(inverseKey, exchangeRates[inverseKey], date);
-    if (inverse != null && inverse > 0) return 1.0 / inverse;
+    if (inverse != null && inverse > 0) return (rate: 1.0 / inverse, isFallback: false);
 
     // Fallback reasonable static approximations if offline and no rate series stored
     const eurPerUnit = <String, double>{
@@ -151,9 +161,9 @@ class PortfolioClient {
     final fromEur = eurPerUnit[from];
     final toEur = eurPerUnit[to];
     if (fromEur != null && toEur != null) {
-      return fromEur / toEur;
+      return (rate: fromEur / toEur, isFallback: true);
     }
-    return 1.0;
+    return (rate: 1.0, isFallback: true);
   }
 
   double? _lookupRate(String key, Map<DateTime, double>? series, DateTime date) {
@@ -385,9 +395,14 @@ class Security {
 class Watchlist {
   String name;
   final List<String> securityUuids;
+  final List<Uint8List> preservedProtobufFields;
 
-  Watchlist({required this.name, List<String>? securityUuids})
-      : securityUuids = securityUuids ?? [];
+  Watchlist({
+    required this.name,
+    List<String>? securityUuids,
+    List<Uint8List>? preservedProtobufFields,
+  })  : securityUuids = securityUuids ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 }
 
 enum TransactionUnitType {
@@ -610,6 +625,7 @@ class AccountTransaction {
   final List<TransactionUnit> units;
   CrossEntryRef? crossEntry;
   DateTime? updatedAt;
+  final List<Uint8List> preservedProtobufFields;
 
   AccountTransaction({
     String? uuid,
@@ -624,8 +640,10 @@ class AccountTransaction {
     List<TransactionUnit>? units,
     this.crossEntry,
     this.updatedAt,
+    List<Uint8List>? preservedProtobufFields,
   })  : uuid = uuid ?? _uuid.v4(),
-        units = units ?? [];
+        units = units ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
   double get amount => PpScale.amountToDouble(amountRaw);
   double get shares => PpScale.sharesToDouble(sharesRaw);
@@ -647,6 +665,7 @@ class Account {
   String? note;
   DateTime? updatedAt;
   final List<AccountTransaction> transactions;
+  final List<Uint8List> preservedProtobufFields;
 
   Account({
     String? uuid,
@@ -656,8 +675,10 @@ class Account {
     this.note,
     this.updatedAt,
     List<AccountTransaction>? transactions,
+    List<Uint8List>? preservedProtobufFields,
   })  : uuid = uuid ?? _uuid.v4(),
-        transactions = transactions ?? [];
+        transactions = transactions ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
   double balanceOn(DateTime date) {
     final endOfDay = DateTime(date.year, date.month, date.day, 23, 59, 59);
@@ -684,6 +705,7 @@ class PortfolioTransaction {
   final List<TransactionUnit> units;
   CrossEntryRef? crossEntry;
   DateTime? updatedAt;
+  final List<Uint8List> preservedProtobufFields;
 
   PortfolioTransaction({
     String? uuid,
@@ -698,8 +720,10 @@ class PortfolioTransaction {
     List<TransactionUnit>? units,
     this.crossEntry,
     this.updatedAt,
+    List<Uint8List>? preservedProtobufFields,
   })  : uuid = uuid ?? _uuid.v4(),
-        units = units ?? [];
+        units = units ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
   double get amount => PpScale.amountToDouble(amountRaw);
   double get shares => PpScale.sharesToDouble(sharesRaw);
@@ -730,6 +754,7 @@ class Portfolio {
   String? note;
   DateTime? updatedAt;
   final List<PortfolioTransaction> transactions;
+  final List<Uint8List> preservedProtobufFields;
 
   Portfolio({
     String? uuid,
@@ -739,8 +764,10 @@ class Portfolio {
     this.note,
     this.updatedAt,
     List<PortfolioTransaction>? transactions,
+    List<Uint8List>? preservedProtobufFields,
   })  : uuid = uuid ?? _uuid.v4(),
-        transactions = transactions ?? [];
+        transactions = transactions ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 }
 
 class InvestmentPlan {
@@ -756,6 +783,7 @@ class InvestmentPlan {
   int feesRaw; // 10^2
   int taxesRaw; // 10^2
   final List<String> transactionUuids;
+  final List<Uint8List> preservedProtobufFields;
 
   InvestmentPlan({
     required this.name,
@@ -770,7 +798,9 @@ class InvestmentPlan {
     this.feesRaw = 0,
     this.taxesRaw = 0,
     List<String>? transactionUuids,
-  }) : transactionUuids = transactionUuids ?? [];
+    List<Uint8List>? preservedProtobufFields,
+  })  : transactionUuids = transactionUuids ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
   double get amount => PpScale.amountToDouble(amountRaw);
   double get fees => PpScale.amountToDouble(feesRaw);
@@ -807,6 +837,7 @@ class Classification {
   String? note;
   final List<Classification> children;
   final List<ClassificationAssignment> assignments;
+  final List<Uint8List> preservedProtobufFields;
 
   Classification({
     String? id,
@@ -817,9 +848,11 @@ class Classification {
     this.note,
     List<Classification>? children,
     List<ClassificationAssignment>? assignments,
+    List<Uint8List>? preservedProtobufFields,
   })  : id = id ?? _uuid.v4(),
         children = children ?? [],
-        assignments = assignments ?? [];
+        assignments = assignments ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
   double get targetWeightRatio => weight / PpScale.weightFactor;
 }
@@ -830,6 +863,7 @@ class Taxonomy {
   String? source;
   final List<String> dimensions;
   Classification root;
+  final List<Uint8List> preservedProtobufFields;
 
   Taxonomy({
     String? id,
@@ -837,6 +871,8 @@ class Taxonomy {
     this.source,
     List<String>? dimensions,
     required this.root,
+    List<Uint8List>? preservedProtobufFields,
   })  : id = id ?? _uuid.v4(),
-        dimensions = dimensions ?? [];
+        dimensions = dimensions ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 }

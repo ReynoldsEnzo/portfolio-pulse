@@ -83,6 +83,7 @@ class StatementOfAssets {
   final double totalInterestBase;
   final double totalFeesBase;
   final double totalTaxesBase;
+  final List<String> fallbackFxCurrencies;
 
   StatementOfAssets({
     required this.asOfDate,
@@ -98,7 +99,10 @@ class StatementOfAssets {
     required this.totalInterestBase,
     required this.totalFeesBase,
     required this.totalTaxesBase,
+    this.fallbackFxCurrencies = const [],
   });
+
+  bool get usedStaticFxFallback => fallbackFxCurrencies.isNotEmpty;
 
   double get totalWealthBase => totalSecuritiesBase + totalCashBase;
   double get unrealizedGainRatio =>
@@ -371,30 +375,54 @@ class PortfolioAnalyticsEngine {
 
     double totalFees = 0.0;
     double totalTaxes = 0.0;
+    final fallbackFxCurrencies = <String>{};
+
+    double convertTracked(double amt, String fromCurr, DateTime dt) {
+      if (fromCurr.isEmpty || fromCurr.toUpperCase() == client.baseCurrency.toUpperCase()) {
+        return amt;
+      }
+      final info = client.getExchangeRateInfo(fromCurr, client.baseCurrency, dt);
+      if (info.isFallback) fallbackFxCurrencies.add(fromCurr.toUpperCase());
+      return amt * info.rate;
+    }
+
+    /// Converts a transaction amount to baseCurrency, honoring any broker-embedded
+    /// forex conversion unit (`forexCurrencyCode` / `exchangeRate`) when present.
+    double convertTxAmountToBase(
+      double amount,
+      String currencyCode,
+      DateTime date,
+      List<TransactionUnit> units,
+    ) {
+      if (currencyCode.toUpperCase() == client.baseCurrency.toUpperCase()) return amount;
+      for (final u in units) {
+        if (u.type == TransactionUnitType.grossValue &&
+            u.forexCurrencyCode != null &&
+            u.forexCurrencyCode!.toUpperCase() == client.baseCurrency.toUpperCase() &&
+            u.forexAmount != null &&
+            u.amount > 1e-9) {
+          // Exact broker FX rate embedded in this transaction
+          return amount * (u.forexAmount! / u.amount);
+        }
+        if (u.type == TransactionUnitType.grossValue &&
+            u.exchangeRate != null &&
+            u.exchangeRate! > 0 &&
+            u.forexCurrencyCode != null &&
+            u.forexCurrencyCode!.toUpperCase() == client.baseCurrency.toUpperCase()) {
+          return amount * u.exchangeRate!;
+        }
+      }
+      return convertTracked(amount, currencyCode, date);
+    }
 
     for (final tx in allPortTxs) {
       final secUuid = tx.securityUuid;
       firstTxBySec.putIfAbsent(secUuid, () => tx.date);
       final lots = lotsBySec.putIfAbsent(secUuid, () => []);
 
-      final amountBase = client.convertCurrency(
-        tx.amount,
-        tx.currencyCode,
-        client.baseCurrency,
-        tx.date,
-      );
-      final feeBase = client.convertCurrency(
-        tx.fees,
-        tx.currencyCode,
-        client.baseCurrency,
-        tx.date,
-      );
-      final taxBase = client.convertCurrency(
-        tx.taxes,
-        tx.currencyCode,
-        client.baseCurrency,
-        tx.date,
-      );
+      final amountBase = convertTxAmountToBase(tx.amount, tx.currencyCode, tx.date, tx.units);
+      final feeBase = convertTracked(tx.fees, tx.currencyCode, tx.date);
+      final taxBase = convertTracked(tx.taxes, tx.currencyCode, tx.date);
 
       feesBySec[secUuid] = (feesBySec[secUuid] ?? 0.0) + feeBase;
       taxesBySec[secUuid] = (taxesBySec[secUuid] ?? 0.0) + taxBase;
@@ -495,12 +523,7 @@ class PortfolioAnalyticsEngine {
     final rawCash = <(Account, double, double)>[];
     for (final acc in client.accounts) {
       final nativeBal = acc.balanceOn(end);
-      final baseBal = client.convertCurrency(
-        nativeBal,
-        acc.currencyCode,
-        client.baseCurrency,
-        end,
-      );
+      final baseBal = convertTracked(nativeBal, acc.currencyCode, end);
       totalCashBase += baseBal;
       if (!acc.isRetired || baseBal.abs() > 0.01) {
         rawCash.add((acc, nativeBal, baseBal));
@@ -524,12 +547,7 @@ class PortfolioAnalyticsEngine {
 
       final priceNative = sec.getPriceOn(end);
       final valueNative = shares * priceNative;
-      final valueBase = client.convertCurrency(
-        valueNative,
-        sec.currencyCode,
-        client.baseCurrency,
-        end,
-      );
+      final valueBase = convertTracked(valueNative, sec.currencyCode, end);
 
       // Compute 24h / previous trading session change
       final (prevPriceNative, prevPriceDate) = _previousCloseBefore(sec, end);
@@ -615,6 +633,7 @@ class PortfolioAnalyticsEngine {
       totalInterestBase: totalInterest,
       totalFeesBase: totalFees,
       totalTaxesBase: totalTaxes,
+      fallbackFxCurrencies: fallbackFxCurrencies.toList()..sort(),
     );
   }
 
@@ -686,7 +705,8 @@ class PortfolioAnalyticsEngine {
 
     var cur = simStart;
     while (!cur.isAfter(end)) {
-      double dayExternalFlow = 0.0;
+      double dayInflows = 0.0;
+      double dayOutflows = 0.0;
       final curKey = _dayKey(cur);
 
       // Apply account transactions for cur
@@ -703,9 +723,9 @@ class PortfolioAnalyticsEngine {
             cur,
           );
           if (tx.type == AccountTransactionType.deposit) {
-            dayExternalFlow += baseAmt;
+            dayInflows += baseAmt;
           } else if (tx.type == AccountTransactionType.removal) {
-            dayExternalFlow -= baseAmt;
+            dayOutflows += baseAmt;
           }
 
           if (!cur.isBefore(start)) {
@@ -746,9 +766,9 @@ class PortfolioAnalyticsEngine {
           );
           // Inbound/outbound deliveries are external flows (they don't touch a cash account)
           if (tx.type == PortfolioTransactionType.deliveryInbound) {
-            dayExternalFlow += baseAmt;
+            dayInflows += baseAmt;
           } else if (tx.type == PortfolioTransactionType.deliveryOutbound) {
-            dayExternalFlow -= baseAmt;
+            dayOutflows += baseAmt;
           }
 
           if (!cur.isBefore(start)) {
@@ -758,6 +778,7 @@ class PortfolioAnalyticsEngine {
         }
       }
 
+      final dayExternalFlow = dayInflows - dayOutflows;
       cumulativeInvested += dayExternalFlow;
 
       // Compute end-of-day valuation
@@ -785,20 +806,20 @@ class PortfolioAnalyticsEngine {
       final totalWealth = secVal + cashVal;
 
       // Compute daily TTWROR return (exact Portfolio Performance convention:
-      // inflows enter at start of day -> denom = prevWealth + inflow;
-      // outflows leave at end of day -> denom = prevWealth).
+      // inflows enter at start of day -> denom = prevWealth + dayInflows;
+      // outflows leave at end of day -> endAdjusted = totalWealth + dayOutflows).
+      // Handles simultaneous deposits AND withdrawals on the exact same day cleanly!
       double dailyReturn = 0.0;
-      if (dayExternalFlow > 1e-6) {
-        final denom = prevWealth + dayExternalFlow;
-        if (denom > 1e-4) {
-          dailyReturn = (totalWealth - denom) / denom;
-        }
-      } else if (prevWealth > 1e-4) {
-        dailyReturn = (totalWealth - dayExternalFlow) / prevWealth - 1.0;
+      final denom = prevWealth + dayInflows;
+      if (denom > 1e-4) {
+        final endAdjusted = totalWealth + dayOutflows;
+        dailyReturn = (endAdjusted / denom) - 1.0;
       }
-      // Guard against extreme division artifacts when portfolio empties completely
-      if (dailyReturn.isNaN || dailyReturn.isInfinite || dailyReturn < -0.99 || dailyReturn > 5.0) {
+      if (dailyReturn.isNaN || dailyReturn.isInfinite) {
         dailyReturn = 0.0;
+      } else if (dailyReturn <= -1.0) {
+        // Total wipeout: clamp to -99.99% instead of erasing a real crash to 0.0%
+        dailyReturn = -0.9999;
       }
 
       // Accumulate global monthly & yearly heatmap factors
@@ -1752,16 +1773,49 @@ class PortfolioAnalyticsEngine {
     final currentSharesBySec = {for (final p in stmt.positions) p.security.uuid: p.shares};
     final costBasisBySec = {for (final p in stmt.positions) p.security.uuid: p.fifoCostBasisBase};
 
-    // Helper: shares held for a security on a historical date
-    double sharesOnDate(String secUuid, DateTime date) {
-      double s = 0.0;
-      for (final p in client.portfolios) {
-        for (final tx in p.transactions) {
-          if (tx.securityUuid != secUuid || tx.date.isAfter(date)) continue;
-          s += tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares;
+    // Pre-build cumulative share timelines per security in O(T log T) so each
+    // historical shares lookup is O(log T) instead of O(T) per dividend!
+    final rawDeltasBySec = <String, List<(int dayKey, double delta)>>{};
+    for (final p in client.portfolios) {
+      for (final tx in p.transactions) {
+        rawDeltasBySec
+            .putIfAbsent(tx.securityUuid, () => [])
+            .add((_dayKey(tx.date), tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares));
+      }
+    }
+    final cumSharesBySec = <String, List<(int dayKey, double cumShares)>>{};
+    rawDeltasBySec.forEach((secUuid, deltas) {
+      deltas.sort((a, b) => a.$1.compareTo(b.$1));
+      final timeline = <(int, double)>[];
+      double running = 0.0;
+      for (final d in deltas) {
+        running += d.$2;
+        if (timeline.isNotEmpty && timeline.last.$1 == d.$1) {
+          timeline[timeline.length - 1] = (d.$1, running);
+        } else {
+          timeline.add((d.$1, running));
         }
       }
-      return s;
+      cumSharesBySec[secUuid] = timeline;
+    });
+
+    double sharesOnDate(String secUuid, DateTime date) {
+      final tl = cumSharesBySec[secUuid];
+      if (tl == null || tl.isEmpty) return 0.0;
+      final target = _dayKey(date);
+      int lo = 0;
+      int hi = tl.length - 1;
+      int best = -1;
+      while (lo <= hi) {
+        final mid = (lo + hi) >> 1;
+        if (tl[mid].$1 <= target) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      return best >= 0 ? tl[best].$2 : 0.0;
     }
 
     // Aggregate projected amounts by calendar month (1..12) and TTM by security

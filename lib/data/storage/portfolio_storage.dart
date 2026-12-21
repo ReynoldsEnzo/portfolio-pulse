@@ -96,6 +96,16 @@ class PortfolioStorageRepository {
   static const _activeIdKey = 'pp_active_portfolio_id_v1';
   static const int maxBackupsPerFile = 5;
 
+  /// Per-portfolio write serialization queue to prevent concurrent `.tmp` races.
+  final Map<String, Future<void>> _writeQueues = {};
+
+  Future<T> _enqueueWrite<T>(String entryId, Future<T> Function() action) {
+    final prev = _writeQueues[entryId] ?? Future<void>.value();
+    final next = prev.catchError((_) {}).then((_) => action());
+    _writeQueues[entryId] = next.then((_) {}, onError: (_) {});
+    return next;
+  }
+
   Future<Directory> _portfoliosDir() async {
     final appDir = await getApplicationDocumentsDirectory();
     final dir = Directory(p.join(appDir.path, 'portfolio_pulse', 'files'));
@@ -300,46 +310,54 @@ class PortfolioStorageRepository {
   }
 
   /// Writes the updated [PortfolioClient] to disk after creating a rotating `.bak` backup.
-  /// Heavy XML/Protobuf encoding + PBKDF2/AES-256 encryption runs off the UI isolate.
+  /// Serialized per portfolio ID with unique temp filenames so concurrent saves/syncs
+  /// can never race on `.tmp`. Heavy XML/Protobuf + PBKDF2/AES-256 runs in Isolate.run.
   Future<PortfolioFileEntry> saveClient(
     PortfolioFileEntry entry,
     PortfolioClient client, {
     String? password,
     bool markUnsynced = true,
-  }) async {
-    final targetFile = File(entry.localPath);
-    if (await targetFile.exists()) {
-      await _createBackup(entry.id, targetFile);
-    }
+  }) {
+    return _enqueueWrite(entry.id, () async {
+      final targetFile = File(entry.localPath);
+      if (await targetFile.exists()) {
+        await _createBackup(entry.id, targetFile);
+      }
 
-    final format = entry.format;
-    final bytes = await Isolate.run(
-      () => PortfolioXmlCodec.encodeBytes(
-        client,
-        format: format,
-        password: password,
-      ),
-    );
-    await saveFxRatesCache(client);
-    // Atomic-style write via temp file then rename
-    final tmpFile = File('${entry.localPath}.tmp');
-    await tmpFile.writeAsBytes(bytes, flush: true);
-    await tmpFile.rename(entry.localPath);
+      final format = entry.format;
+      final bytes = await Isolate.run(
+        () => PortfolioXmlCodec.encodeBytes(
+          client,
+          format: format,
+          password: password,
+        ),
+      );
+      await saveFxRatesCache(client);
+      // Atomic-style write via unique temp file then rename (race-free)
+      final tmpFile = File('${entry.localPath}.${_uuid.v4()}.tmp');
+      try {
+        await tmpFile.writeAsBytes(bytes, flush: true);
+        await tmpFile.rename(entry.localPath);
+      } catch (_) {
+        if (await tmpFile.exists()) await tmpFile.delete();
+        rethrow;
+      }
 
-    final updated = entry.copyWith(
-      lastModifiedLocal: DateTime.now(),
-      hasUnsyncedChanges: markUnsynced ? true : entry.hasUnsyncedChanges,
-    );
+      final updated = entry.copyWith(
+        lastModifiedLocal: DateTime.now(),
+        hasUnsyncedChanges: markUnsynced ? true : entry.hasUnsyncedChanges,
+      );
 
-    final entries = await listEntries();
-    final idx = entries.indexWhere((e) => e.id == entry.id);
-    if (idx >= 0) {
-      entries[idx] = updated;
-    } else {
-      entries.add(updated);
-    }
-    await saveEntries(entries);
-    return updated;
+      final entries = await listEntries();
+      final idx = entries.indexWhere((e) => e.id == entry.id);
+      if (idx >= 0) {
+        entries[idx] = updated;
+      } else {
+        entries.add(updated);
+      }
+      await saveEntries(entries);
+      return updated;
+    });
   }
 
   Future<PortfolioFileEntry> renameEntry(
@@ -394,35 +412,42 @@ class PortfolioStorageRepository {
     PortfolioFileEntry entry,
     File backupFile, {
     String? password,
-  }) async {
-    final backupBytes = await backupFile.readAsBytes();
-    // Validate backup decodes cleanly off the UI thread before touching active file
-    final decoded = await Isolate.run(
-      () => PortfolioXmlCodec.decodeBytes(backupBytes, password: password),
-    );
-    await hydrateFxRatesCache(decoded.client);
+  }) {
+    return _enqueueWrite(entry.id, () async {
+      final backupBytes = await backupFile.readAsBytes();
+      // Validate backup decodes cleanly off the UI thread before touching active file
+      final decoded = await Isolate.run(
+        () => PortfolioXmlCodec.decodeBytes(backupBytes, password: password),
+      );
+      await hydrateFxRatesCache(decoded.client);
 
-    final targetFile = File(entry.localPath);
-    if (await targetFile.exists()) {
-      await _createBackup(entry.id, targetFile);
-    }
+      final targetFile = File(entry.localPath);
+      if (await targetFile.exists()) {
+        await _createBackup(entry.id, targetFile);
+      }
 
-    final tmpFile = File('${entry.localPath}.tmp');
-    await tmpFile.writeAsBytes(backupBytes, flush: true);
-    await tmpFile.rename(entry.localPath);
+      final tmpFile = File('${entry.localPath}.${_uuid.v4()}.tmp');
+      try {
+        await tmpFile.writeAsBytes(backupBytes, flush: true);
+        await tmpFile.rename(entry.localPath);
+      } catch (_) {
+        if (await tmpFile.exists()) await tmpFile.delete();
+        rethrow;
+      }
 
-    final updated = entry.copyWith(
-      format: decoded.format,
-      lastModifiedLocal: DateTime.now(),
-      hasUnsyncedChanges: true,
-    );
-    final entries = await listEntries();
-    final idx = entries.indexWhere((e) => e.id == entry.id);
-    if (idx >= 0) {
-      entries[idx] = updated;
-      await saveEntries(entries);
-    }
-    return (updated, decoded);
+      final updated = entry.copyWith(
+        format: decoded.format,
+        lastModifiedLocal: DateTime.now(),
+        hasUnsyncedChanges: true,
+      );
+      final entries = await listEntries();
+      final idx = entries.indexWhere((e) => e.id == entry.id);
+      if (idx >= 0) {
+        entries[idx] = updated;
+        await saveEntries(entries);
+      }
+      return (updated, decoded);
+    });
   }
 
   Future<File> _createBackup(String entryId, File source) async {

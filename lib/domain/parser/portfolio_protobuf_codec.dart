@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import '../models/portfolio_models.dart';
 
@@ -32,10 +33,14 @@ class PortfolioProtobufCodec {
     for (final p in client.portfolios) {
       w.writeBytesField(4, _encodePortfolio(p));
     }
-    // 5: unified transactions (deduplicating buySell / transfer cross-entries as in client.proto!)
+    // 5: unified transactions (deduplicating buySell / portfolioTransfer / accountTransfer as in client.proto!)
     final emittedAccountTx = <String>{};
     for (final port in client.portfolios) {
       for (final tx in port.transactions) {
+        if (tx.type == PortfolioTransactionType.transferIn &&
+            tx.crossEntry?.type == CrossEntryType.portfolioTransfer) {
+          continue; // emitted together with transferOut
+        }
         AccountTransaction? paired;
         if (tx.crossEntry?.type == CrossEntryType.buySell &&
             tx.crossEntry?.accountTransactionUuid != null) {
@@ -220,6 +225,9 @@ class PortfolioProtobufCodec {
     if (a.note != null && a.note!.isNotEmpty) w.writeStringField(4, a.note!);
     if (a.isRetired) w.writeVarintField(5, 1);
     if (a.updatedAt != null) w.writeBytesField(7, _encodeTimestamp(a.updatedAt!));
+    for (final raw in a.preservedProtobufFields) {
+      w.writeRawBytes(raw);
+    }
     return w.toBytes();
   }
 
@@ -231,6 +239,9 @@ class PortfolioProtobufCodec {
     if (p.isRetired) w.writeVarintField(4, 1);
     if (p.referenceAccountUuid != null) w.writeStringField(5, p.referenceAccountUuid!);
     if (p.updatedAt != null) w.writeBytesField(7, _encodeTimestamp(p.updatedAt!));
+    for (final raw in p.preservedProtobufFields) {
+      w.writeRawBytes(raw);
+    }
     return w.toBytes();
   }
 
@@ -251,7 +262,16 @@ class PortfolioProtobufCodec {
     w.writeVarintField(2, protoType);
     if (tx.crossEntry?.accountUuid != null) w.writeStringField(3, tx.crossEntry!.accountUuid!);
     w.writeStringField(4, port.uuid);
-    if (pairedAccTx != null) w.writeStringField(7, pairedAccTx.uuid);
+    if (tx.crossEntry?.type == CrossEntryType.portfolioTransfer) {
+      if (tx.crossEntry!.portfolioToUuid != null) {
+        w.writeStringField(6, tx.crossEntry!.portfolioToUuid!);
+      }
+      if (tx.crossEntry!.portfolioToTxUuid != null) {
+        w.writeStringField(7, tx.crossEntry!.portfolioToTxUuid!);
+      }
+    } else if (pairedAccTx != null) {
+      w.writeStringField(7, pairedAccTx.uuid);
+    }
     w.writeBytesField(9, _encodeTimestamp(tx.date));
     w.writeStringField(10, tx.currencyCode);
     w.writeVarintField(11, tx.amountRaw);
@@ -263,6 +283,9 @@ class PortfolioProtobufCodec {
     }
     if (tx.updatedAt != null) w.writeBytesField(16, _encodeTimestamp(tx.updatedAt!));
     if (tx.source != null && tx.source!.isNotEmpty) w.writeStringField(17, tx.source!);
+    for (final raw in tx.preservedProtobufFields) {
+      w.writeRawBytes(raw);
+    }
     return w.toBytes();
   }
 
@@ -300,6 +323,9 @@ class PortfolioProtobufCodec {
     }
     if (tx.updatedAt != null) w.writeBytesField(16, _encodeTimestamp(tx.updatedAt!));
     if (tx.source != null && tx.source!.isNotEmpty) w.writeStringField(17, tx.source!);
+    for (final raw in tx.preservedProtobufFields) {
+      w.writeRawBytes(raw);
+    }
     return w.toBytes();
   }
 
@@ -315,13 +341,78 @@ class PortfolioProtobufCodec {
     w.writeStringField(3, u.currencyCode);
     if (u.forexAmountRaw != null) w.writeVarintField(4, u.forexAmountRaw!);
     if (u.forexCurrencyCode != null) w.writeStringField(5, u.forexCurrencyCode!);
+    if (u.exchangeRate != null && u.exchangeRate! > 0) {
+      w.writeBytesField(6, _encodeDecimalValue(u.exchangeRate!));
+    }
     return w.toBytes();
+  }
+
+  /// Encodes a positive decimal into Portfolio Performance's `PDecimalValue`
+  /// (field 1: uint32 scale, field 2: uint32 precision, field 3: big-endian BigInteger bytes).
+  static Uint8List _encodeDecimalValue(double value) {
+    const scale = 8;
+    final scaledInt = BigInt.from((value * 100000000).round());
+    final digits = scaledInt.abs().toString().length;
+    final rawBytes = _bigIntToBigEndianSigned(scaledInt);
+    final w = _ProtoWriter()
+      ..writeVarintField(1, scale)
+      ..writeVarintField(2, digits)
+      ..writeBytesField(3, rawBytes);
+    return w.toBytes();
+  }
+
+  static double? _decodeDecimalValue(Uint8List bytes) {
+    final r = _ProtoReader(bytes);
+    int scale = 0;
+    Uint8List? rawVal;
+    while (!r.isEof) {
+      final tag = r.readVarint();
+      final field = tag >> 3;
+      final wire = tag & 0x7;
+      if (field == 1) {
+        scale = r.readVarint();
+      } else if (field == 3) {
+        rawVal = r.readBytes();
+      } else {
+        r.skipField(wire);
+      }
+    }
+    if (rawVal == null || rawVal.isEmpty) return null;
+    final unscaled = _bigEndianSignedToBigInt(rawVal);
+    return unscaled.toDouble() / math.pow(10, scale);
+  }
+
+  static Uint8List _bigIntToBigEndianSigned(BigInt n) {
+    if (n == BigInt.zero) return Uint8List.fromList([0]);
+    final out = <int>[];
+    var v = n;
+    while (v > BigInt.zero) {
+      out.add((v & BigInt.from(0xFF)).toInt());
+      v = v >> 8;
+    }
+    if ((out.last & 0x80) != 0) out.add(0);
+    return Uint8List.fromList(out.reversed.toList());
+  }
+
+  static BigInt _bigEndianSignedToBigInt(Uint8List bytes) {
+    final isNeg = (bytes[0] & 0x80) != 0;
+    BigInt result = BigInt.zero;
+    for (final b in bytes) {
+      result = (result << 8) | BigInt.from(b);
+    }
+    if (isNeg) {
+      result -= BigInt.one << (bytes.length * 8);
+    }
+    return result;
   }
 
   static Uint8List _encodeWatchlist(Watchlist wl) {
     final w = _ProtoWriter()..writeStringField(1, wl.name);
     for (final id in wl.securityUuids) {
       w.writeStringField(2, id);
+    }
+    for (final raw in wl.preservedProtobufFields) {
+      w.writeRawBytes(raw);
     }
     return w.toBytes();
   }
@@ -341,6 +432,9 @@ class PortfolioProtobufCodec {
       w.writeStringField(12, txId);
     }
     w.writeVarintField(13, plan.taxesRaw);
+    for (final raw in plan.preservedProtobufFields) {
+      w.writeRawBytes(raw);
+    }
     return w.toBytes();
   }
 
@@ -368,6 +462,9 @@ class PortfolioProtobufCodec {
           ..writeVarintField(3, a.rank);
         cw.writeBytesField(9, aw.toBytes());
       }
+      for (final raw in cls.preservedProtobufFields) {
+        cw.writeRawBytes(raw);
+      }
       w.writeBytesField(5, cw.toBytes());
       for (final child in cls.children) {
         emitCls(child, cls.id);
@@ -375,6 +472,9 @@ class PortfolioProtobufCodec {
     }
 
     emitCls(tax.root, null);
+    for (final raw in tax.preservedProtobufFields) {
+      w.writeRawBytes(raw);
+    }
     return w.toBytes();
   }
 
@@ -550,7 +650,9 @@ class PortfolioProtobufCodec {
     String? uuid, name, curr, note;
     bool retired = false;
     DateTime? updatedAt;
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -568,7 +670,7 @@ class PortfolioProtobufCodec {
         case 7:
           updatedAt = _decodeTimestamp(r.readBytes());
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     return Account(
@@ -578,6 +680,7 @@ class PortfolioProtobufCodec {
       note: note,
       isRetired: retired,
       updatedAt: updatedAt,
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -586,7 +689,9 @@ class PortfolioProtobufCodec {
     String? uuid, name, note, refAcc;
     bool retired = false;
     DateTime? updatedAt;
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -604,7 +709,7 @@ class PortfolioProtobufCodec {
         case 7:
           updatedAt = _decodeTimestamp(r.readBytes());
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     return Portfolio(
@@ -614,6 +719,7 @@ class PortfolioProtobufCodec {
       isRetired: retired,
       referenceAccountUuid: refAcc,
       updatedAt: updatedAt,
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -624,8 +730,10 @@ class PortfolioProtobufCodec {
     DateTime date = DateTime.now();
     DateTime? updatedAt;
     final units = <TransactionUnit>[];
+    final preserved = <Uint8List>[];
 
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -663,7 +771,7 @@ class PortfolioProtobufCodec {
         case 17:
           source = r.readString();
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
 
@@ -692,6 +800,7 @@ class PortfolioProtobufCodec {
         source: source,
         units: units,
         updatedAt: updatedAt,
+        preservedProtobufFields: preserved,
       );
       if (typeInt == 4 && otherPortUuid != null) {
         final targetPort = client.findPortfolioByUuid(otherPortUuid);
@@ -779,6 +888,7 @@ class PortfolioProtobufCodec {
         source: source,
         units: units,
         updatedAt: updatedAt,
+        preservedProtobufFields: preserved,
       );
       if (typeInt == 5 && otherAccUuid != null) {
         final toAcc = client.findAccountByUuid(otherAccUuid);
@@ -814,6 +924,7 @@ class PortfolioProtobufCodec {
     int? fxAmt;
     String curr = 'EUR';
     String? fxCurr;
+    double? exRate;
     while (!r.isEof) {
       final tag = r.readVarint();
       final field = tag >> 3;
@@ -829,6 +940,8 @@ class PortfolioProtobufCodec {
           fxAmt = r.readVarint();
         case 5:
           fxCurr = r.readString();
+        case 6:
+          exRate = _decodeDecimalValue(r.readBytes());
         default:
           r.skipField(wire);
       }
@@ -843,6 +956,7 @@ class PortfolioProtobufCodec {
       amountRaw: amount,
       forexAmountRaw: fxAmt,
       forexCurrencyCode: fxCurr,
+      exchangeRate: exRate,
     );
   }
 
@@ -850,7 +964,9 @@ class PortfolioProtobufCodec {
     final r = _ProtoReader(bytes);
     String name = 'Watchlist';
     final secs = <String>[];
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -859,10 +975,10 @@ class PortfolioProtobufCodec {
       } else if (field == 2) {
         secs.add(r.readString());
       } else {
-        r.skipField(wire);
+        preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
-    return Watchlist(name: name, securityUuids: secs);
+    return Watchlist(name: name, securityUuids: secs, preservedProtobufFields: preserved);
   }
 
   static InvestmentPlan _decodePlan(Uint8List bytes) {
@@ -872,7 +988,9 @@ class PortfolioProtobufCodec {
     bool autoGen = false;
     int epochDay = _toEpochDay(DateTime.now()), interval = 1, amount = 0, fees = 0, taxes = 0;
     final txs = <String>[];
+    final preserved = <Uint8List>[];
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -902,7 +1020,7 @@ class PortfolioProtobufCodec {
         case 13:
           taxes = r.readVarint();
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     return InvestmentPlan(
@@ -918,6 +1036,7 @@ class PortfolioProtobufCodec {
       feesRaw: fees,
       taxesRaw: taxes,
       transactionUuids: txs,
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -926,8 +1045,10 @@ class PortfolioProtobufCodec {
     String? id, name, source;
     final dims = <String>[];
     final flat = <(String? parentId, Classification cls)>[];
+    final preserved = <Uint8List>[];
 
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -943,7 +1064,7 @@ class PortfolioProtobufCodec {
         case 5:
           flat.add(_decodeClassificationNode(r.readBytes()));
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
 
@@ -962,6 +1083,7 @@ class PortfolioProtobufCodec {
       source: source,
       dimensions: dims,
       root: root ?? Classification(name: name ?? 'Root', weight: 10000),
+      preservedProtobufFields: preserved,
     );
   }
 
@@ -970,8 +1092,10 @@ class PortfolioProtobufCodec {
     String? id, parentId, name, note, color;
     int weight = 0, rank = 0;
     final assigns = <ClassificationAssignment>[];
+    final preserved = <Uint8List>[];
 
     while (!r.isEof) {
+      final fieldStart = r.position;
       final tag = r.readVarint();
       final field = tag >> 3;
       final wire = tag & 0x7;
@@ -994,7 +1118,7 @@ class PortfolioProtobufCodec {
           final a = _decodeAssignment(r.readBytes());
           if (a != null) assigns.add(a);
         default:
-          r.skipField(wire);
+          preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
     return (
@@ -1007,6 +1131,7 @@ class PortfolioProtobufCodec {
         weight: weight,
         rank: rank,
         assignments: assigns,
+        preservedProtobufFields: preserved,
       ),
     );
   }
@@ -1170,11 +1295,20 @@ class _ProtoReader {
       case 0:
         readVarint();
       case 1:
+        if (_pos + 8 > _data.length) {
+          throw const FormatException('Truncated protobuf 64-bit fixed field');
+        }
         _pos += 8;
       case 2:
         final len = readVarint();
+        if (len < 0 || _pos + len > _data.length) {
+          throw const FormatException('Truncated or invalid protobuf length-delimited field');
+        }
         _pos += len;
       case 5:
+        if (_pos + 4 > _data.length) {
+          throw const FormatException('Truncated protobuf 32-bit fixed field');
+        }
         _pos += 4;
       default:
         throw FormatException('Unsupported protobuf wire type $wireType');

@@ -377,47 +377,60 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     PortfolioFileEntry entry, {
     bool? overrideDiscreet,
   }) async {
+    if (!Platform.isAndroid) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final widgetDiscreet = overrideDiscreet ?? (prefs.getBool('app_widget_discreet') ?? false);
-      final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(client);
+      final period = state.period;
+      final customStart = state.customStartDate;
       final now = DateTime.now();
-      final start = PortfolioAnalyticsEngine.resolvePeriodStart(
-        client,
-        state.period,
-        now,
-        customStartDate: state.customStartDate,
-      );
-      final perf = PortfolioAnalyticsEngine.computePerformance(
-        client,
-        startDate: start,
-        endDate: now,
-      );
 
-      // Extract up to 24 sparkline points (TTWROR % curve)
-      final raw = perf.series;
-      final spark = <double>[];
-      if (raw.length >= 2) {
-        final count = raw.length <= 24 ? raw.length : 24;
-        final step = (raw.length - 1) / (count - 1);
-        for (int i = 0; i < count; i++) {
-          spark.add(raw[(i * step).round()].cumulativeTtwror * 100.0);
+      // Offload widget analytics computation to a background isolate so startup
+      // and mutations NEVER double-compute on the UI thread!
+      final widgetData = await Isolate.run(() {
+        final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(client);
+        final start = PortfolioAnalyticsEngine.resolvePeriodStart(
+          client,
+          period,
+          now,
+          customStartDate: customStart,
+        );
+        final perf = PortfolioAnalyticsEngine.computePerformance(
+          client,
+          startDate: start,
+          endDate: now,
+        );
+
+        final raw = perf.series;
+        final spark = <double>[];
+        if (raw.length >= 2) {
+          final count = raw.length <= 24 ? raw.length : 24;
+          final step = (raw.length - 1) / (count - 1);
+          for (int i = 0; i < count; i++) {
+            spark.add(raw[(i * step).round()].cumulativeTtwror * 100.0);
+          }
         }
-      }
+        return (
+          totalWealthBase: stmt.totalWealthBase,
+          baseCurrency: stmt.baseCurrency,
+          dailyRatio: stmt.totalDailyChangeRatio,
+          ttwror: perf.ttwror,
+          spark: spark,
+        );
+      });
 
-      final dailyStr =
-          '24h ${AppFormatters.percent(stmt.totalDailyChangeRatio)}';
+      final dailyStr = '24h ${AppFormatters.percent(widgetData.dailyRatio)}';
       await NativeBridge.updateHomeWidget(
         name: entry.name,
         wealth: widgetDiscreet
-            ? AppFormatters.percent(perf.ttwror)
-            : AppFormatters.currency(stmt.totalWealthBase, currencyCode: stmt.baseCurrency),
+            ? AppFormatters.percent(widgetData.ttwror)
+            : AppFormatters.currency(widgetData.totalWealthBase, currencyCode: widgetData.baseCurrency),
         perf: widgetDiscreet
             ? 'Mode discret • TTWROR'
-            : 'TTWROR ${AppFormatters.percent(perf.ttwror)}',
+            : 'TTWROR ${AppFormatters.percent(widgetData.ttwror)}',
         daily: dailyStr,
         updated: AppFormatters.dateShort(now),
-        sparkline: spark,
+        sparkline: widgetData.spark,
         discreet: widgetDiscreet,
       );
     } catch (_) {}
@@ -668,6 +681,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     double taxes = 0.0,
     String? note,
     PortfolioTransaction? existingTx,
+    bool persist = true,
   }) async {
     final client = state.client;
     if (client == null) return;
@@ -733,7 +747,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     }
 
     portfolio.transactions.add(pTx);
-    await _persistMutation();
+    if (persist) await _persistMutation();
   }
 
   Future<void> addAccountTransaction({
@@ -1015,11 +1029,12 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       fees: fees,
       taxes: plan.taxes,
       note: 'Plan DCA : ${plan.name}',
+      persist: false, // Persist ONCE after linking plan.transactionUuids!
     );
     if (port.transactions.isNotEmpty) {
       plan.transactionUuids.add(port.transactions.last.uuid);
-      await _persistMutation();
     }
+    await _persistMutation();
   }
 
   // ---------------------------------------------------------------------------

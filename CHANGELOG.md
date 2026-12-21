@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.5.0 — Durcissement intégrité Protobuf, Maths FX/TTWROR, Biométrie fail-closed & Isolates
+
+### Intégrité des données (Protobuf & Disque)
+- **Round-trip Protobuf (`PPPBV1`) 100 % sans perte** :
+  - Déduplication et encodage complet des transferts de titres (`portfolioTransfer` avec `otherPortfolio` et `otherUuid`).
+  - Encodage et décodage exact de `TransactionUnit.exchangeRate` (`PDecimalValue` big-endian compatible `client.proto`).
+  - Préservation binaire des champs Desktop inconnus sur **tous** les sous-objets (`Account`, `Portfolio`, `Transaction`, `Taxonomy`, `Classification`, `InvestmentPlan`, `Watchlist`).
+  - Vérification stricte des bornes dans `_ProtoReader.skipField` (protection contre tout `RangeError` sur fichier corrompu).
+- **Écriture disque sérialisée & sans race condition** : file d'écriture par portefeuille + fichiers temporaires `.tmp` à UUID unique + écriture unique (1 seul `.bak`) lors d'un DCA express.
+
+### Exactitude financière & Visibilité
+- **TTWROR exact avec dépôts ET retraits le même jour** : suivi séparé de `dayInflows` (début de journée) et `dayOutflows` (fin de journée), sans effacement silencieux des mouvements extrêmes.
+- **Prise en compte des taux FX embarqués dans les transactions** (`TransactionUnit.forexAmount` / `exchangeRate`) + **bandeau d'avertissement visible** sur l'Accueil dès qu'un taux de change estimé (fallback hors-ligne) est utilisé.
+- **Marqueurs `STOCK_SPLIT` affichés directement sur la courbe de chaque titre**.
+- **Prévisionnel dividendes accéléré** de $O(D \times T)$ à $O(D \log T + T \log T)$ via timeline cumulée pré-indexée.
+
+### Sécurité & Performances
+- **Verrouillage biométrique strictement *fail-closed*** (ne déverrouille plus jamais silencieusement si la biométrie devient indisponible).
+- **Widget Android déporté en `Isolate.run`** (supprime le double recalcul synchrone sur le thread UI).
+- **Fermeture propre du thread natif `bgExecutor`** dans `MainActivity.onDestroy()`.
+
+---
+
 ## v1.4.0 — Audit Correctifs Critiques (Licence 100 % Open Source, Maths TTWROR/Volatilité, Protobuf Lossless, Sécurité & Perfs ×250)
 
 ### Corrections critiques & Compatibilité Desktop
