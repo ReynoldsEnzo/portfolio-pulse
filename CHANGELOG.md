@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.8.1 — Hotfix crash au démarrage Android (R8 / WorkManager RoomDatabase)
+
+- **Correction du crash immédiat au lancement sur Android (`Portfolio Pulse keeps stopping`)** : sous Android Gradle Plugin 9 (mode R8 strict), le constructeur sans argument de `androidx.work.impl.WorkDatabase_Impl` (introduit avec `WorkManager` en `v1.8.0`) était supprimé par R8 avant même l'ouverture de `MainActivity`. Ajout des règles ProGuard/R8 explicites pour `androidx.work.**`, `androidx.room.**`, `androidx.sqlite.**` et `androidx.startup.**` dans `android/app/proguard-rules.pro`.
+
+---
+
 ## v1.8.0 — Production Grade (Analytique Isolate, Découpage complet, i18n FR/EN/DE, WorkManager & Zéro bug)
 
 ### Correctifs critiques
