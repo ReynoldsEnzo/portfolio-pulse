@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:portfolio_pulse/data/update/github_update_service.dart';
 import 'package:portfolio_pulse/domain/engine/portfolio_analytics.dart';
 import 'package:portfolio_pulse/domain/parser/broker_pdf_importer.dart';
 import 'package:portfolio_pulse/domain/parser/demo_portfolio_generator.dart';
@@ -79,6 +80,31 @@ Gesamtbetrag: 21,25 USD
       final fees = PortfolioAnalyticsEngine.computeFeesAndTaxesByYear(client);
       expect(fees.totalFees, greaterThan(0));
       expect(fees.totalTaxes, greaterThan(0));
+    });
+
+    test('GitHubUpdateService compares semver, selects ABI APK, and parses SHA256SUMS', () {
+      expect(GitHubUpdateService.compareVersions('v1.2.0', '1.1.4'), greaterThan(0));
+      expect(GitHubUpdateService.compareVersions('v1.1.4', '1.1.4'), 0);
+      expect(GitHubUpdateService.compareVersions('v1.1.3', '1.1.4'), lessThan(0));
+
+      final assets = [
+        {'name': 'portfolio-pulse-v1.2.0-universal.apk', 'browser_download_url': 'https://x/u.apk'},
+        {'name': 'portfolio-pulse-v1.2.0-arm64-v8a.apk', 'browser_download_url': 'https://x/arm64.apk'},
+        {'name': 'SHA256SUMS.txt', 'browser_download_url': 'https://x/sums.txt'},
+      ];
+      final pickedArm64 = GitHubUpdateService.selectBestApkAsset(assets, 'arm64-v8a');
+      expect(pickedArm64?['name'], 'portfolio-pulse-v1.2.0-arm64-v8a.apk');
+
+      final pickedFallback = GitHubUpdateService.selectBestApkAsset(assets, 'riscv64');
+      expect(pickedFallback?['name'], 'portfolio-pulse-v1.2.0-universal.apk');
+
+      const sumsTxt =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  portfolio-pulse-v1.2.0-arm64-v8a.apk\n';
+      final parsedSums = GitHubUpdateService.parseSha256Sums(sumsTxt);
+      expect(
+        parsedSums['portfolio-pulse-v1.2.0-arm64-v8a.apk'],
+        '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      );
     });
   });
 }

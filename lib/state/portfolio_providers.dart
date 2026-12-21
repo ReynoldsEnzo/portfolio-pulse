@@ -11,6 +11,7 @@ import '../data/quotes/quote_service.dart';
 import '../data/storage/portfolio_storage.dart';
 import '../data/sync/google_drive_sync_service.dart';
 import '../data/sync/webdav_sync_service.dart';
+import '../data/update/github_update_service.dart';
 import '../domain/engine/portfolio_analytics.dart';
 import '../domain/models/portfolio_models.dart';
 import '../domain/parser/portfolio_xml_codec.dart';
@@ -154,6 +155,7 @@ final storageRepositoryProvider = Provider((ref) => PortfolioStorageRepository()
 final liveQuoteServiceProvider = Provider((ref) => LiveQuoteService());
 final driveSyncServiceProvider = Provider((ref) => GoogleDriveSyncService());
 final webDavSyncServiceProvider = Provider((ref) => WebDavSyncService());
+final githubUpdateServiceProvider = Provider((ref) => GitHubUpdateService());
 final biometricLockServiceProvider = Provider((ref) => BiometricLockService());
 final secureVaultProvider = Provider((ref) => SecureVaultService());
 

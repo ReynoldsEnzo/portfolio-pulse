@@ -44,4 +44,21 @@ class NativeBridge {
       });
     } catch (_) {}
   }
+
+  static Future<String> getDeviceAbi() async {
+    if (!Platform.isAndroid) return 'universal';
+    try {
+      final abi = await _channel.invokeMethod<String>('getDeviceAbi');
+      return abi ?? 'arm64-v8a';
+    } catch (_) {
+      return 'arm64-v8a';
+    }
+  }
+
+  static Future<void> installApk(String filePath) async {
+    if (!Platform.isAndroid) {
+      throw UnsupportedError('L\'installation APK directe est disponible sur Android.');
+    }
+    await _channel.invokeMethod('installApk', {'path': filePath});
+  }
 }

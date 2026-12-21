@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.4 — Mises à jour in-app depuis GitHub Releases (vérifiées SHA-256)
+
+### Nouveautés
+- **Bouton « Vérifier les mises à jour » & installation directe** dans **Plus → Paramètres → Mises à jour (GitHub)** :
+  - Vérifie la dernière version sur GitHub Releases et affiche les notes de version.
+  - Sélectionne automatiquement l'APK correspondant à l'architecture du téléphone (`arm64-v8a`, `armeabi-v7a`, `x86_64`, ou `universal`).
+  - **Vérification cryptographique SHA-256 automatique** contre `SHA256SUMS.txt` avant de lancer l'installateur système Android (`FileProvider`).
+
+---
+
 ## v1.1.3 — Correctif critique du graphique de patrimoine (changement d'heure DST)
 
 ### Corrections

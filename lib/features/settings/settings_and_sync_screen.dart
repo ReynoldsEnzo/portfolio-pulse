@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../data/sync/google_drive_sync_service.dart';
+import '../../data/update/github_update_service.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_xml_codec.dart';
 import '../../state/portfolio_providers.dart';
@@ -22,6 +23,11 @@ class SettingsAndSyncScreen extends ConsumerStatefulWidget {
 class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
   String? _driveUserEmail;
   String? _webDavUrl;
+  bool _isCheckingUpdate = false;
+  bool _isDownloadingUpdate = false;
+  double _updateProgress = 0.0;
+  String? _updateStatusText;
+  GitHubReleaseInfo? _latestRelease;
 
   @override
   void initState() {
@@ -49,6 +55,118 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [
+          // 0. GitHub Release Auto-Updater Card
+          Text('Mises à jour (GitHub)', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 8),
+          FintechCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: (_latestRelease?.isUpdateAvailable ?? false)
+                            ? AppColors.gainSoft
+                            : AppColors.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        (_latestRelease?.isUpdateAvailable ?? false)
+                            ? Icons.system_update_rounded
+                            : Icons.verified_rounded,
+                        color: (_latestRelease?.isUpdateAvailable ?? false)
+                            ? AppColors.gain
+                            : AppColors.primaryLight,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Version installée : v${GitHubUpdateService.currentVersion}',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          Text(
+                            _latestRelease == null
+                                ? 'Vérifiez la dernière release sur GitHub'
+                                : _latestRelease!.isUpdateAvailable
+                                    ? 'Nouvelle version disponible : ${_latestRelease!.tagName}'
+                                    : 'Votre application est à jour (${_latestRelease!.tagName})',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (_latestRelease?.isUpdateAvailable == true &&
+                    _latestRelease!.releaseNotes.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: theme.colorScheme.outline),
+                    ),
+                    child: Text(
+                      _latestRelease!.releaseNotes,
+                      maxLines: 5,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+                if (_isDownloadingUpdate) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(
+                    value: _updateProgress > 0 ? _updateProgress : null,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  if (_updateStatusText != null) ...[
+                    const SizedBox(height: 6),
+                    Text(_updateStatusText!, style: theme.textTheme.bodySmall),
+                  ],
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: (_isCheckingUpdate || _isDownloadingUpdate)
+                          ? null
+                          : _checkGitHubUpdate,
+                      icon: _isCheckingUpdate
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Vérifier les mises à jour'),
+                    ),
+                    if (_latestRelease?.isUpdateAvailable == true &&
+                        _latestRelease?.apkDownloadUrl != null)
+                      FilledButton.icon(
+                        onPressed: _isDownloadingUpdate ? null : _installGitHubUpdate,
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: Text('Installer ${_latestRelease!.tagName}'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
           // 1. AES-256 Encryption & Format Card
           Text('Chiffrement AES-256 & Format .portfolio', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
@@ -884,6 +1002,57 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
             nameCtrl.text.trim(),
             currCtrl.text.trim().isEmpty ? 'EUR' : currCtrl.text.trim().toUpperCase(),
           );
+    }
+  }
+
+  Future<void> _checkGitHubUpdate() async {
+    setState(() => _isCheckingUpdate = true);
+    try {
+      final info = await ref.read(githubUpdateServiceProvider).checkForUpdate();
+      if (!mounted) return;
+      setState(() {
+        _latestRelease = info;
+        _isCheckingUpdate = false;
+      });
+      _snack(
+        info.isUpdateAvailable
+            ? 'Nouvelle version disponible : ${info.tagName} !'
+            : 'Déjà à jour (v${GitHubUpdateService.currentVersion}).',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isCheckingUpdate = false);
+      _snack('Erreur vérification mise à jour : $e');
+    }
+  }
+
+  Future<void> _installGitHubUpdate() async {
+    final release = _latestRelease;
+    if (release == null) return;
+    setState(() {
+      _isDownloadingUpdate = true;
+      _updateProgress = 0.0;
+      _updateStatusText = 'Préparation du téléchargement...';
+    });
+    try {
+      await ref.read(githubUpdateServiceProvider).downloadVerifyAndInstall(
+            release,
+            onProgress: (p, status) {
+              if (mounted) {
+                setState(() {
+                  _updateProgress = p;
+                  _updateStatusText = status;
+                });
+              }
+            },
+          );
+      if (mounted) {
+        setState(() => _isDownloadingUpdate = false);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isDownloadingUpdate = false);
+      _snack('$e');
     }
   }
 
