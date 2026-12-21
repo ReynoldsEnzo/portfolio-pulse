@@ -282,6 +282,22 @@ class PortfolioStorageRepository {
     return updated;
   }
 
+  Future<PortfolioFileEntry> renameEntry(
+    PortfolioFileEntry entry,
+    String newName,
+  ) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return entry;
+    final updated = entry.copyWith(name: trimmed);
+    final entries = await listEntries();
+    final idx = entries.indexWhere((e) => e.id == entry.id);
+    if (idx >= 0) {
+      entries[idx] = updated;
+      await saveEntries(entries);
+    }
+    return updated;
+  }
+
   Future<void> deleteEntry(PortfolioFileEntry entry) async {
     final entries = await listEntries();
     entries.removeWhere((e) => e.id == entry.id);

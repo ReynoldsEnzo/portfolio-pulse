@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.2 — Renommage des fichiers `.portfolio`
+
+### Nouveautés
+- **Renommer un fichier `.portfolio`** directement depuis **Plus → Paramètres → Fichiers `.portfolio`** (icône crayon) : met à jour instantanément le nom dans l'app, le widget d'accueil et les exports.
+
+---
+
 ## v1.2.1 — Correctif affichage mobile (onglets Performance & Dividendes)
 
 ### Corrections

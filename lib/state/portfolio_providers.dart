@@ -443,6 +443,19 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     );
   }
 
+  Future<void> renamePortfolioFile(PortfolioFileEntry entry, String newName) async {
+    final updated = await _storage.renameEntry(entry, newName);
+    final entries = await _storage.listEntries();
+    final isActive = state.activeEntry?.id == entry.id;
+    state = state.copyWith(
+      activeEntry: isActive ? updated : state.activeEntry,
+      entries: entries,
+    );
+    if (isActive && state.client != null) {
+      _syncHomeWidget(state.client!, updated);
+    }
+  }
+
   Future<void> deletePortfolioFile(PortfolioFileEntry entry) async {
     await _storage.deleteEntry(entry);
     final remaining = await _storage.listEntries();

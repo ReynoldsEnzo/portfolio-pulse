@@ -36,7 +36,7 @@ class GitHubReleaseInfo {
 /// ABI-matched APK over HTTPS, verifies its SHA-256 checksum against `SHA256SUMS.txt`,
 /// and invokes the native Android package installer.
 class GitHubUpdateService {
-  static const String currentVersion = '1.2.1';
+  static const String currentVersion = '1.2.2';
   static const String repoOwner = 'reynoldsenzobeta-dotcom';
   static const String repoName = 'portfolio-pulse';
 

@@ -418,10 +418,21 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                         '${entry.driveFileId != null ? ' • Drive' : ' • Local'}'
                         '${entry.hasUnsyncedChanges ? ' • Modifié' : ''}',
                       ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                        onPressed: () =>
-                            ref.read(portfolioProvider.notifier).deletePortfolioFile(entry),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Renommer',
+                            icon: const Icon(Icons.edit_outlined, size: 19),
+                            onPressed: () => _renamePortfolioDialog(entry),
+                          ),
+                          IconButton(
+                            tooltip: 'Supprimer',
+                            icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                            onPressed: () =>
+                                ref.read(portfolioProvider.notifier).deletePortfolioFile(entry),
+                          ),
+                        ],
                       ),
                     );
                   }),
@@ -974,6 +985,32 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
       [XFile(entry.localPath)],
       subject: '${entry.name}.portfolio',
     );
+  }
+
+  Future<void> _renamePortfolioDialog(dynamic entry) async {
+    final ctrl = TextEditingController(text: entry.name as String);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Renommer le fichier .portfolio'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Nouveau nom',
+            hintText: 'ex: Mon Portefeuille',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Renommer')),
+        ],
+      ),
+    );
+    if (ok == true && ctrl.text.trim().isNotEmpty) {
+      await ref.read(portfolioProvider.notifier).renamePortfolioFile(entry, ctrl.text.trim());
+      _snack('Renommé en "${ctrl.text.trim()}".');
+    }
   }
 
   Future<void> _createBlankPortfolioDialog() async {
