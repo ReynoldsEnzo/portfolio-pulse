@@ -84,11 +84,15 @@ class GainPill extends StatelessWidget {
 class PeriodSelectorBar extends StatelessWidget {
   final ReportingPeriod selected;
   final ValueChanged<ReportingPeriod> onChanged;
+  final DateTime? customStartDate;
+  final VoidCallback? onPickCustomDate;
 
   const PeriodSelectorBar({
     super.key,
     required this.selected,
     required this.onChanged,
+    this.customStartDate,
+    this.onPickCustomDate,
   });
 
   static const _labels = <(ReportingPeriod, String)>[
@@ -105,43 +109,85 @@ class PeriodSelectorBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isCustom = selected == ReportingPeriod.custom;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: _labels.map((item) {
-          final isSelected = item.$1 == selected;
-          return Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: GestureDetector(
-              onTap: () => onChanged(item.$1),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? AppColors.primary
-                      : theme.colorScheme.surface,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: isSelected
-                        ? AppColors.primary
-                        : theme.colorScheme.outline,
+        children: [
+          if (onPickCustomDate != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: GestureDetector(
+                onTap: onPickCustomDate,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: isCustom ? AppColors.primary : theme.colorScheme.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isCustom ? AppColors.primary : theme.colorScheme.outline,
+                    ),
                   ),
-                ),
-                child: Text(
-                  item.$2,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: isSelected
-                        ? Colors.white
-                        : theme.textTheme.bodySmall?.color,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.calendar_today_rounded,
+                        size: 13,
+                        color: isCustom ? Colors.white : AppColors.primaryLight,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        isCustom && customStartDate != null
+                            ? AppFormatters.dateShort(customStartDate!)
+                            : 'Date',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: isCustom ? Colors.white : theme.textTheme.bodySmall?.color,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          );
-        }).toList(),
+          ..._labels.map((item) {
+            final isSelected = item.$1 == selected;
+            return Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: GestureDetector(
+                onTap: () => onChanged(item.$1),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? AppColors.primary
+                        : theme.colorScheme.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isSelected
+                          ? AppColors.primary
+                          : theme.colorScheme.outline,
+                    ),
+                  ),
+                  child: Text(
+                    item.$2,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isSelected
+                          ? Colors.white
+                          : theme.textTheme.bodySmall?.color,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
       ),
     );
   }

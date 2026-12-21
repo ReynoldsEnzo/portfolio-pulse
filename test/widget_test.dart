@@ -66,6 +66,9 @@ void main() {
     await tester.pumpWidget(wrap(const DashboardScreen()));
     await tester.pump();
     expect(find.text('Patrimoine total'), findsOneWidget);
+    expect(find.textContaining('Depuis le '), findsOneWidget);
+    expect(find.textContaining('Actifs à risque'), findsOneWidget);
+    expect(find.text('TTWROR'), findsOneWidget);
 
     await tester.pumpWidget(wrap(const HoldingsScreen()));
     await tester.pump();

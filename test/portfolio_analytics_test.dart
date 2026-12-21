@@ -175,5 +175,47 @@ void main() {
       expect(perf.endWealth, closeTo(stmt.totalWealthBase, 1e-2));
       expect(perf.netExternalFlows, closeTo(7000.0, 1e-2));
     });
+
+    test('computes 24h change per risk asset and respects custom TTWROR start date', () {
+      final client = PortfolioClient(baseCurrency: 'EUR');
+      final sec = Security(
+        name: 'World ETF',
+        currencyCode: 'EUR',
+        prices: [
+          SecurityPrice.fromDouble(date: DateTime(2026, 1, 1), price: 100.0),
+          SecurityPrice.fromDouble(date: DateTime(2026, 6, 14), price: 120.0),
+          SecurityPrice.fromDouble(date: DateTime(2026, 6, 15), price: 126.0),
+        ],
+      );
+      client.securities.add(sec);
+      final port = Portfolio(name: 'PEA');
+      port.transactions.add(PortfolioTransaction(
+        date: DateTime(2026, 1, 1),
+        currencyCode: 'EUR',
+        amountRaw: PpScale.doubleToAmount(1000.0),
+        sharesRaw: PpScale.doubleToShares(10.0),
+        type: PortfolioTransactionType.deliveryInbound,
+        securityUuid: sec.uuid,
+      ));
+      client.portfolios.add(port);
+
+      final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(
+        client,
+        asOfDate: DateTime(2026, 6, 15),
+      );
+      final pos = stmt.positions.first;
+      // 126 vs 120 = +5% = +60 EUR for 10 shares
+      expect(pos.dailyChangeBase, closeTo(60.0, 1e-2));
+      expect(pos.dailyChangeRatio, closeTo(0.05, 1e-4));
+      expect(pos.totalGainBase, closeTo(260.0, 1e-2));
+
+      final customStart = PortfolioAnalyticsEngine.resolvePeriodStart(
+        client,
+        ReportingPeriod.custom,
+        DateTime(2026, 6, 15),
+        customStartDate: DateTime(2026, 6, 14),
+      );
+      expect(customStart, DateTime(2026, 6, 14));
+    });
   });
 }

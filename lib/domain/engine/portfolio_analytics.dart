@@ -10,13 +10,17 @@ enum ReportingPeriod {
   p3Y,
   p5Y,
   max,
+  custom,
 }
 
 class SecurityPosition {
   final Security security;
   final double shares;
   final double latestPriceNative;
+  final double previousClosePriceNative;
   final double marketValueBase;
+  final double dailyChangeBase;
+  final double dailyChangeRatio;
   final double fifoCostBasisBase;
   final double realizedGainBase;
   final double dividendsBase;
@@ -29,7 +33,10 @@ class SecurityPosition {
     required this.security,
     required this.shares,
     required this.latestPriceNative,
+    this.previousClosePriceNative = 0.0,
     required this.marketValueBase,
+    this.dailyChangeBase = 0.0,
+    this.dailyChangeRatio = 0.0,
     required this.fifoCostBasisBase,
     required this.realizedGainBase,
     required this.dividendsBase,
@@ -44,6 +51,8 @@ class SecurityPosition {
   double get unrealizedGainRatio =>
       fifoCostBasisBase > 1e-6 ? unrealizedGainBase / fifoCostBasisBase : 0.0;
   double get totalGainBase => unrealizedGainBase + realizedGainBase + dividendsBase;
+  double get totalGainRatio =>
+      fifoCostBasisBase > 1e-6 ? totalGainBase / fifoCostBasisBase : 0.0;
 }
 
 class AccountBalanceItem {
@@ -94,6 +103,12 @@ class StatementOfAssets {
   double get totalWealthBase => totalSecuritiesBase + totalCashBase;
   double get unrealizedGainRatio =>
       totalCostBasisBase > 1e-6 ? totalUnrealizedGainBase / totalCostBasisBase : 0.0;
+  double get totalDailyChangeBase =>
+      positions.fold(0.0, (sum, p) => sum + p.dailyChangeBase);
+  double get totalDailyChangeRatio {
+    final prevSecurities = totalSecuritiesBase - totalDailyChangeBase;
+    return prevSecurities > 1e-6 ? totalDailyChangeBase / prevSecurities : 0.0;
+  }
 }
 
 class DailyValuationPoint {
@@ -291,8 +306,9 @@ class PortfolioAnalyticsEngine {
   static DateTime resolvePeriodStart(
     PortfolioClient client,
     ReportingPeriod period,
-    DateTime endDate,
-  ) {
+    DateTime endDate, {
+    DateTime? customStartDate,
+  }) {
     final end = _dayOnly(endDate);
     final first = getFirstActivityDate(client, end);
     DateTime candidate;
@@ -312,6 +328,12 @@ class PortfolioAnalyticsEngine {
       case ReportingPeriod.p5Y:
         candidate = DateTime(end.year - 5, end.month, end.day);
       case ReportingPeriod.max:
+        return first;
+      case ReportingPeriod.custom:
+        if (customStartDate != null) {
+          final d = _dayOnly(customStartDate);
+          return d.isAfter(end) ? end : d;
+        }
         return first;
     }
     return candidate.isBefore(first) ? first : candidate;
@@ -502,6 +524,18 @@ class PortfolioAnalyticsEngine {
         end,
       );
 
+      // Compute 24h / previous trading session change
+      final (prevPriceNative, prevPriceDate) = _previousCloseBefore(sec, end);
+      final prevValueBase = client.convertCurrency(
+        shares * prevPriceNative,
+        sec.currencyCode,
+        client.baseCurrency,
+        prevPriceDate,
+      );
+      final dailyChangeBase = prevPriceNative > 1e-9 ? valueBase - prevValueBase : 0.0;
+      final dailyChangeRatio =
+          prevPriceNative > 1e-9 ? (priceNative - prevPriceNative) / prevPriceNative : 0.0;
+
       totalSecBase += valueBase;
       totalCostBasis += costBasis;
 
@@ -510,7 +544,10 @@ class PortfolioAnalyticsEngine {
           security: sec,
           shares: shares,
           latestPriceNative: priceNative,
+          previousClosePriceNative: prevPriceNative,
           marketValueBase: valueBase,
+          dailyChangeBase: dailyChangeBase,
+          dailyChangeRatio: dailyChangeRatio,
           fifoCostBasisBase: costBasis,
           realizedGainBase: realized,
           dividendsBase: dividendsBySec[sec.uuid] ?? 0.0,
@@ -529,7 +566,10 @@ class PortfolioAnalyticsEngine {
             security: p.security,
             shares: p.shares,
             latestPriceNative: p.latestPriceNative,
+            previousClosePriceNative: p.previousClosePriceNative,
             marketValueBase: p.marketValueBase,
+            dailyChangeBase: p.dailyChangeBase,
+            dailyChangeRatio: p.dailyChangeRatio,
             fifoCostBasisBase: p.fifoCostBasisBase,
             realizedGainBase: p.realizedGainBase,
             dividendsBase: p.dividendsBase,
@@ -1304,6 +1344,38 @@ class PortfolioAnalyticsEngine {
       totalFees: totalFees,
       totalTaxes: totalTaxes,
     );
+  }
+
+  static (double, DateTime) _previousCloseBefore(Security sec, DateTime asOfDate) {
+    final target = _dayOnly(asOfDate);
+    DateTime? latestDate;
+    double latestPrice = sec.getPriceOn(target);
+
+    // Find the date of the latest quote <= target
+    for (int i = sec.prices.length - 1; i >= 0; i--) {
+      final d = _dayOnly(sec.prices[i].date);
+      if (!d.isAfter(target)) {
+        latestDate = d;
+        break;
+      }
+    }
+    if (sec.latest != null) {
+      final ld = _dayOnly(sec.latest!.date);
+      if (!ld.isAfter(target) && (latestDate == null || ld.isAfter(latestDate))) {
+        latestDate = ld;
+      }
+    }
+
+    if (latestDate == null) return (latestPrice, target);
+
+    // Find the most recent historical price strictly before latestDate
+    for (int i = sec.prices.length - 1; i >= 0; i--) {
+      final d = _dayOnly(sec.prices[i].date);
+      if (d.isBefore(latestDate)) {
+        return (sec.prices[i].value, d);
+      }
+    }
+    return (latestPrice, latestDate);
   }
 
   static DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);

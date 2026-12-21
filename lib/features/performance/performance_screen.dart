@@ -82,6 +82,20 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
         children: [
           PeriodSelectorBar(
             selected: pState.period,
+            customStartDate: pState.customStartDate ?? perf.startDate,
+            onPickCustomDate: () async {
+              final now = DateTime.now();
+              final picked = await showDatePicker(
+                context: context,
+                helpText: 'Date de début de la période',
+                initialDate: perf.startDate.isAfter(now) ? now : perf.startDate,
+                firstDate: DateTime(1990),
+                lastDate: now,
+              );
+              if (picked != null) {
+                ref.read(portfolioProvider.notifier).setCustomStartDate(picked);
+              }
+            },
             onChanged: (p) => ref.read(portfolioProvider.notifier).setPeriod(p),
           ),
           const SizedBox(height: 14),

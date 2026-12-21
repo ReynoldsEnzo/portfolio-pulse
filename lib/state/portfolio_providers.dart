@@ -171,6 +171,7 @@ class PortfolioState {
   final PortfolioFileEntry? activeEntry;
   final List<PortfolioFileEntry> entries;
   final ReportingPeriod period;
+  final DateTime? customStartDate;
   final int revision; // incremented on every mutation to trigger derived recomputes
   final String? errorMessage;
 
@@ -182,6 +183,7 @@ class PortfolioState {
     this.activeEntry,
     this.entries = const [],
     this.period = ReportingPeriod.p1Y,
+    this.customStartDate,
     this.revision = 0,
     this.errorMessage,
   });
@@ -194,6 +196,7 @@ class PortfolioState {
     PortfolioFileEntry? activeEntry,
     List<PortfolioFileEntry>? entries,
     ReportingPeriod? period,
+    DateTime? customStartDate,
     int? revision,
     String? errorMessage,
     bool clearError = false,
@@ -206,6 +209,7 @@ class PortfolioState {
       activeEntry: activeEntry ?? this.activeEntry,
       entries: entries ?? this.entries,
       period: period ?? this.period,
+      customStartDate: customStartDate ?? this.customStartDate,
       revision: revision ?? this.revision,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -289,6 +293,13 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
   void setPeriod(ReportingPeriod period) {
     state = state.copyWith(period: period);
+  }
+
+  void setCustomStartDate(DateTime startDate) {
+    state = state.copyWith(
+      period: ReportingPeriod.custom,
+      customStartDate: DateTime(startDate.year, startDate.month, startDate.day),
+    );
   }
 
   Future<void> _persistMutation({bool markUnsynced = true}) async {
@@ -905,7 +916,12 @@ final performanceReportProvider = Provider<PerformanceReport?>((ref) {
   if (st.client == null) return null;
   final _ = st.revision;
   final now = DateTime.now();
-  final start = PortfolioAnalyticsEngine.resolvePeriodStart(st.client!, st.period, now);
+  final start = PortfolioAnalyticsEngine.resolvePeriodStart(
+    st.client!,
+    st.period,
+    now,
+    customStartDate: st.customStartDate,
+  );
   return PortfolioAnalyticsEngine.computePerformance(st.client!, startDate: start, endDate: now);
 });
 

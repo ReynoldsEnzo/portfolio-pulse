@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2.0 — Nouvel onglet Accueil (TTWROR + Actifs à risque 24h/Total + Date précise)
+
+### Nouveautés
+- **Graphe TTWROR (%) en vedette** sur le 1er onglet Accueil (avec bascule optionnelle `TTWROR %` / `Valeur €`).
+- **Date de début personnalisée** : nouveau bouton calendrier (`Date` / `Depuis le JJ/MM/AAAA`) permettant de choisir n'importe quelle date précise de départ du graphe TTWROR (synchronisé aussi avec l'onglet Performance).
+- **Liste complète des actifs à risque (Risk-Based Assets)** directement sous le graphe, avec pour chaque titre :
+  - **Gain sur les dernières 24h** (en € et en %)
+  - **Gain total** (en € et en %)
+  - **Nombre de pièces / parts** + cours unitaire
+  - **Valeur totale** et poids dans le patrimoine + tri rapide (Valeur, 24h, Gain total, Nom).
+
+---
+
 ## v1.1.4 — Mises à jour in-app depuis GitHub Releases (vérifiées SHA-256)
 
 ### Nouveautés
