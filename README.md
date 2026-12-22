@@ -1,73 +1,106 @@
-# Portfolio Pulse — Compagnon Mobile pour Portfolio Performance
+# Portfolio Pulse — Mobile Companion for Portfolio Performance
 
 > [!WARNING]
-> **Avertissement — Application « vibe codée » avec l'IA**
+> **Disclaimer — AI "Vibe-Coded" Software**
 >
-> Cette application a été **entièrement vibe codée à l'aide d'une IA**. Même si elle est conçue pour que tout reste local sur votre appareil (sans serveur tiers), **je ne garantis rien** concernant la sécurité, la confidentialité ou la fiabilité des calculs : on n'est jamais sûr à 100 % avec du code généré par IA.
+> This application was **entirely vibe-coded with AI assistance**. Even though it is designed to run **100% locally on your device** (no third-party backend servers), **no guarantees are made** regarding security, privacy, or financial calculation accuracy — you can never be 100% certain with AI-generated code.
 >
-> **Utilisez-la à vos propres risques**, gardez toujours une sauvegarde séparée de votre fichier `.portfolio` original, et n'hésitez pas à auditer le code source avant d'y charger des données sensibles.
+> **Use at your own risk**, always keep an independent backup of your original `.portfolio` file, and feel free to audit the source code before loading sensitive financial data.
 
-Application mobile **Flutter (Android prioritaire ; UI compatible Linux / iOS sans intégrations natives Android)** open-source (100 % MIT / Apache-2.0) permettant de **lire, analyser et modifier** nativement les fichiers `.portfolio` (XML clair, ZIP, binaire Protobuf `PPPBV1` et chiffrés **AES-256**) du logiciel [Portfolio Performance](https://www.portfolio-performance.info/), avec synchronisation **Google Drive / WebDAV**, **verrouillage par empreinte digitale** et interface Fintech moderne.
+An open-source (MIT / Apache-2.0) **Flutter** mobile companion (Android-first; Linux / iOS UI compatible without Android-specific native integrations) to **read, analyze, and edit** native `.portfolio` files (plain XML, ZIP, binary Protobuf `PPPBV1`, and **AES-256** encrypted) from [Portfolio Performance](https://www.portfolio-performance.info/), featuring **Android SAF**, **WebDAV / Nextcloud**, and **Google Drive** sync, biometric lock, full **English / German / French** localization, and a modern Fintech UI.
 
-## Fonctionnalités clés
+---
 
-- **Compatibilité `.portfolio` 100 % bidirectionnelle (XStream XML & ZIP)** : résolution/régénération exacte des références XPath relatives, échelles entières (`10²` / `10⁸`), `crossEntry`, `units` et préservation lossless des sections desktop (`dashboards`, `settings`, `properties`).
-- **Sécurité & Confidentialité** :
-  - **Verrouillage biométrique (empreinte digitale / Face ID / code appareil)** activable dans les paramètres à l'entrée de l'app et au retour en premier plan.
-  - **Mode discret** en 1 tap pour masquer les montants.
-  - **Backups automatiques `.bak`** (5 versions rotatives) avant chaque écriture.
-- **Analytique financière complète (parité PC)** :
-  - **Tableau de bord** : patrimoine total, graphique interactif patrimoine vs capital investi, périodes `1M` à `Max`.
-  - **État du patrimoine** : positions détaillées, PRU FIFO, plus-values latentes & réalisées, répartition graphique, comptes multi-devises.
-  - **Performance détaillée** : **TTWROR** cumulé & annualisé, **TRI / IRR**, volatilité annualisée, Max Drawdown, courbes comparatives et **Heatmap mensuelle**.
-  - **Dividendes & Revenus** : graphiques mensuels/annuels, rendement sur coût, répartition par titre.
-  - **Taxonomies & Rééquilibrage** : allocation réelle vs cible et montants exacts à acheter/vendre.
-- **Édition complète & Cours en direct** :
-  - CRUD complet pour les transactions (Achats, Ventes, Livraisons, Dividendes, Dépôts, Retraits, Intérêts, Frais, Taxes, Transferts).
-  - Gestion des titres, comptes, portefeuilles, taxonomies, watchlists, plans d'épargne DCA et notes.
-  - Mise à jour en direct des cours via **Yahoo Finance** & **CoinGecko** (+ taux FX et saisie manuelle).
-- **Synchronisation Google Drive sécurisée** : cache hors-ligne, détection de conflits par MD5, import/export local et multi-portefeuilles.
+## Key Features
 
-## Installation de l'APK (Android)
+- **Lossless Bidirectional `.portfolio` Compatibility**
+  - Reads and writes **XML / ZIP** (XStream `ID_REFERENCES` & relative XPath references, exact `10²`/`10⁸` integer scaling, `crossEntry`, `units`, and preserved desktop sections such as dashboards, settings, and properties).
+  - Full **binary Protobuf (`PPPBV1`)** support, both plain and **AES-256** encrypted (fast, compact, recommended format).
+- **Security & Privacy (Local-First)**
+  - **AES-256 encryption** (PBKDF2-HMAC-SHA1, 65,536 iterations) byte-for-byte compatible with Portfolio Performance Desktop — supports both **AES-256 + Protobuf** (recommended) and **AES-256 (XML)**.
+  - **Biometric lock** (fingerprint / Face ID / device credentials) with strict biometric-only option, configurable inactivity auto-lock, and re-authentication required before disabling biometrics or removing encryption.
+  - **Screenshot & app-switcher protection** (`FLAG_SECURE` + background privacy veil) and **1-tap / shake-to-toggle Discreet Mode** (hides amounts while keeping percentages visible).
+  - **Automatic rotating `.bak` snapshots** (last 5 versions) before every write, with 1-tap local restore.
+  - Hardware-backed credential storage (**Android Keystore / iOS Keychain**), `allowBackup="false"`, and `usesCleartextTraffic="false"`.
+- **Full Financial Analytics (Desktop Parity)**
+  - **Dashboard**: Total wealth, interactive **TTWROR %**, **IRR %**, and **Wealth vs. Invested** charts (with 1-finger scrub and 2-finger date-range comparison), period selector (`1M` to `Max` + **persistent 1-tap custom start date**), envelope filter (by portfolio or cash account), and risk-asset breakdown (24h & total gain, shares, unit quote, weight).
+  - **Statement of Assets (FIFO)**: Detailed positions, FIFO average cost basis, unrealized & realized gains, allocation chart, and multi-currency cash accounts.
+  - **Performance & Risk**: Cumulative & annualized **TTWROR**, **IRR** evolution curve, benchmark overlays with **Alpha**, **Monthly Returns Heatmap**, annualized volatility, Max Drawdown, **Sharpe & Sortino ratios**, asset correlation matrix, FX exposure, and cumulative fees & taxes.
+  - **Dividends & Income**: Monthly/yearly charts, **12-month dividend forecast calendar**, and **Yield on Cost (YoC)** per security.
+  - **Taxonomies & Rebalancing**: Actual vs. target allocation, classic buy/sell rebalancing, and **buy-only DCA rebalancing** (for tax-advantaged accounts).
+  - **FIRE & Compound Interest Simulator**: 3-scenario projection pre-filled from your real wealth and monthly savings.
+- **Full Editing, Live Quotes & Automation**
+  - Full CRUD for transactions (Buys, Sells, Deliveries, Dividends, Deposits, Withdrawals, Interest, Fees, Taxes, Refunds, Account Transfers), securities, accounts, portfolios, watchlists, taxonomies, and savings plans (**2-tap Quick DCA**).
+  - **Broker PDF Statement Importer** (Apache PDFBox-Android, 100% open-source): parses order & dividend PDFs from Interactive Brokers, Trade Republic, Degiro, Saxo, Scalable Capital, BoursoBank, Fortuneo, Bourse Direct, and more.
+  - Live quotes via **Yahoo Finance** & **CoinGecko** (+ live FX rates and manual entry).
+  - **Background price alerts & DCA reminders** via Android `WorkManager` (100% local, zero third-party notification servers) + native **Android home-screen sparkline widget**.
+- **Flexible PC ↔ Mobile Sync**
+  - **Android Storage Access Framework (SAF)** *(no OAuth required)*: open and edit your `.portfolio` file directly in-place through Syncthing, Nextcloud Files, Proton Drive, OneDrive, or Google Drive with SHA-256 conflict detection.
+  - **WebDAV / Nextcloud / kDrive**: HTTPS-only sync with HTTP `412` ETag conflict detection and anti-SSRF redirect blocking.
+  - **Google Drive**: offline cache, auto-sync on launch, MD5 conflict detection, and multi-portfolio support.
+- **Multilingual**: Complete **English**, **German**, and **French** UI (`Auto` follows your device language).
 
-Téléchargez `portfolio-pulse-universal.apk` (ou `portfolio-pulse-arm64-v8a.apk` pour la plupart des téléphones Android récents) depuis la section **Releases** de GitHub, puis installez-le sur votre téléphone Android.
+---
 
-## Développement & Build local
+## Install on Android
+
+Download the latest APK from [**GitHub Releases**](https://github.com/ReynoldsEnzo/portfolio-pulse/releases/latest):
+- **`portfolio-pulse-vX.Y.Z-arm64-v8a.apk`** — recommended for almost all modern Android phones (smallest download).
+- **`portfolio-pulse-vX.Y.Z-universal.apk`** — works on any Android ABI.
+
+All release APKs include `SHA256SUMS.txt`, verified automatically (fail-closed) by the built-in GitHub updater in **Settings → Updates (GitHub)**.
+
+---
+
+## Local Development & Build
 
 ```bash
-export PATH="$HOME/development/flutter/bin:$PATH"
-export JAVA_HOME="$HOME/development/jdk-21"
-export ANDROID_HOME="$HOME/Android/Sdk"
-
 flutter pub get
+flutter gen-l10n
 flutter analyze
 flutter test
 
-# Compiler l'APK Android Release
-flutter build apk --release
+# Build release Android APK (obfuscated)
+flutter build apk --release \
+  --dart-define=GITHUB_REPO_OWNER=ReynoldsEnzo \
+  --obfuscate --split-debug-info=build/app/outputs/symbols
 
-# Ou tester sur Linux Desktop
+# Optional FOSS / F-Droid build (strips Google Drive, in-app updater & REQUEST_INSTALL_PACKAGES)
+flutter build apk --release -Pfoss=true \
+  --dart-define=FOSS_BUILD=true \
+  --obfuscate --split-debug-info=build/app/outputs/symbols
+
+# Run on Linux desktop
 flutter run -d linux
 ```
 
-## Publier une Release GitHub
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, [SECURITY.md](SECURITY.md) for the security model, and [docs/GOOGLE_DRIVE_SETUP.md](docs/GOOGLE_DRIVE_SETUP.md) if you want to configure your own free Google Cloud OAuth Client ID for Google Drive sync.
 
-Le workflow GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) compile automatiquement les APKs et publie la **GitHub Release** dès qu'un tag `v*` est poussé :
+---
+
+## Automated GitHub Releases
+
+The [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow automatically runs `flutter analyze`, `flutter test`, builds obfuscated universal + split-per-ABI APKs with `SHA256SUMS.txt`, and publishes a GitHub Release whenever a `v*` tag is pushed:
 
 ```bash
-git remote add origin https://github.com/ReynoldsEnzo/portfolio-pulse.git
-git push -u origin main
-git push origin v1.6.0
+git push origin main
+git push origin v1.10.1
 ```
 
-> **Signature de production (optionnel)** : pour signer les releases CI avec votre propre keystore, ajoutez les secrets GitHub `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` et `ANDROID_KEY_ALIAS`. Sans ces secrets, le workflow génère tout de même des APKs installables.
+> **Release Signing Keystore (Required for CI tags)**: Configure the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, and `ANDROID_KEY_ALIAS` (you can generate a keystore with [`scripts/generate_release_keystore.sh`](scripts/generate_release_keystore.sh)). CI intentionally fails on `v*` tags if the release keystore is missing to avoid shipping debug-signed updates.
 
-Voir [docs/GOOGLE_DRIVE_SETUP.md](docs/GOOGLE_DRIVE_SETUP.md) pour configurer gratuitement votre Client ID OAuth Google Drive.
+---
 
-## Soutenir le projet (Dons)
+## Support the Project (Donations)
 
-Si cette application open-source vous est utile :
+If you find this free, ad-free, open-source app useful:
 
-- **Bitcoin (BTC)** : `bc1qtxk6pn6qwtlek0uzqqlud82hljua7g5kek3cax`
-- **Ethereum (ETH)** : `0x1920Ed0CB04A810A042414299045296122af4d8F`
-- **Monero (XMR)** : `85aufVs1qm9Lq9xnvJDByxYoNT7Kin9TN4xmE66A58aMPPfmeKD9cAxSECwnYnHgk25jGCnBrdEDYBjBcJxgnzrkMb29HSc`
+- **Bitcoin (BTC)**: `bc1qtxk6pn6qwtlek0uzqqlud82hljua7g5kek3cax`
+- **Ethereum (ETH)**: `0x1920Ed0CB04A810A042414299045296122af4d8F`
+- **Monero (XMR)**: `85aufVs1qm9Lq9xnvJDByxYoNT7Kin9TN4xmE66A58aMPPfmeKD9cAxSECwnYnHgk25jGCnBrdEDYBjBcJxgnzrkMb29HSc`
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE). All dependencies are 100% open-source (MIT / BSD / Apache-2.0).
