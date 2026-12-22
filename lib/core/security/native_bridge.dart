@@ -166,12 +166,14 @@ class NativeBridge {
   static Future<void> scheduleBackgroundAlerts({
     required String alertsJson,
     required String dcaJson,
+    String lang = '',
   }) async {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('scheduleBackgroundAlerts', {
         'alertsJson': alertsJson,
         'dcaJson': dcaJson,
+        'lang': lang,
       });
     } catch (e) {
       AppLogger.warn('NativeBridge', 'scheduleBackgroundAlerts failed', e);

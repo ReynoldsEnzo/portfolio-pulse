@@ -104,5 +104,19 @@
   "overwriteWithMobile": "Écraser avec mobile",
   "holdingsTitle": "État du patrimoine",
   "volatility": "Volatilité",
-  "maxDrawdown": "Drawdown max"
+  "maxDrawdown": "Drawdown max",
+  "biometricLockedSubtitle": "Accès verrouillé par empreinte digitale",
+  "unlock": "Déverrouiller",
+  "verifying": "Vérification...",
+  "newSecurity": "Nouveau titre",
+  "securityNotFound": "Titre introuvable",
+  "accountsTabTitle": "Comptes, Plans & Listes",
+  "pdfImportAppBar": "Import relevé PDF",
+  "riskAppBar": "Risques, Devises & Frais",
+  "alertsAppBar": "Alertes & Rappels locaux",
+  "supportAppBar": "Soutenir le projet",
+  "buyLabel": "Achat",
+  "sellLabel": "Vente",
+  "depositLabel": "Dépôt",
+  "withdrawalLabel": "Retrait"
 }

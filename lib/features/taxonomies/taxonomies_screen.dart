@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -37,6 +38,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final taxonomies = client.taxonomies;
 
     if (_selectedIdx >= taxonomies.length) _selectedIdx = 0;
@@ -47,7 +49,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Taxonomies & Rééquilibrage'),
+        title: Text('${l10n?.taxonomies ?? 'Taxonomies'} & ${l10n?.rebalancing ?? 'Rééquilibrage'}'),
         actions: [
           IconButton(
             tooltip: 'Nouvelle taxonomie',

@@ -145,6 +145,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         revision: state.revision + 1,
       );
       unawaited(_syncHomeWidget(decoded.client, refreshedSelected));
+      unawaited(BackgroundAlertsScheduler.syncForClient(decoded.client));
       unawaited(_maybeAutoSyncDriveOnLaunch(refreshedSelected));
     } catch (e) {
       AppLogger.error('PortfolioController', 'initialize failed', e);
@@ -376,6 +377,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       (curr) => curr.copyWith(
         webdavHref: href,
         webdavEtag: etag,
+        clearWebdavEtag: etag == null,
         hasUnsyncedChanges: false,
       ),
     );

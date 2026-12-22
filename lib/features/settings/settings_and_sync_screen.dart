@@ -23,6 +23,8 @@ part 'widgets/settings_dialogs.dart';
 part 'widgets/settings_sync_actions.dart';
 
 class SettingsAndSyncScreen extends ConsumerStatefulWidget {
+  static const bool isFossBuild = bool.fromEnvironment('FOSS_BUILD', defaultValue: false);
+
   const SettingsAndSyncScreen({super.key});
 
   @override
@@ -80,8 +82,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [
-          // 0. GitHub Release Auto-Updater Card
-          Text(l10n?.updatesGithubSection ?? 'Mises à jour (GitHub)', style: theme.textTheme.titleLarge),
+          // 0. GitHub Release Auto-Updater Card (hidden in F-Droid / FOSS builds)
+          if (!SettingsAndSyncScreen.isFossBuild) ...[
+            Text(l10n?.updatesGithubSection ?? 'Mises à jour (GitHub)', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
@@ -175,7 +178,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Vérifier les mises à jour'),
+                      label: Text(l10n?.checkForUpdates ?? 'Vérifier les mises à jour'),
                     ),
                     if (_latestRelease?.isUpdateAvailable == true &&
                         _latestRelease?.apkDownloadUrl != null)
@@ -189,8 +192,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 20),
+          ],
 
           // 1. AES-256 Encryption & Format Card
           Text('Chiffrement AES-256 & Format .portfolio', style: theme.textTheme.titleLarge),
@@ -257,6 +260,29 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                     if (activeEntry?.format.isEncrypted ?? false)
                       TextButton(
                         onPressed: () async {
+                          final bio = ref.read(biometricLockServiceProvider);
+                          if (bio.isPlatformSupported && await bio.isBiometricAvailable()) {
+                            final ok = await bio.authenticate(
+                              reason: 'Confirmez votre identité pour retirer le chiffrement AES-256',
+                            );
+                            if (!ok) {
+                              _snack('Vérification annulée : chiffrement conservé.');
+                              return;
+                            }
+                          } else if (activeEntry != null) {
+                            final stored = await ref
+                                .read(secureVaultProvider)
+                                .readPortfolioPassword(activeEntry.id);
+                            if (stored != null && stored.isNotEmpty) {
+                              final entered = await _askPasswordDialog(
+                                title: 'Confirmer le mot de passe AES-256 actuel',
+                              );
+                              if (entered == null || entered != stored) {
+                                _snack('Mot de passe incorrect : chiffrement conservé.');
+                                return;
+                              }
+                            }
+                          }
                           await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
                                 targetFormat: PortfolioFileFormat.zip,
                               );
@@ -272,8 +298,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
 
           const SizedBox(height: 20),
 
-          // 2. Google Drive Sync Card
-          Text('Synchronisation Google Drive', style: theme.textTheme.titleLarge),
+          // 2. Google Drive Sync Card (hidden in FOSS / F-Droid builds)
+          if (!SettingsAndSyncScreen.isFossBuild) ...[
+          Text(l10n?.syncGoogleDrive ?? 'Synchronisation Google Drive', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
@@ -364,8 +391,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
               ],
             ),
           ),
-
           const SizedBox(height: 16),
+          ],
 
           // 3. WebDAV / Nextcloud / kDrive Sync Card (Zero-Google alternative)
           Text('Synchronisation WebDAV / Nextcloud', style: theme.textTheme.titleLarge),

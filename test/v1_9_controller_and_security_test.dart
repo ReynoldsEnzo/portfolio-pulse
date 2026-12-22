@@ -1,0 +1,250 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:portfolio_pulse/core/logging/app_logger.dart';
+import 'package:portfolio_pulse/data/quotes/quote_service.dart';
+import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
+import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
+import 'package:portfolio_pulse/data/sync/webdav_sync_service.dart';
+import 'package:portfolio_pulse/domain/engine/portfolio_analytics.dart';
+import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
+import 'package:portfolio_pulse/domain/parser/demo_portfolio_generator.dart';
+import 'package:portfolio_pulse/domain/parser/portfolio_xml_codec.dart';
+import 'package:portfolio_pulse/state/portfolio_providers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('v1.9.0 End-to-End Controller, Analytics Isolate & Security Suite', () {
+    test('AsyncAnalyticsNotifier dispatches strictly 1 Isolate per mutation, clears state on portfolio switch & reuses statement on period change', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('pp_ctrl_analytics_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final repo = PortfolioStorageRepository(baseDirOverride: tempDir);
+      final demoA = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      final bytesA = PortfolioXmlCodec.encodeBytes(demoA, format: PortfolioFileFormat.zip);
+      final (entryA, _) = await repo.importBytes(displayName: 'Portfolio A', bytes: bytesA);
+
+      final blankB = PortfolioClient(
+        baseCurrency: 'EUR',
+        accounts: [Account(name: 'Cash B', currencyCode: 'EUR')],
+        portfolios: [Portfolio(name: 'Port B')],
+      );
+      final bytesB = PortfolioXmlCodec.encodeBytes(blankB, format: PortfolioFileFormat.zip);
+      final (entryB, _) = await repo.importBytes(displayName: 'Portfolio B', bytes: bytesB);
+
+      final container = ProviderContainer(
+        overrides: [
+          storageRepositoryProvider.overrideWithValue(repo),
+          useIsolateAnalyticsProvider.overrideWithValue(true),
+          portfolioProvider.overrideWith((ref) {
+            return PortfolioController(
+              repo,
+              LiveQuoteService(),
+              GoogleDriveSyncService(),
+              autoInit: false,
+            );
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Keep analyticsBundleProvider alive
+      final sub = container.listen(analyticsBundleProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      final ctrl = container.read(portfolioProvider.notifier);
+      final analyticsNotifier = container.read(analyticsBundleProvider.notifier);
+
+      // 1. Load Portfolio A -> strictly 1 Isolate launch
+      await ctrl.switchPortfolio(entryA);
+      final countAfterLoadA = analyticsNotifier.isolateLaunchCount;
+      expect(countAfterLoadA, 1);
+
+      for (int i = 0; i < 60 && container.read(isComputingAnalyticsProvider); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final stmtA = container.read(statementOfAssetsProvider);
+      expect(stmtA, isNotNull);
+      expect(stmtA!.totalWealthBase, greaterThan(0));
+
+      // 2. Period-only change -> launches 1 Isolate AND reuses StatementOfAssets
+      ctrl.setPeriod(ReportingPeriod.p3M);
+      expect(analyticsNotifier.isolateLaunchCount, countAfterLoadA + 1);
+      for (int i = 0; i < 60 && container.read(isComputingAnalyticsProvider); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(identical(container.read(statementOfAssetsProvider), stmtA), isTrue);
+
+      // 3. Switch to Portfolio B -> MUST immediately clear Portfolio A's statement (no cross-portfolio flash!)
+      await ctrl.switchPortfolio(entryB);
+      final stateDuringSwitch = container.read(analyticsBundleProvider);
+      if (stateDuringSwitch.isComputing) {
+        expect(stateDuringSwitch.statement, isNull);
+        expect(stateDuringSwitch.performance, isNull);
+      }
+      for (int i = 0; i < 60 && container.read(isComputingAnalyticsProvider); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final stmtB = container.read(statementOfAssetsProvider);
+      expect(stmtB, isNotNull);
+      expect(stmtB!.totalWealthBase, closeTo(0.0, 1e-6));
+    });
+
+    test('PortfolioController CRUD & cross-portfolio edit persists cleanly without duplicates', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('pp_ctrl_crud_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final repo = PortfolioStorageRepository(baseDirOverride: tempDir);
+      final sec = Security(uuid: 'sec-cw8', name: 'Amundi MSCI World', currencyCode: 'USD');
+      final acc = Account(uuid: 'acc-1', name: 'PEA Cash', currencyCode: 'EUR');
+      final port1 = Portfolio(uuid: 'port-1', name: 'PEA', referenceAccountUuid: acc.uuid);
+      final port2 = Portfolio(uuid: 'port-2', name: 'CTO', referenceAccountUuid: acc.uuid);
+      final client = PortfolioClient(
+        baseCurrency: 'EUR',
+        securities: [sec],
+        accounts: [acc],
+        portfolios: [port1, port2],
+      );
+      final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
+      final (entry, _) = await repo.importBytes(displayName: 'Multi-Env', bytes: bytes);
+
+      final ctrl = PortfolioController(
+        repo,
+        LiveQuoteService(),
+        GoogleDriveSyncService(),
+        autoInit: false,
+      );
+      addTearDown(ctrl.dispose);
+
+      await ctrl.switchPortfolio(entry);
+      final liveClient = ctrl.debugStateClient!;
+      final livePort1 = liveClient.findPortfolioByUuid('port-1')!;
+      final livePort2 = liveClient.findPortfolioByUuid('port-2')!;
+      final liveAcc = liveClient.findAccountByUuid('acc-1')!;
+      final liveSec = liveClient.findSecurityByUuid('sec-cw8')!;
+
+      // Insert buy transaction with GROSS_VALUE forex unit & source
+      await ctrl.addBuyOrSell(
+        portfolio: livePort1,
+        account: liveAcc,
+        security: liveSec,
+        date: DateTime(2026, 2, 10),
+        type: PortfolioTransactionType.buy,
+        shares: 2.0,
+        totalAmount: 1000.0,
+        currencyCode: 'EUR',
+        fees: 2.0,
+        note: 'Initial order',
+      );
+      final origTx = livePort1.transactions.single;
+      origTx.source = 'desktop-import.pdf';
+      origTx.units.add(
+        TransactionUnit(
+          type: TransactionUnitType.grossValue,
+          currencyCode: 'EUR',
+          amountRaw: PpScale.doubleToAmount(998.0),
+          forexCurrencyCode: 'USD',
+          forexAmountRaw: PpScale.doubleToAmount(1080.0),
+          exchangeRate: 998.0 / 1080.0,
+        ),
+      );
+
+      // Edit & move transaction from port1 -> port2
+      await ctrl.addBuyOrSell(
+        portfolio: livePort2,
+        originalPortfolio: livePort1,
+        account: liveAcc,
+        security: liveSec,
+        date: DateTime(2026, 2, 10),
+        type: PortfolioTransactionType.buy,
+        shares: 2.0,
+        totalAmount: 1000.0,
+        currencyCode: 'EUR',
+        fees: 2.0,
+        note: 'Moved to CTO',
+        existingTx: origTx,
+      );
+
+      // Reload from disk and verify zero duplication & preserved metadata
+      final reloaded = await repo.loadFromEntry(entry);
+      expect(reloaded.client.findPortfolioByUuid('port-1')!.transactions, isEmpty);
+      final movedTxs = reloaded.client.findPortfolioByUuid('port-2')!.transactions;
+      expect(movedTxs, hasLength(1));
+      expect(movedTxs.single.note, 'Moved to CTO');
+      expect(movedTxs.single.source, 'desktop-import.pdf');
+      expect(
+        movedTxs.single.units.any((u) => u.type == TransactionUnitType.grossValue),
+        isTrue,
+      );
+    });
+
+    test('WebDavSyncService fetches fresh ETag via HEAD when PUT returns 204 without ETag', () async {
+      final methods = <String>[];
+      final mockClient = MockClient.streaming((req, _) async {
+        methods.add(req.method);
+        if (req.method == 'PUT') {
+          return http.StreamedResponse(const Stream.empty(), 204); // no ETag header!
+        }
+        if (req.method == 'HEAD') {
+          return http.StreamedResponse(
+            const Stream.empty(),
+            200,
+            headers: {'etag': '"fresh-etag-after-head"'},
+          );
+        }
+        return http.StreamedResponse(const Stream.empty(), 404);
+      });
+
+      final svc = WebDavSyncService(httpClient: mockClient);
+      addTearDown(svc.close);
+
+      final etag = await svc.uploadFile(
+        baseUrl: 'https://nas.example.com/dav/',
+        fileName: 'mon_portfolio.portfolio',
+        bytes: Uint8List.fromList([1, 2, 3]),
+        username: 'user',
+        password: 'secret',
+        expectedEtag: '"old-etag"',
+      );
+
+      expect(methods, ['PUT', 'HEAD']);
+      expect(etag, '"fresh-etag-after-head"');
+    });
+
+    test('AppLogger.exportAnonymizedText scrubs URLs, emails, paths, auth headers & ISINs', () {
+      AppLogger.clear();
+      AppLogger.error(
+        'WebDAV',
+        'Failed https://nextcloud.myserver.fr/dav/test.portfolio for alice@example.org '
+            'at /data/user/0/com.portfoliopulse/files/pp.portfolio '
+            'Authorization: Basic dXNlcjpwYXNz ISIN FR0010315770',
+      );
+      final out = AppLogger.exportAnonymizedText();
+      expect(out, isNot(contains('nextcloud.myserver.fr')));
+      expect(out, isNot(contains('alice@example.org')));
+      expect(out, isNot(contains('/data/user/0/')));
+      expect(out, isNot(contains('dXNlcjpwYXNz')));
+      expect(out, isNot(contains('FR0010315770')));
+      expect(out, contains('[URL_REDACTED]'));
+      expect(out, contains('[EMAIL_REDACTED]'));
+      expect(out, contains('[PATH_REDACTED]'));
+      expect(out, contains('Authorization: [REDACTED]'));
+      expect(out, contains('[ISIN_REDACTED]'));
+      AppLogger.clear();
+    });
+  });
+}
+
+extension on PortfolioController {
+  // ignore: invalid_use_of_protected_member
+  PortfolioClient? get debugStateClient => state.client;
+}

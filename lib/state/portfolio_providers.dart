@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/formatting/formatters.dart';
 import '../core/logging/app_logger.dart';
+import '../core/security/background_alerts_scheduler.dart';
 import '../core/security/biometric_lock_service.dart';
 import '../core/security/native_bridge.dart';
 import '../core/security/secure_vault_service.dart';

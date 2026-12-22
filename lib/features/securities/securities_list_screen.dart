@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../state/portfolio_providers.dart';
 import 'security_detail_screen.dart';
@@ -31,23 +32,25 @@ class _SecuritiesListScreenState extends ConsumerState<SecuritiesListScreen> {
           (s.isin?.toLowerCase().contains(q) ?? false);
     }).toList();
 
+    final l10n = AppLocalizations.of(context);
+
     return Scaffold(
       appBar: AppBar(
-        title: Text('Tous les titres (${secs.length})'),
+        title: Text('${l10n?.allSecuritiesTitle ?? 'Tous les titres'} (${secs.length})'),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => showSecurityEditorDialog(context, ref),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Nouveau titre'),
+        label: Text(l10n?.newSecurity ?? 'Nouveau titre'),
       ),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             child: TextField(
-              decoration: const InputDecoration(
-                hintText: 'Rechercher un titre, ISIN, ticker...',
-                prefixIcon: Icon(Icons.search_rounded, size: 20),
+              decoration: InputDecoration(
+                hintText: l10n?.search ?? 'Rechercher un titre, ISIN, ticker...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
               ),
               onChanged: (v) => setState(() => _query = v.trim()),
             ),

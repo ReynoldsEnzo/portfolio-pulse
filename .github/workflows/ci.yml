@@ -40,4 +40,4 @@ jobs:
       - name: Verify Protobuf LocalDateTime & Instant west of UTC
         env:
           TZ: America/New_York
-        run: flutter test test/v1_7_hardening_test.dart test/v1_8_integration_test.dart
+        run: flutter test test/v1_7_hardening_test.dart test/v1_8_integration_test.dart test/v1_9_controller_and_security_test.dart

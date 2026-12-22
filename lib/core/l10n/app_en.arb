@@ -104,5 +104,19 @@
   "overwriteWithMobile": "Overwrite with Mobile",
   "holdingsTitle": "Statement of Assets",
   "volatility": "Volatility",
-  "maxDrawdown": "Max Drawdown"
+  "maxDrawdown": "Max Drawdown",
+  "biometricLockedSubtitle": "Locked with biometric authentication",
+  "unlock": "Unlock",
+  "verifying": "Verifying...",
+  "newSecurity": "New Security",
+  "securityNotFound": "Security not found",
+  "accountsTabTitle": "Accounts, Plans & Lists",
+  "pdfImportAppBar": "Import PDF Statement",
+  "riskAppBar": "Risk, Currencies & Fees",
+  "alertsAppBar": "Local Alerts & Reminders",
+  "supportAppBar": "Support the Project",
+  "buyLabel": "Buy",
+  "sellLabel": "Sell",
+  "depositLabel": "Deposit",
+  "withdrawalLabel": "Withdrawal"
 }

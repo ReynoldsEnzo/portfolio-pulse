@@ -3,7 +3,9 @@ package com.portfoliopulse.portfolio_pulse
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -17,6 +19,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -25,9 +28,10 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Battery-friendly periodic WorkManager worker (every 6 hours, Wi-Fi/connected & battery not low)
- * that checks user-configured price alerts (Yahoo Finance / CoinGecko over HTTPS) and due DCA
- * reminders even when Portfolio Pulse is closed. 100% local & private — zero backend servers.
+ * Battery-friendly periodic WorkManager worker (every 6 hours, connected & battery not low)
+ * that checks user-configured price alerts (Yahoo Finance + batched CoinGecko over HTTPS)
+ * and dynamically recurring DCA reminders even when Portfolio Pulse is closed.
+ * 100% local & private — zero backend servers.
  */
 class PortfolioPulseBackgroundWorker(
     context: Context,
@@ -38,15 +42,22 @@ class PortfolioPulseBackgroundWorker(
         const val PREFS_NAME = "portfolio_pulse_bg_alerts_prefs"
         const val KEY_ALERTS_JSON = "bg_price_alerts_json"
         const val KEY_DCA_JSON = "bg_dca_reminders_json"
+        const val KEY_LANG = "bg_alerts_lang"
         private const val WORK_NAME = "portfolio_pulse_bg_alerts_v1"
         private const val NOTIF_CHANNEL_ID = "portfolio_pulse_alerts"
         private const val COOLDOWN_MS = 12L * 60L * 60L * 1000L
 
-        fun scheduleOrCancel(context: Context, alertsJson: String, dcaJson: String) {
+        fun scheduleOrCancel(
+            context: Context,
+            alertsJson: String,
+            dcaJson: String,
+            lang: String = ""
+        ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit()
                 .putString(KEY_ALERTS_JSON, alertsJson)
                 .putString(KEY_DCA_JSON, dcaJson)
+                .putString(KEY_LANG, lang)
                 .apply()
 
             val hasWork = try {
@@ -84,101 +95,211 @@ class PortfolioPulseBackgroundWorker(
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val alertsRaw = prefs.getString(KEY_ALERTS_JSON, "[]") ?: "[]"
         val dcaRaw = prefs.getString(KEY_DCA_JSON, "[]") ?: "[]"
+        val configuredLang = prefs.getString(KEY_LANG, "") ?: ""
+        val lang = (if (configuredLang.isNotEmpty()) configuredLang else Locale.getDefault().language)
+            .lowercase(Locale.US)
         val nowMs = System.currentTimeMillis()
+        var hadTransientNetworkError = false
 
-        // 1. Check due DCA reminders
+        // 1. Dynamically compute & check recurring DCA reminders (works month after month!)
         try {
             val dcaList = JSONArray(dcaRaw)
-            val cal = Calendar.getInstance()
-            val todayKey = String.format(
-                Locale.US,
-                "%04d-%02d-%02d",
-                cal.get(Calendar.YEAR),
-                cal.get(Calendar.MONTH) + 1,
-                cal.get(Calendar.DAY_OF_MONTH)
-            )
+            val today = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val todayKey = formatIsoDate(today)
+
             for (i in 0 until dcaList.length()) {
                 val item = dcaList.optJSONObject(i) ?: continue
                 val name = item.optString("name", "")
-                val nextDate = item.optString("nextDate", "")
+                val startDateStr = item.optString("startDate", "")
+                val intervalMonths = item.optInt("intervalMonths", 1).coerceAtLeast(1)
+                val fallbackNext = item.optString("nextDate", "")
                 val amountLabel = item.optString("amountLabel", "")
-                if (name.isEmpty() || nextDate.isEmpty()) continue
-                if (nextDate <= todayKey) {
-                    val cooldownKey = "notified_dca_${name}_$nextDate"
+                if (name.isEmpty()) continue
+
+                val dueDateKey = if (startDateStr.length >= 10) {
+                    computeDueDcaDateOnOrBeforeToday(startDateStr, intervalMonths, today)
+                } else if (fallbackNext.isNotEmpty() && fallbackNext <= todayKey) {
+                    fallbackNext
+                } else {
+                    null
+                }
+
+                if (dueDateKey != null && dueDateKey == todayKey) {
+                    val cooldownKey = "notified_dca_${name}_$dueDateKey"
                     if (!prefs.getBoolean(cooldownKey, false)) {
-                        postNotification(
-                            id = 3000 + i,
-                            title = "Rappel DCA : $name",
-                            body = "Échéance prévue ($nextDate) • $amountLabel"
-                        )
+                        val (title, body) = when (lang) {
+                            "en" -> "DCA Reminder: $name" to "Scheduled today ($dueDateKey) • $amountLabel"
+                            "de" -> "Sparplan-Erinnerung: $name" to "Heute fällig ($dueDateKey) • $amountLabel"
+                            else -> "Rappel DCA : $name" to "Échéance prévue ($dueDateKey) • $amountLabel"
+                        }
+                        postNotification(id = 3000 + (i % 500), title = title, body = body)
                         prefs.edit().putBoolean(cooldownKey, true).apply()
                     }
                 }
             }
         } catch (_: Exception) {
-            // Keep going with price alerts
+            // Continue checking price alerts
         }
 
-        // 2. Check price alerts over HTTPS
+        // 2. Check price alerts over HTTPS (batched CoinGecko + Yahoo Finance)
         try {
             val alerts = JSONArray(alertsRaw)
+            val pendingAlerts = mutableListOf<JSONObject>()
+            val cgIdsByCurrency = mutableMapOf<String, MutableSet<String>>()
+
             for (i in 0 until alerts.length()) {
                 val a = alerts.optJSONObject(i) ?: continue
                 val id = a.optString("id", i.toString())
+                val ticker = a.optString("ticker", "")
+                val targetPrice = a.optDouble("targetPrice", 0.0)
+                if (ticker.isEmpty() || targetPrice <= 0.0) continue
+
+                val lastNotified = prefs.getLong("notified_alert_$id", 0L)
+                if (nowMs - lastNotified < COOLDOWN_MS) continue
+
+                pendingAlerts.add(a)
+                val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
+                if (feed == "COINGECKO") {
+                    val vs = a.optString("currency", "EUR").lowercase(Locale.US)
+                    cgIdsByCurrency.getOrPut(vs) { mutableSetOf() }.add(ticker.lowercase(Locale.US))
+                }
+            }
+
+            // Batch CoinGecko quotes: 1 HTTP request per currency (avoids HTTP 429 rate-limits)
+            val cgPrices = mutableMapOf<String, Double>()
+            for ((vsCurrency, ids) in cgIdsByCurrency) {
+                try {
+                    val fetched = fetchCoinGeckoBatch(ids.toList(), vsCurrency)
+                    for ((coinId, p) in fetched) {
+                        cgPrices["$coinId:$vsCurrency"] = p
+                    }
+                } catch (_: IOException) {
+                    hadTransientNetworkError = true
+                }
+            }
+
+            // Evaluate every pending alert
+            pendingAlerts.forEachIndexed { idx, a ->
+                val id = a.optString("id", idx.toString())
                 val name = a.optString("name", "Titre")
                 val ticker = a.optString("ticker", "")
                 val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
                 val currency = a.optString("currency", "EUR")
                 val targetPrice = a.optDouble("targetPrice", 0.0)
                 val triggerAbove = a.optBoolean("triggerAbove", true)
-                if (ticker.isEmpty() || targetPrice <= 0.0) continue
 
-                val lastNotified = prefs.getLong("notified_alert_$id", 0L)
-                if (nowMs - lastNotified < COOLDOWN_MS) continue
-
-                val price = if (feed == "COINGECKO") {
-                    fetchCoinGeckoPrice(ticker, currency)
+                val price: Double? = if (feed == "COINGECKO") {
+                    cgPrices["${ticker.lowercase(Locale.US)}:${currency.lowercase(Locale.US)}"]
                 } else {
-                    fetchYahooPrice(ticker)
-                } ?: continue
+                    try {
+                        fetchYahooPrice(ticker)
+                    } catch (_: IOException) {
+                        hadTransientNetworkError = true
+                        null
+                    }
+                }
 
-                val hit = if (triggerAbove) price >= targetPrice else price <= targetPrice
-                if (hit) {
-                    val op = if (triggerAbove) "≥" else "≤"
-                    postNotification(
-                        id = 2500 + (i % 500),
-                        title = "Alerte cours : $name",
-                        body = String.format(
-                            Locale.getDefault(),
-                            "Cours %.2f %s (%s %.2f %s)",
-                            price,
-                            currency,
-                            op,
-                            targetPrice,
-                            currency
-                        )
-                    )
-                    prefs.edit().putLong("notified_alert_$id", nowMs).apply()
+                if (price != null && price > 0.0) {
+                    val hit = if (triggerAbove) price >= targetPrice else price <= targetPrice
+                    if (hit) {
+                        val op = if (triggerAbove) "≥" else "≤"
+                        val (title, body) = when (lang) {
+                            "en" -> "Price Alert: $name" to String.format(
+                                Locale.US,
+                                "Price %.2f %s (%s %.2f %s)",
+                                price, currency, op, targetPrice, currency
+                            )
+                            "de" -> "Kursalarm: $name" to String.format(
+                                Locale.GERMANY,
+                                "Kurs %.2f %s (%s %.2f %s)",
+                                price, currency, op, targetPrice, currency
+                            )
+                            else -> "Alerte cours : $name" to String.format(
+                                Locale.FRANCE,
+                                "Cours %.2f %s (%s %.2f %s)",
+                                price, currency, op, targetPrice, currency
+                            )
+                        }
+                        postNotification(id = 2500 + (idx % 500), title = title, body = body)
+                        prefs.edit().putLong("notified_alert_$id", nowMs).apply()
+                    }
                 }
             }
+        } catch (_: IOException) {
+            hadTransientNetworkError = true
         } catch (_: Exception) {
-            return Result.retry()
+            // Non-network malformed data: don't infinite-retry
         }
 
-        return Result.success()
+        return if (hadTransientNetworkError) Result.retry() else Result.success()
     }
 
+    /**
+     * Steps forward from [startDateIso] in multiples of [intervalMonths] and returns today's
+     * ISO date string if a scheduled occurrence falls on [today], else null.
+     */
+    private fun computeDueDcaDateOnOrBeforeToday(
+        startDateIso: String,
+        intervalMonths: Int,
+        today: Calendar
+    ): String? {
+        val parts = startDateIso.substring(0, 10).split("-")
+        if (parts.size != 3) return null
+        val sy = parts[0].toIntOrNull() ?: return null
+        val sm = (parts[1].toIntOrNull() ?: return null) - 1
+        val sd = (parts[2].toIntOrNull() ?: return null).coerceIn(1, 28)
+
+        val candidate = Calendar.getInstance().apply {
+            set(sy, sm, sd, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (candidate.after(today)) return null
+
+        val ty = today.get(Calendar.YEAR)
+        val tm = today.get(Calendar.MONTH)
+        val monthsDiff = (ty - sy) * 12 + (tm - sm)
+        val steps = (monthsDiff / intervalMonths) * intervalMonths
+        candidate.add(Calendar.MONTH, steps)
+        while (candidate.before(today)) {
+            candidate.add(Calendar.MONTH, intervalMonths)
+        }
+        return if (formatIsoDate(candidate) == formatIsoDate(today)) {
+            formatIsoDate(today)
+        } else {
+            null
+        }
+    }
+
+    private fun formatIsoDate(cal: Calendar): String = String.format(
+        Locale.US,
+        "%04d-%02d-%02d",
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH)
+    )
+
+    @Throws(IOException::class)
     private fun fetchYahooPrice(ticker: String): Double? {
-        val enc = URLEncoder.encode(ticker, "UTF-8")
+        // Encode path segment properly (%20 instead of +)
+        val enc = URLEncoder.encode(ticker, "UTF-8").replace("+", "%20")
         val url = URL("https://query1.finance.yahoo.com/v8/finance/chart/$enc?range=5d&interval=1d")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 8000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "PortfolioPulse/1.8")
+            setRequestProperty("User-Agent", "PortfolioPulse/1.9")
         }
         return try {
-            if (conn.responseCode != 200) return null
+            val code = conn.responseCode
+            if (code == 429 || code >= 500) {
+                throw IOException("Transient Yahoo HTTP $code")
+            }
+            if (code != 200) return null
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val meta = json.getJSONObject("chart")
@@ -187,32 +308,38 @@ class PortfolioPulseBackgroundWorker(
                 .getJSONObject("meta")
             val price = meta.optDouble("regularMarketPrice", Double.NaN)
             if (price.isNaN() || price <= 0.0) null else price
-        } catch (_: Exception) {
-            null
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun fetchCoinGeckoPrice(coinId: String, currency: String): Double? {
-        val encId = URLEncoder.encode(coinId.lowercase(Locale.US), "UTF-8")
-        val vs = currency.lowercase(Locale.US)
-        val url = URL("https://api.coingecko.com/api/v3/simple/price?ids=$encId&vs_currencies=$vs")
+    @Throws(IOException::class)
+    private fun fetchCoinGeckoBatch(coinIds: List<String>, vsCurrency: String): Map<String, Double> {
+        if (coinIds.isEmpty()) return emptyMap()
+        val idsParam = coinIds.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
+        val vsParam = URLEncoder.encode(vsCurrency, "UTF-8")
+        val url = URL("https://api.coingecko.com/api/v3/simple/price?ids=$idsParam&vs_currencies=$vsParam")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 8000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "PortfolioPulse/1.8")
+            setRequestProperty("User-Agent", "PortfolioPulse/1.9")
         }
         return try {
-            if (conn.responseCode != 200) return null
+            val code = conn.responseCode
+            if (code == 429 || code >= 500) {
+                throw IOException("Transient CoinGecko HTTP $code")
+            }
+            if (code != 200) return emptyMap()
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
-            val coinObj = json.optJSONObject(coinId.lowercase(Locale.US)) ?: return null
-            val price = coinObj.optDouble(vs, Double.NaN)
-            if (price.isNaN() || price <= 0.0) null else price
-        } catch (_: Exception) {
-            null
+            val out = mutableMapOf<String, Double>()
+            for (coinId in coinIds) {
+                val coinObj = json.optJSONObject(coinId) ?: continue
+                val p = coinObj.optDouble(vsCurrency, Double.NaN)
+                if (!p.isNaN() && p > 0.0) out[coinId] = p
+            }
+            out
         } finally {
             conn.disconnect()
         }
@@ -237,10 +364,20 @@ class PortfolioPulseBackgroundWorker(
             }
             manager.createNotificationChannel(channel)
         }
+        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            applicationContext,
+            id,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(applicationContext, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
+            .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()

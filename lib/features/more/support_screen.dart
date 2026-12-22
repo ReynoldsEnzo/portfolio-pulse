@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 
@@ -51,8 +52,9 @@ class SupportScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Soutenir le projet')),
+      appBar: AppBar(title: Text(l10n?.supportAppBar ?? 'Soutenir le projet')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 60),
         children: [

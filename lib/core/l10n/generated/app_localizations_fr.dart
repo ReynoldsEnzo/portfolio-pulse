@@ -334,4 +334,47 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get maxDrawdown => 'Drawdown max';
+
+  @override
+  String get biometricLockedSubtitle =>
+      'Accès verrouillé par empreinte digitale';
+
+  @override
+  String get unlock => 'Déverrouiller';
+
+  @override
+  String get verifying => 'Vérification...';
+
+  @override
+  String get newSecurity => 'Nouveau titre';
+
+  @override
+  String get securityNotFound => 'Titre introuvable';
+
+  @override
+  String get accountsTabTitle => 'Comptes, Plans & Listes';
+
+  @override
+  String get pdfImportAppBar => 'Import relevé PDF';
+
+  @override
+  String get riskAppBar => 'Risques, Devises & Frais';
+
+  @override
+  String get alertsAppBar => 'Alertes & Rappels locaux';
+
+  @override
+  String get supportAppBar => 'Soutenir le projet';
+
+  @override
+  String get buyLabel => 'Achat';
+
+  @override
+  String get sellLabel => 'Vente';
+
+  @override
+  String get depositLabel => 'Dépôt';
+
+  @override
+  String get withdrawalLabel => 'Retrait';
 }

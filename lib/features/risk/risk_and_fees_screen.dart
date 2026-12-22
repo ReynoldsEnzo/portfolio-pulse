@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -22,6 +23,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final fxExposure = PortfolioAnalyticsEngine.computeCurrencyExposure(client, statement: stmt);
     final fxEntries = fxExposure.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final corr = PortfolioAnalyticsEngine.computeCorrelationMatrix(client, statement: stmt);
@@ -30,7 +32,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
       ..sort((a, b) => b.compareTo(a));
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Risques, Devises & Frais')),
+      appBar: AppBar(title: Text(l10n?.riskAppBar ?? 'Risques, Devises & Frais')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [

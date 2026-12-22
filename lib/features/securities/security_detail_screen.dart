@@ -3,6 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -24,10 +25,11 @@ class SecurityDetailScreen extends ConsumerWidget {
 
     final client = pState.client;
     final sec = client?.findSecurityByUuid(securityUuid);
+    final l10n = AppLocalizations.of(context);
     if (client == null || sec == null || stmt == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Titre')),
-        body: const Center(child: Text('Titre introuvable')),
+        appBar: AppBar(title: Text(l10n?.securities ?? 'Titre')),
+        body: Center(child: Text(l10n?.securityNotFound ?? 'Titre introuvable')),
       );
     }
 

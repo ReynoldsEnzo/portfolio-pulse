@@ -333,4 +333,46 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get maxDrawdown => 'Max. Drawdown';
+
+  @override
+  String get biometricLockedSubtitle => 'Zugriff per Biometrie gesperrt';
+
+  @override
+  String get unlock => 'Entsperren';
+
+  @override
+  String get verifying => 'Prüfung...';
+
+  @override
+  String get newSecurity => 'Neues Wertpapier';
+
+  @override
+  String get securityNotFound => 'Wertpapier nicht gefunden';
+
+  @override
+  String get accountsTabTitle => 'Konten, Sparpläne & Listen';
+
+  @override
+  String get pdfImportAppBar => 'PDF-Abrechnung importieren';
+
+  @override
+  String get riskAppBar => 'Risiko, Währungen & Gebühren';
+
+  @override
+  String get alertsAppBar => 'Lokale Alarme & Erinnerungen';
+
+  @override
+  String get supportAppBar => 'Projekt unterstützen';
+
+  @override
+  String get buyLabel => 'Kauf';
+
+  @override
+  String get sellLabel => 'Verkauf';
+
+  @override
+  String get depositLabel => 'Einlage';
+
+  @override
+  String get withdrawalLabel => 'Entnahme';
 }

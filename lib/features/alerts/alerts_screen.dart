@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/security/background_alerts_scheduler.dart';
 import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
@@ -79,43 +81,9 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
     if (client != null) await syncBackgroundSchedule(client);
   }
 
-  /// Syncs enabled price alerts & upcoming DCA dates into Android WorkManager (every 6h).
+  /// Syncs enabled price alerts & recurring DCA plans into Android WorkManager (every 6h).
   Future<void> syncBackgroundSchedule(PortfolioClient client) async {
-    final alertPayload = <Map<String, dynamic>>[];
-    for (final r in state) {
-      if (!r.enabled) continue;
-      final sec = client.findSecurityByUuid(r.securityUuid);
-      if (sec == null) continue;
-      final isCoinGecko = (sec.feed ?? '').toUpperCase().contains('COINGECKO');
-      final ticker = isCoinGecko
-          ? (sec.onlineId ?? sec.tickerSymbol ?? '')
-          : (sec.tickerSymbol ?? '');
-      if (ticker.isEmpty) continue;
-      alertPayload.add({
-        'id': r.id,
-        'name': sec.name,
-        'ticker': ticker,
-        'feed': isCoinGecko ? 'COINGECKO' : 'YAHOO',
-        'currency': sec.currencyCode,
-        'targetPrice': r.targetPrice,
-        'triggerAbove': r.triggerAbove,
-      });
-    }
-    final dcaPayload = <Map<String, dynamic>>[];
-    for (final plan in client.plans) {
-      final next = computeNextDcaDate(plan.startDate, plan.intervalMonths);
-      final iso =
-          '${next.year.toString().padLeft(4, '0')}-${next.month.toString().padLeft(2, '0')}-${next.day.toString().padLeft(2, '0')}';
-      dcaPayload.add({
-        'name': plan.name,
-        'nextDate': iso,
-        'amountLabel': AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency),
-      });
-    }
-    await NativeBridge.scheduleBackgroundAlerts(
-      alertsJson: jsonEncode(alertPayload),
-      dcaJson: jsonEncode(dcaPayload),
-    );
+    await BackgroundAlertsScheduler.syncForClient(client);
   }
 
   /// Evaluates all enabled rules against latest prices and sends local Android notifications.
@@ -181,9 +149,11 @@ class AlertsScreen extends ConsumerWidget {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
+    final l10n = AppLocalizations.of(context);
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Alertes & Rappels locaux'),
+        title: Text(l10n?.alertsAppBar ?? 'Alertes & Rappels locaux'),
         actions: [
           IconButton(
             tooltip: 'Vérifier les alertes maintenant',

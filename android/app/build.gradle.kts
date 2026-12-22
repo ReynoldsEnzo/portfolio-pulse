@@ -13,11 +13,21 @@ val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
+val isFossBuild = project.hasProperty("foss") && project.property("foss").toString().toBoolean()
 
 android {
     namespace = "com.portfoliopulse.portfolio_pulse"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+
+    sourceSets {
+        if (isFossBuild) {
+            // Merge overlay manifest on release builds to remove REQUEST_INSTALL_PACKAGES for F-Droid
+            getByName("release") {
+                manifest.srcFile("src/foss/AndroidManifest.xml")
+            }
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

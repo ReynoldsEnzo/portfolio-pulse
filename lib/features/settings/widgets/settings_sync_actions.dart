@@ -20,9 +20,9 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
           );
       await ref.read(portfolioProvider.notifier).updateActiveEntryWebDav(
             href: targetHref,
-            etag: newEtag ?? entry.webdavEtag,
+            etag: newEtag,
           );
-      _snack('Envoyé avec succès sur WebDAV (${entry.name}$ext).');
+      _snack('Envoyé avec succès sur WebDAV (${Uri.decodeComponent(targetHref)}).');
     } on WebDavConflictException catch (e) {
       if (!mounted) return;
       final choice = await showDialog<String>(
@@ -126,6 +126,16 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   Future<void> _toggleBiometricLock(bool enable) async {
     final bio = ref.read(biometricLockServiceProvider);
     if (!enable) {
+      // Fintech security: require biometric re-authentication before disabling lock!
+      if (bio.isPlatformSupported && await bio.isBiometricAvailable()) {
+        final verified = await bio.authenticate(
+          reason: 'Confirmez votre identité pour désactiver le verrouillage biométrique',
+        );
+        if (!verified) {
+          _snack('Vérification annulée : le verrouillage reste actif.');
+          return;
+        }
+      }
       await ref.read(appSettingsProvider.notifier).setBiometricLockEnabled(false);
       _snack('Verrouillage biométrique désactivé.');
       return;

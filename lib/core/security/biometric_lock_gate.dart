@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../state/portfolio_providers.dart';
+import '../l10n/generated/app_localizations.dart';
 import '../theme/app_theme.dart';
 import 'native_bridge.dart';
 
@@ -209,6 +210,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     }
 
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       body: Container(
         width: double.infinity,
@@ -256,7 +258,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Accès verrouillé par empreinte digitale',
+                  l10n?.biometricLockedSubtitle ?? 'Accès verrouillé par empreinte digitale',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.textTheme.bodySmall?.color,
@@ -287,7 +289,9 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
                           )
                         : const Icon(Icons.fingerprint_rounded, size: 22),
                     label: Text(
-                      _isAuthenticating ? 'Vérification...' : 'Déverrouiller',
+                      _isAuthenticating
+                          ? (l10n?.verifying ?? 'Vérification...')
+                          : (l10n?.unlock ?? 'Déverrouiller'),
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                   ),

@@ -374,6 +374,7 @@ extension PortfolioCrudExtension on PortfolioController {
       client.plans.add(plan);
     }
     await _persistMutation();
+    unawaited(BackgroundAlertsScheduler.syncForClient(client));
   }
 
   Future<void> executeInvestmentPlanNow(
@@ -422,6 +423,7 @@ extension PortfolioCrudExtension on PortfolioController {
       plan.transactionUuids.add(port.transactions.last.uuid);
     }
     await _persistMutation();
+    unawaited(BackgroundAlertsScheduler.syncForClient(client));
   }
 
 }

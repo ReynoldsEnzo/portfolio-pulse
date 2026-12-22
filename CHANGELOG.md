@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.9.0 — Finition Production (Single-Isolate, WorkManager récurrent, WebDAV HEAD ETag, Sécurité Fintech & i18n)
+
+### Performance & Analytique
+- **Zéro double `Isolate.run` & zéro fuite visuelle inter-portefeuilles** : un seul `ref.listen` unifié dans `analytics_providers.dart` supprime les doubles calculs sur mutation, efface immédiatement l'état précédent lors d'un changement de portefeuille, et réutilise `StatementOfAssets` lors d'un changement de période uniquement.
+
+### Android WorkManager & Notifications
+- **Planification automatique dès le lancement, le changement de portefeuille et la gestion DCA** via `BackgroundAlertsScheduler` (ne nécessite plus d'ouvrir l'écran Alertes).
+- **Récurrence DCA dynamique côté Kotlin** (`startDate` + `intervalMonths` : continue de notifier les mois/trimestres suivants automatiquement), **ouverture de l'app au clic sur une notification** (`PendingIntent`), **textes traduits FR/EN/DE**, **batching CoinGecko** en 1 requête par devise, encodage `%20` des tickers Yahoo et vrai `Result.retry()` sur erreur réseau transitoire (`IOException` / `429` / `5xx`).
+
+### Sync WebDAV, Stockage SAF & Sécurité Fintech
+- **WebDAV `PUT` sans `ETag`** : requête `HEAD` automatique (`fetchEtag`) si le serveur renvoie `204` sans ETag + `clearWebdavEtag` pour éviter les boucles de faux conflits `HTTP 412`.
+- **Sérialisation complète SAF** : `loadFromEntry` sérialise la mise à jour du cache local via `_enqueueWrite` (zéro race avec `saveClient`), et `saveClient` protège désormais `readSafUri` **et** `writeSafUri` dans le même `try/catch` pour marquer `hasUnsyncedChanges: true` même si le provider SAF est hors ligne.
+- **Sécurité renforcée** : ré-authentification biométrique obligatoire pour désactiver le verrouillage biométrique ou retirer le chiffrement AES-256 ; **vrai scrubber PII/secrets** dans `AppLogger.exportAnonymizedText()` (masque URLs, emails, chemins `/data/...`, en-têtes `Authorization` et ISINs).
+- **Règles R8 ciblées** (constructeurs réflexifs uniquement, sans désactiver le shrinking de WorkManager/Room) et **support build FOSS / F-Droid** (`-Pfoss=true --dart-define=FOSS_BUILD=true` retirant `REQUEST_INSTALL_PACKAGES`, l'auto-updater GitHub et Google Drive).
+- **i18n FR / EN / DE étendue à tous les écrans restants** et nouvelle suite de tests d'intégration bout-en-bout (`v1_9_controller_and_security_test.dart`).
+
+---
+
 ## v1.8.1 — Hotfix crash au démarrage Android (R8 / WorkManager RoomDatabase)
 
 - **Correction du crash immédiat au lancement sur Android (`Portfolio Pulse keeps stopping`)** : sous Android Gradle Plugin 9 (mode R8 strict), le constructeur sans argument de `androidx.work.impl.WorkDatabase_Impl` (introduit avec `WorkManager` en `v1.8.0`) était supprimé par R8 avant même l'ouverture de `MainActivity`. Ajout des règles ProGuard/R8 explicites pour `androidx.work.**`, `androidx.room.**`, `androidx.sqlite.**` et `androidx.startup.**` dans `android/app/proguard-rules.pro`.

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -231,11 +232,13 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                 "scheduleBackgroundAlerts" -> {
                     val alertsJson = call.argument<String>("alertsJson") ?: "[]"
                     val dcaJson = call.argument<String>("dcaJson") ?: "[]"
+                    val lang = call.argument<String>("lang") ?: ""
                     try {
                         PortfolioPulseBackgroundWorker.scheduleOrCancel(
                             applicationContext,
                             alertsJson,
-                            dcaJson
+                            dcaJson,
+                            lang
                         )
                         result.success(true)
                     } catch (e: Exception) {
@@ -366,10 +369,20 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             }
             manager.createNotificationChannel(channel)
         }
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            id,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
+            .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()

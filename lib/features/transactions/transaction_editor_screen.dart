@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../domain/models/portfolio_models.dart';
@@ -203,9 +204,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     }
 
     final isEdit = widget.existing != null;
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(isEdit ? 'Modifier l\'opération' : 'Nouvelle opération'),
+        title: Text(
+          isEdit
+              ? (l10n?.editTransaction ?? 'Modifier l\'opération')
+              : (l10n?.addTransaction ?? 'Nouvelle opération'),
+        ),
         actions: [
           if (isEdit)
             IconButton(

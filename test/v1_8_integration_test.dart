@@ -136,6 +136,8 @@ void main() {
 
       notifier.compute(
         client: demo,
+        entryId: 'demo-1',
+        statementKey: ('demo-1', 1, null, null),
         period: ReportingPeriod.p1Y,
         customStartDate: null,
       );

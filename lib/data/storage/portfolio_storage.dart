@@ -87,6 +87,7 @@ class PortfolioFileEntry {
     String? lastKnownSafSha256,
     String? webdavHref,
     String? webdavEtag,
+    bool clearWebdavEtag = false,
     String? lastSyncedMd5,
     DateTime? lastSyncedRemoteModified,
     DateTime? lastModifiedLocal,
@@ -101,7 +102,7 @@ class PortfolioFileEntry {
       safUri: safUri ?? this.safUri,
       lastKnownSafSha256: lastKnownSafSha256 ?? this.lastKnownSafSha256,
       webdavHref: webdavHref ?? this.webdavHref,
-      webdavEtag: webdavEtag ?? this.webdavEtag,
+      webdavEtag: clearWebdavEtag ? null : (webdavEtag ?? this.webdavEtag),
       lastSyncedMd5: lastSyncedMd5 ?? this.lastSyncedMd5,
       lastSyncedRemoteModified: lastSyncedRemoteModified ?? this.lastSyncedRemoteModified,
       lastModifiedLocal: lastModifiedLocal ?? this.lastModifiedLocal,
@@ -455,19 +456,23 @@ class PortfolioStorageRepository {
         bytes = safBytes;
         final safHash = sha256.convert(bytes).toString();
         updatedSafHash = safHash;
-        final localFile = File(entry.localPath);
-        if ((createBackupBeforeSafOverwrite || safHash != entry.lastKnownSafSha256) &&
-            await localFile.exists()) {
-          await _createBackup(entry.id, localFile);
-        }
-        final tmp = File('${entry.localPath}.${_uuid.v4()}.tmp');
-        try {
-          await tmp.writeAsBytes(bytes, flush: true);
-          await tmp.rename(entry.localPath);
-        } catch (e) {
-          AppLogger.warn('Storage', 'Failed to refresh local cache from SAF', e);
-          if (await tmp.exists()) await tmp.delete();
-        }
+        // Serialize local cache overwrite through _enqueueWrite so loadFromEntry
+        // can never race with a concurrent saveClient on entry.localPath!
+        await _enqueueWrite(entry.id, () async {
+          final localFile = File(entry.localPath);
+          if ((createBackupBeforeSafOverwrite || safHash != entry.lastKnownSafSha256) &&
+              await localFile.exists()) {
+            await _createBackup(entry.id, localFile);
+          }
+          final tmp = File('${entry.localPath}.${_uuid.v4()}.tmp');
+          try {
+            await tmp.writeAsBytes(bytes, flush: true);
+            await tmp.rename(entry.localPath);
+          } catch (e) {
+            AppLogger.warn('Storage', 'Failed to refresh local cache from SAF', e);
+            if (await tmp.exists()) await tmp.delete();
+          }
+        });
       } else {
         bytes = await File(entry.localPath).readAsBytes();
       }
@@ -591,38 +596,40 @@ class PortfolioStorageRepository {
       bool syncedViaSaf = false;
       String? newSafHash = entry.lastKnownSafSha256;
       if (entry.safUri != null) {
-        if (!forceOverwriteSaf && entry.lastKnownSafSha256 != null) {
-          final currentExternal = await NativeBridge.readSafUri(entry.safUri!);
-          if (currentExternal != null && currentExternal.isNotEmpty) {
-            final currentHash = sha256.convert(currentExternal).toString();
-            if (currentHash != entry.lastKnownSafSha256) {
-              // Persist local copy safely with unsynced flag, then raise conflict!
-              final conflictEntry = entry.copyWith(
-                lastModifiedLocal: DateTime.now(),
-                hasUnsyncedChanges: true,
-              );
-              await _mutateRegistry((entries) {
-                final idx = entries.indexWhere((e) => e.id == entry.id);
-                if (idx >= 0) entries[idx] = conflictEntry;
-                return entries;
-              });
-              throw SafConflictException(
-                entry: conflictEntry,
-                message:
-                    'Conflit SAF détecté : le fichier lié (Syncthing/Nextcloud/PC) a été modifié '
-                    'depuis son ouverture. Vos modifications locales sont préservées.',
-              );
+        try {
+          if (!forceOverwriteSaf && entry.lastKnownSafSha256 != null) {
+            final currentExternal = await NativeBridge.readSafUri(entry.safUri!);
+            if (currentExternal != null && currentExternal.isNotEmpty) {
+              final currentHash = sha256.convert(currentExternal).toString();
+              if (currentHash != entry.lastKnownSafSha256) {
+                // Persist local copy safely with unsynced flag, then raise conflict!
+                final conflictEntry = entry.copyWith(
+                  lastModifiedLocal: DateTime.now(),
+                  hasUnsyncedChanges: true,
+                );
+                await _mutateRegistry((entries) {
+                  final idx = entries.indexWhere((e) => e.id == entry.id);
+                  if (idx >= 0) entries[idx] = conflictEntry;
+                  return entries;
+                });
+                throw SafConflictException(
+                  entry: conflictEntry,
+                  message:
+                      'Conflit SAF détecté : le fichier lié (Syncthing/Nextcloud/PC) a été modifié '
+                      'depuis son ouverture. Vos modifications locales sont préservées.',
+                );
+              }
             }
           }
-        }
-        try {
           syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, bytes);
           if (syncedViaSaf) {
             newSafHash = sha256.convert(bytes).toString();
           }
-        } catch (e) {
+        } on SafConflictException {
+          rethrow;
+        } catch (_) {
           // Local file was already saved atomically; persist unsynced state in registry
-          // so the UI accurately reflects pending local changes before rethrowing.
+          // whether readSafUri OR writeSafUri failed (e.g., offline/revoked SAF provider).
           final unsyncedEntry = entry.copyWith(
             lastModifiedLocal: DateTime.now(),
             hasUnsyncedChanges: true,

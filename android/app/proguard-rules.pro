@@ -6,7 +6,7 @@
 -keep class io.flutter.** { *; }
 -keep class io.flutter.plugins.** { *; }
 
-# Portfolio Pulse native widget & activity
+# Portfolio Pulse native widget, activity & WorkManager worker
 -keep class com.portfoliopulse.portfolio_pulse.** { *; }
 
 # Flutter optional deferred Play Core references
@@ -28,14 +28,23 @@
 -dontwarn com.tom_roush.pdfbox.**
 -dontwarn org.bouncycastle.**
 
-# AndroidX WorkManager, Room & App Startup (REQUIRED under AGP 9 R8 Full Mode!
-# Prevents R8 from stripping WorkDatabase_Impl.<init>() and OverwritingInputMerger.<init>().)
--keep class androidx.work.** { *; }
--keep class * extends androidx.work.Worker { *; }
--keep class * extends androidx.work.ListenableWorker { *; }
--keep class * extends androidx.work.InputMerger { *; }
--keep class androidx.room.** { *; }
--keep class * extends androidx.room.RoomDatabase { *; }
--keep class androidx.sqlite.** { *; }
--keep class androidx.startup.** { *; }
--keep class * extends androidx.startup.Initializer { *; }
+# Targeted minimal AndroidX WorkManager, Room & Startup keep rules for AGP 9 R8 Full Mode.
+# Preserves reflective constructors without disabling shrinking across all of WorkManager/Room.
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+}
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    public <init>();
+}
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.InputMerger {
+    public <init>();
+}
+-keep class * extends androidx.startup.Initializer {
+    public <init>();
+}
+-keep class androidx.work.WorkManagerInitializer {
+    public <init>();
+}

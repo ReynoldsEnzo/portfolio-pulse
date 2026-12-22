@@ -32,6 +32,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
         revision: _s.revision + 1,
       );
       unawaited(_syncHomeWidget(decoded.client, refreshedEntry));
+      unawaited(BackgroundAlertsScheduler.syncForClient(decoded.client));
     } catch (e) {
       _s = _s.copyWith(isLoading: false, errorMessage: e.toString());
     }
@@ -74,6 +75,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
         revision: _s.revision + 1,
       );
       unawaited(_syncHomeWidget(client, entry));
+      unawaited(BackgroundAlertsScheduler.syncForClient(client));
     } catch (e) {
       _s = _s.copyWith(isLoading: false, errorMessage: 'Erreur d\'import : $e');
       rethrow;

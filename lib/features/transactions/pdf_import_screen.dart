@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
@@ -31,6 +32,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
   Widget build(BuildContext context) {
     final client = ref.watch(portfolioProvider).client;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
 
     Security? matchedSecurity;
     if (_parsed?.isin != null && client != null) {
@@ -40,7 +42,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Import relevé PDF')),
+      appBar: AppBar(title: Text(l10n?.pdfImportAppBar ?? 'Import relevé PDF')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 60),
         children: [

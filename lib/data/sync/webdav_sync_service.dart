@@ -39,7 +39,7 @@ class WebDavSyncService {
     final token = base64Encode(utf8.encode('$username:$password'));
     return {
       'Authorization': 'Basic $token',
-      'User-Agent': 'PortfolioPulse/1.8',
+      'User-Agent': 'PortfolioPulse/1.9',
     };
   }
 
@@ -211,7 +211,43 @@ class WebDavSyncService {
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
       throw Exception('Erreur upload WebDAV (${streamed.statusCode})');
     }
-    return streamed.headers['etag'];
+    final putEtag = streamed.headers['etag'];
+    if (putEtag != null && putEtag.isNotEmpty) {
+      return putEtag;
+    }
+    // Many WebDAV servers (Synology, Apache mod_dav, Nginx) return 204 No Content without ETag.
+    // Query fresh ETag via HEAD so the next upload never sends a stale ETag (avoids HTTP 412 loops).
+    return fetchEtag(
+      baseUrl: baseUrl,
+      fileHrefOrName: fileName,
+      username: username,
+      password: password,
+    );
+  }
+
+  /// Queries the latest ETag for [fileHrefOrName] via HTTP HEAD (redirects disabled).
+  Future<String?> fetchEtag({
+    required String baseUrl,
+    required String fileHrefOrName,
+    required String username,
+    required String password,
+  }) async {
+    _validateHttpsUrl(baseUrl);
+    final targetUri = _resolveFileUri(baseUrl, fileHrefOrName);
+    final req = http.Request('HEAD', targetUri)
+      ..followRedirects = false
+      ..headers.addAll(_authHeaders(username, password));
+    try {
+      final streamed = await _http.send(req).timeout(const Duration(seconds: 10));
+      await streamed.stream.drain<void>();
+      if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
+        final etag = streamed.headers['etag'];
+        return (etag != null && etag.isNotEmpty) ? etag : null;
+      }
+    } catch (_) {
+      // Server may not support HEAD or ETag — return null rather than a stale ETag.
+    }
+    return null;
   }
 
   Uri _resolveFileUri(String baseUrl, String hrefOrName) {

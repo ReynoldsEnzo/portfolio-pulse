@@ -104,5 +104,19 @@
   "overwriteWithMobile": "Mit Mobil-Version überschreiben",
   "holdingsTitle": "Vermögensaufstellung",
   "volatility": "Volatilität",
-  "maxDrawdown": "Max. Drawdown"
+  "maxDrawdown": "Max. Drawdown",
+  "biometricLockedSubtitle": "Zugriff per Biometrie gesperrt",
+  "unlock": "Entsperren",
+  "verifying": "Prüfung...",
+  "newSecurity": "Neues Wertpapier",
+  "securityNotFound": "Wertpapier nicht gefunden",
+  "accountsTabTitle": "Konten, Sparpläne & Listen",
+  "pdfImportAppBar": "PDF-Abrechnung importieren",
+  "riskAppBar": "Risiko, Währungen & Gebühren",
+  "alertsAppBar": "Lokale Alarme & Erinnerungen",
+  "supportAppBar": "Projekt unterstützen",
+  "buyLabel": "Kauf",
+  "sellLabel": "Verkauf",
+  "depositLabel": "Einlage",
+  "withdrawalLabel": "Entnahme"
 }

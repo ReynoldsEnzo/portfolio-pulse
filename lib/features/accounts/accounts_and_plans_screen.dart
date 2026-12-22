@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/models/portfolio_models.dart';
@@ -21,19 +22,21 @@ class AccountsAndPlansScreen extends ConsumerWidget {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
+    final l10n = AppLocalizations.of(context);
+
     return DefaultTabController(
       length: 4,
       initialIndex: initialTab.clamp(0, 3),
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Comptes, Plans & Listes'),
-          bottom: const TabBar(
+          title: Text(l10n?.accountsTabTitle ?? 'Comptes, Plans & Listes'),
+          bottom: TabBar(
             isScrollable: true,
             tabs: [
-              Tab(text: 'Comptes'),
-              Tab(text: 'Portefeuilles'),
-              Tab(text: 'Plans DCA'),
-              Tab(text: 'Watchlists'),
+              Tab(text: l10n?.accounts ?? 'Comptes'),
+              Tab(text: l10n?.portfolios ?? 'Portefeuilles'),
+              Tab(text: l10n?.investmentPlans ?? 'Plans DCA'),
+              Tab(text: l10n?.watchlists ?? 'Watchlists'),
             ],
           ),
         ),

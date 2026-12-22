@@ -3,6 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -46,6 +47,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
 
     final curr = stmt.baseCurrency;
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final report = PortfolioAnalyticsEngine.computeFireProjection(
       currentWealth: _initialCapital,
       monthlyContribution: _monthlySavings,
@@ -58,7 +60,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
     final totalGainMed = finalPt.medianWealth - finalPt.investedCapital;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Simulateur FIRE & Intérêts composés')),
+      appBar: AppBar(title: Text(l10n?.fireSimulatorTitle ?? 'Simulateur FIRE & Intérêts composés')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [

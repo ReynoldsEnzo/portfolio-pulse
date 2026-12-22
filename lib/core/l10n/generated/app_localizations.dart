@@ -726,6 +726,90 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Drawdown max'**
   String get maxDrawdown;
+
+  /// No description provided for @biometricLockedSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Accès verrouillé par empreinte digitale'**
+  String get biometricLockedSubtitle;
+
+  /// No description provided for @unlock.
+  ///
+  /// In fr, this message translates to:
+  /// **'Déverrouiller'**
+  String get unlock;
+
+  /// No description provided for @verifying.
+  ///
+  /// In fr, this message translates to:
+  /// **'Vérification...'**
+  String get verifying;
+
+  /// No description provided for @newSecurity.
+  ///
+  /// In fr, this message translates to:
+  /// **'Nouveau titre'**
+  String get newSecurity;
+
+  /// No description provided for @securityNotFound.
+  ///
+  /// In fr, this message translates to:
+  /// **'Titre introuvable'**
+  String get securityNotFound;
+
+  /// No description provided for @accountsTabTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Comptes, Plans & Listes'**
+  String get accountsTabTitle;
+
+  /// No description provided for @pdfImportAppBar.
+  ///
+  /// In fr, this message translates to:
+  /// **'Import relevé PDF'**
+  String get pdfImportAppBar;
+
+  /// No description provided for @riskAppBar.
+  ///
+  /// In fr, this message translates to:
+  /// **'Risques, Devises & Frais'**
+  String get riskAppBar;
+
+  /// No description provided for @alertsAppBar.
+  ///
+  /// In fr, this message translates to:
+  /// **'Alertes & Rappels locaux'**
+  String get alertsAppBar;
+
+  /// No description provided for @supportAppBar.
+  ///
+  /// In fr, this message translates to:
+  /// **'Soutenir le projet'**
+  String get supportAppBar;
+
+  /// No description provided for @buyLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Achat'**
+  String get buyLabel;
+
+  /// No description provided for @sellLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Vente'**
+  String get sellLabel;
+
+  /// No description provided for @depositLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Dépôt'**
+  String get depositLabel;
+
+  /// No description provided for @withdrawalLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Retrait'**
+  String get withdrawalLabel;
 }
 
 class _AppLocalizationsDelegate
