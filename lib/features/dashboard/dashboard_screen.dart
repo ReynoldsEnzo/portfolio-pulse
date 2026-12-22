@@ -555,12 +555,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Period bar with custom Date Picker
+                  // Period bar with 1-tap saved custom Date shortcut
                   PeriodSelectorBar(
                     selected: pState.period,
-                    customStartDate: pState.customStartDate ?? perf.startDate,
+                    customStartDate: pState.customStartDate,
                     onPickCustomDate: () =>
-                        _pickStartDate(context, pState.client, perf.startDate),
+                        _pickStartDate(context, pState.client, pState.customStartDate ?? perf.startDate),
                     onChanged: (p) => ref.read(portfolioProvider.notifier).setPeriod(p),
                   ),
                 ],

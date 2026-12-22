@@ -118,7 +118,16 @@ class PeriodSelectorBar extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 6),
               child: GestureDetector(
-                onTap: onPickCustomDate,
+                // 1-tap activates the saved custom date immediately; tapping again
+                // when already active (or long-pressing anytime) opens the date picker.
+                onTap: () {
+                  if (customStartDate != null && !isCustom) {
+                    onChanged(ReportingPeriod.custom);
+                  } else {
+                    onPickCustomDate!();
+                  }
+                },
+                onLongPress: onPickCustomDate,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -126,7 +135,11 @@ class PeriodSelectorBar extends StatelessWidget {
                     color: isCustom ? AppColors.primary : theme.colorScheme.surface,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: isCustom ? AppColors.primary : theme.colorScheme.outline,
+                      color: isCustom
+                          ? AppColors.primary
+                          : (customStartDate != null
+                              ? AppColors.primaryLight.withValues(alpha: 0.65)
+                              : theme.colorScheme.outline),
                     ),
                   ),
                   child: Row(
@@ -139,15 +152,23 @@ class PeriodSelectorBar extends StatelessWidget {
                       ),
                       const SizedBox(width: 5),
                       Text(
-                        isCustom && customStartDate != null
+                        customStartDate != null
                             ? AppFormatters.dateShort(customStartDate!)
                             : 'Date',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: isCustom ? Colors.white : theme.textTheme.bodySmall?.color,
+                          color: isCustom
+                              ? Colors.white
+                              : (customStartDate != null
+                                  ? AppColors.primaryLight
+                                  : theme.textTheme.bodySmall?.color),
                         ),
                       ),
+                      if (isCustom && customStartDate != null) ...[
+                        const SizedBox(width: 4),
+                        const Icon(Icons.edit_rounded, size: 11, color: Colors.white70),
+                      ],
                     ],
                   ),
                 ),

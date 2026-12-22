@@ -105,9 +105,44 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     }
   }
 
+  static const _customDateKey = 'pp_custom_start_date_v1';
+  static const _periodKey = 'pp_selected_period_v1';
+
+  Future<(ReportingPeriod, DateTime?)> _loadSavedPeriodPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final dateStr = prefs.getString(_customDateKey);
+      final parsedDate = dateStr != null ? DateTime.tryParse(dateStr) : null;
+      final periodStr = prefs.getString(_periodKey);
+      var period = ReportingPeriod.values.firstWhere(
+        (p) => p.name == periodStr,
+        orElse: () => ReportingPeriod.p1Y,
+      );
+      if (period == ReportingPeriod.custom && parsedDate == null) {
+        period = ReportingPeriod.p1Y;
+      }
+      return (period, parsedDate);
+    } catch (_) {
+      return (ReportingPeriod.p1Y, null);
+    }
+  }
+
+  Future<void> _savePeriodPrefs({ReportingPeriod? period, DateTime? customStartDate}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (period != null) {
+        await prefs.setString(_periodKey, period.name);
+      }
+      if (customStartDate != null) {
+        await prefs.setString(_customDateKey, AppFormatters.isoDate(customStartDate));
+      }
+    } catch (_) {}
+  }
+
   Future<void> initialize() async {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
+      final (savedPeriod, savedCustomDate) = await _loadSavedPeriodPrefs();
       var entries = await _storage.listEntries();
       if (entries.isEmpty) {
         final (demoEntry, demoClient) = await _storage.createDemoPortfolio();
@@ -117,6 +152,8 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           client: demoClient,
           activeEntry: demoEntry,
           entries: entries,
+          period: savedPeriod,
+          customStartDate: savedCustomDate,
           revision: state.revision + 1,
         );
         return;
@@ -142,6 +179,8 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         client: decoded.client,
         activeEntry: refreshedSelected,
         entries: refreshedEntries,
+        period: savedPeriod,
+        customStartDate: savedCustomDate,
         revision: state.revision + 1,
       );
       unawaited(_syncHomeWidget(decoded.client, refreshedSelected));
@@ -220,13 +259,16 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
   void setPeriod(ReportingPeriod period) {
     state = state.copyWith(period: period);
+    unawaited(_savePeriodPrefs(period: period));
   }
 
   void setCustomStartDate(DateTime startDate) {
+    final normalized = DateTime(startDate.year, startDate.month, startDate.day);
     state = state.copyWith(
       period: ReportingPeriod.custom,
-      customStartDate: DateTime(startDate.year, startDate.month, startDate.day),
+      customStartDate: normalized,
     );
+    unawaited(_savePeriodPrefs(period: ReportingPeriod.custom, customStartDate: normalized));
   }
 
   void setScopeFilter({String? portfolioUuid, String? accountUuid}) {

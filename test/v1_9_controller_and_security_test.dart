@@ -241,10 +241,57 @@ void main() {
       expect(out, contains('[ISIN_REDACTED]'));
       AppLogger.clear();
     });
+
+    test('PortfolioController persists custom chart start date & selected period across restarts', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('pp_ctrl_custom_date_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final repo = PortfolioStorageRepository(baseDirOverride: tempDir);
+      final demo = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      final bytes = PortfolioXmlCodec.encodeBytes(demo, format: PortfolioFileFormat.zip);
+      await repo.importBytes(displayName: 'Date Persist', bytes: bytes);
+
+      // First session: pick custom date, then switch temporarily to 1M
+      final ctrl1 = PortfolioController(
+        repo,
+        LiveQuoteService(),
+        GoogleDriveSyncService(),
+        autoInit: false,
+      );
+      addTearDown(ctrl1.dispose);
+      await ctrl1.initialize();
+      ctrl1.setCustomStartDate(DateTime(2024, 3, 15));
+      ctrl1.setPeriod(ReportingPeriod.p1M);
+      // Allow unawaited SharedPreferences writes to flush
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      // Second session: new controller restores saved custom date & 1M period,
+      // and 1-tap switching to ReportingPeriod.custom immediately uses 2024-03-15
+      final ctrl2 = PortfolioController(
+        repo,
+        LiveQuoteService(),
+        GoogleDriveSyncService(),
+        autoInit: false,
+      );
+      addTearDown(ctrl2.dispose);
+      await ctrl2.initialize();
+
+      expect(ctrl2.currentTestState.period, ReportingPeriod.p1M);
+      expect(ctrl2.currentTestState.customStartDate, DateTime(2024, 3, 15));
+
+      ctrl2.setPeriod(ReportingPeriod.custom);
+      expect(ctrl2.currentTestState.period, ReportingPeriod.custom);
+      expect(ctrl2.currentTestState.customStartDate, DateTime(2024, 3, 15));
+    });
   });
 }
 
 extension on PortfolioController {
+  // ignore: invalid_use_of_protected_member
+  PortfolioState get currentTestState => state;
   // ignore: invalid_use_of_protected_member
   PortfolioClient? get debugStateClient => state.client;
 }

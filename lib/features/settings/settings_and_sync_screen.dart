@@ -228,13 +228,28 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _formatLabel(activeEntry?.format),
-                            style: theme.textTheme.titleMedium,
+                            switch (activeEntry?.format) {
+                              PortfolioFileFormat.encryptedProtobuf =>
+                                'Chiffré en AES-256 + Protobuf',
+                              PortfolioFileFormat.encryptedXml => 'Chiffré en AES-256 (XML)',
+                              _ => 'Non chiffré (${_formatLabel(activeEntry?.format)})',
+                            },
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: (activeEntry?.format.isEncrypted ?? false)
+                                  ? AppColors.gain
+                                  : null,
+                            ),
                           ),
                           Text(
-                            (activeEntry?.format.isEncrypted ?? false)
-                                ? 'Chiffré AES-256 (compatible Portfolio Performance PC)'
-                                : 'Non chiffré — activez AES-256 avant de synchroniser sur le cloud',
+                            switch (activeEntry?.format) {
+                              PortfolioFileFormat.encryptedProtobuf =>
+                                'Format binaire moderne chiffré AES-256 (rapide, compact, compatible PC)',
+                              PortfolioFileFormat.encryptedXml =>
+                                'Format XML chiffré AES-256 (compatible Portfolio Performance PC)',
+                              _ =>
+                                'Non chiffré — activez AES-256 + Protobuf avant de synchroniser sur le cloud',
+                            },
                             style: theme.textTheme.bodySmall,
                           ),
                         ],
@@ -248,14 +263,32 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   runSpacing: 8,
                   children: [
                     FilledButton.icon(
-                      onPressed: () => _configureEncryption(useProtobuf: false),
-                      icon: const Icon(Icons.enhanced_encryption_rounded, size: 18),
-                      label: const Text('Chiffrer AES-256 (XML)'),
+                      onPressed: () => _configureEncryption(useProtobuf: true),
+                      icon: Icon(
+                        activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
+                            ? Icons.check_circle_rounded
+                            : Icons.enhanced_encryption_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
+                            ? 'AES-256 + Protobuf (actif)'
+                            : 'Chiffrer AES-256 + Protobuf',
+                      ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => _configureEncryption(useProtobuf: true),
-                      icon: const Icon(Icons.bolt_rounded, size: 18),
-                      label: const Text('AES-256 + Protobuf'),
+                      onPressed: () => _configureEncryption(useProtobuf: false),
+                      icon: Icon(
+                        activeEntry?.format == PortfolioFileFormat.encryptedXml
+                            ? Icons.check_circle_rounded
+                            : Icons.lock_outline_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        activeEntry?.format == PortfolioFileFormat.encryptedXml
+                            ? 'AES-256 XML (actif)'
+                            : 'Chiffrer AES-256 (XML)',
+                      ),
                     ),
                     if (activeEntry?.format.isEncrypted ?? false)
                       TextButton(

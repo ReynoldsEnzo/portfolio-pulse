@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.1 — Date personnalisée persistante en 1 tap & Clarté chiffrement AES-256 + Protobuf
+
+- **Date de début personnalisée sauvegardée & raccourci 1 tap** : la date choisie pour le graphique TTWROR (Accueil & Performance) est désormais persistée entre les sessions dans `SharedPreferences` et reste affichée dans la barre de périodes (`📅 JJ/MM/AAAA`). Un tap bascule instantanément dessus sans rouvrir le calendrier ; un second tap quand elle est active (ou un appui long) permet de la modifier.
+- **Statut de chiffrement explicite dans Paramètres** : la carte Sécurité indique clairement **`Chiffré en AES-256 + Protobuf`** vs **`Chiffré en AES-256 (XML)`** vs **`Non chiffré`**, avec badge `(actif)` sur le mode en cours et mise en avant du format moderne recommandé **`AES-256 + Protobuf`**.
+
+---
+
 ## v1.9.0 — Finition Production (Single-Isolate, WorkManager récurrent, WebDAV HEAD ETag, Sécurité Fintech & i18n)
 
 ### Performance & Analytique
