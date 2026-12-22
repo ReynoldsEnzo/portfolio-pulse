@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.10.0 — Traduction complète 100 % FR / EN / DE (592 clés ARB)
+
+- **Internationalisation intégrale** : les 26 écrans, widgets, dialogues, barres de périodes, graphiques, messages de synchronisation, alertes locales, contrôleurs et l'auto-updater sont désormais intégralement traduits en **Français**, **Anglais** et **Allemand** via `AppLocalizations` (`app_fr.arb`, `app_en.arb`, `app_de.arb` — 592 clés synchronisées).
+- **Zéro mélange FR/EN/DE** : suppression de toutes les chaînes françaises codées en dur dans l'interface (`lib/features/`, `lib/core/widgets/`, `lib/core/security/`, `lib/state/`), mise à jour dynamique des libellés de périodes (`1A` / `1Y` / `1J`), des types d'opérations (`Achat` / `Buy` / `Kauf`), des formats de dates et des messages d'état Drive/SAF/Updater.
+- **Couverture de tests multilingues** : ajout de tests widgets vérifiant le rendu complet en **Anglais** et en **Allemand** sans aucune fuite de texte français.
+
+---
+
 ## v1.9.1 — Date personnalisée persistante en 1 tap & Clarté chiffrement AES-256 + Protobuf
 
 - **Date de début personnalisée sauvegardée & raccourci 1 tap** : la date choisie pour le graphique TTWROR (Accueil & Performance) est désormais persistée entre les sessions dans `SharedPreferences` et reste affichée dans la barre de périodes (`📅 JJ/MM/AAAA`). Un tap bascule instantanément dessus sans rouvrir le calendrier ; un second tap quand elle est active (ou un appui long) permet de la modifier.

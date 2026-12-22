@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
@@ -75,16 +75,16 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     final activeEntry = pState.activeEntry;
     final theme = Theme.of(context);
 
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n?.settings ?? 'Paramètres')),
+      appBar: AppBar(title: Text(l10n.settings)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [
           // 0. GitHub Release Auto-Updater Card (hidden in F-Droid / FOSS builds)
           if (!SettingsAndSyncScreen.isFossBuild) ...[
-            Text(l10n?.updatesGithubSection ?? 'Mises à jour (GitHub)', style: theme.textTheme.titleLarge),
+            Text(l10n.updatesGithubSection, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
@@ -116,15 +116,15 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Version installée : v$_installedVersion',
+                            l10n.setInstalledVersion(_installedVersion),
                             style: theme.textTheme.titleMedium,
                           ),
                           Text(
                             _latestRelease == null
-                                ? 'Vérifiez la dernière release sur GitHub'
+                                ? l10n.setCheckLatestReleaseHint
                                 : _latestRelease!.isUpdateAvailable
-                                    ? 'Nouvelle version disponible : ${_latestRelease!.tagName}'
-                                    : 'Votre application est à jour (${_latestRelease!.tagName})',
+                                    ? l10n.setNewVersionAvailable(_latestRelease!.tagName)
+                                    : l10n.setAppUpToDate(_latestRelease!.tagName),
                             style: theme.textTheme.bodySmall,
                           ),
                         ],
@@ -178,14 +178,14 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(l10n?.checkForUpdates ?? 'Vérifier les mises à jour'),
+                      label: Text(l10n.checkForUpdates),
                     ),
                     if (_latestRelease?.isUpdateAvailable == true &&
                         _latestRelease?.apkDownloadUrl != null)
                       FilledButton.icon(
                         onPressed: _isDownloadingUpdate ? null : _installGitHubUpdate,
                         icon: const Icon(Icons.download_rounded, size: 18),
-                        label: Text('Installer ${_latestRelease!.tagName}'),
+                        label: Text(l10n.setInstallTag(_latestRelease!.tagName)),
                       ),
                   ],
                 ),
@@ -196,7 +196,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           ],
 
           // 1. AES-256 Encryption & Format Card
-          Text('Chiffrement AES-256 & Format .portfolio', style: theme.textTheme.titleLarge),
+          Text(l10n.setEncryptionSectionTitle, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
@@ -230,9 +230,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           Text(
                             switch (activeEntry?.format) {
                               PortfolioFileFormat.encryptedProtobuf =>
-                                'Chiffré en AES-256 + Protobuf',
-                              PortfolioFileFormat.encryptedXml => 'Chiffré en AES-256 (XML)',
-                              _ => 'Non chiffré (${_formatLabel(activeEntry?.format)})',
+                                l10n.setEncryptedProtobufTitle,
+                              PortfolioFileFormat.encryptedXml => l10n.setEncryptedXmlTitle,
+                              _ => l10n.setUnencryptedFormatTitle(_formatLabel(activeEntry?.format)),
                             },
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w700,
@@ -244,11 +244,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           Text(
                             switch (activeEntry?.format) {
                               PortfolioFileFormat.encryptedProtobuf =>
-                                'Format binaire moderne chiffré AES-256 (rapide, compact, compatible PC)',
-                              PortfolioFileFormat.encryptedXml =>
-                                'Format XML chiffré AES-256 (compatible Portfolio Performance PC)',
-                              _ =>
-                                'Non chiffré — activez AES-256 + Protobuf avant de synchroniser sur le cloud',
+                                l10n.setEncryptedProtobufSubtitle,
+                              PortfolioFileFormat.encryptedXml => l10n.setEncryptedXmlSubtitle,
+                              _ => l10n.setUnencryptedSubtitle,
                             },
                             style: theme.textTheme.bodySmall,
                           ),
@@ -272,8 +270,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       ),
                       label: Text(
                         activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
-                            ? 'AES-256 + Protobuf (actif)'
-                            : 'Chiffrer AES-256 + Protobuf',
+                            ? l10n.setAesProtobufActive
+                            : l10n.setEncryptAesProtobuf,
                       ),
                     ),
                     OutlinedButton.icon(
@@ -286,8 +284,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       ),
                       label: Text(
                         activeEntry?.format == PortfolioFileFormat.encryptedXml
-                            ? 'AES-256 XML (actif)'
-                            : 'Chiffrer AES-256 (XML)',
+                            ? l10n.setAesXmlActive
+                            : l10n.setEncryptAesXml,
                       ),
                     ),
                     if (activeEntry?.format.isEncrypted ?? false)
@@ -296,10 +294,10 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           final bio = ref.read(biometricLockServiceProvider);
                           if (bio.isPlatformSupported && await bio.isBiometricAvailable()) {
                             final ok = await bio.authenticate(
-                              reason: 'Confirmez votre identité pour retirer le chiffrement AES-256',
+                              reason: l10n.setBiometricRemoveEncryptionReason,
                             );
                             if (!ok) {
-                              _snack('Vérification annulée : chiffrement conservé.');
+                              _snack(l10n.setVerificationCancelledEncryptionKept);
                               return;
                             }
                           } else if (activeEntry != null) {
@@ -308,10 +306,10 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                                 .readPortfolioPassword(activeEntry.id);
                             if (stored != null && stored.isNotEmpty) {
                               final entered = await _askPasswordDialog(
-                                title: 'Confirmer le mot de passe AES-256 actuel',
+                                title: l10n.setConfirmCurrentAesPasswordTitle,
                               );
                               if (entered == null || entered != stored) {
-                                _snack('Mot de passe incorrect : chiffrement conservé.');
+                                _snack(l10n.setWrongPasswordEncryptionKept);
                                 return;
                               }
                             }
@@ -319,9 +317,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
                                 targetFormat: PortfolioFileFormat.zip,
                               );
-                          _snack('Fichier repassé en ZIP XML standard.');
+                          _snack(l10n.setConvertedToZipSnack);
                         },
-                        child: const Text('Déchiffrer (ZIP standard)'),
+                        child: Text(l10n.setDecryptToZipButton),
                       ),
                   ],
                 ),
@@ -333,7 +331,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
 
           // 2. Google Drive Sync Card (hidden in FOSS / F-Droid builds)
           if (!SettingsAndSyncScreen.isFossBuild) ...[
-          Text(l10n?.syncGoogleDrive ?? 'Synchronisation Google Drive', style: theme.textTheme.titleLarge),
+          Text(l10n.syncGoogleDrive, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
@@ -357,14 +355,14 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                         children: [
                           Text(
                             _driveUserEmail != null
-                                ? 'Connecté : $_driveUserEmail'
-                                : 'Non connecté à Google Drive',
+                                ? l10n.setDriveConnectedAs(_driveUserEmail!)
+                                : l10n.setDriveNotConnected,
                             style: theme.textTheme.titleMedium,
                           ),
                           Text(
                             activeEntry?.driveFileId != null
-                                ? 'Fichier lié à Google Drive'
-                                : 'Portefeuille local uniquement',
+                                ? l10n.setDriveLinkedSubtitle
+                                : l10n.setLocalPortfolioOnly,
                             style: theme.textTheme.bodySmall,
                           ),
                         ],
@@ -381,7 +379,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       FilledButton.icon(
                         onPressed: _connectGoogleDrive,
                         icon: const Icon(Icons.login_rounded, size: 18),
-                        label: const Text('Se connecter'),
+                        label: Text(l10n.setSignInButton),
                       )
                     else ...[
                       FilledButton.icon(
@@ -393,19 +391,19 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                                 child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                               )
                             : const Icon(Icons.sync_rounded, size: 18),
-                        label: const Text('Synchroniser'),
+                        label: Text(l10n.setSyncButton),
                       ),
                       OutlinedButton.icon(
                         onPressed: _browseDriveFiles,
                         icon: const Icon(Icons.folder_open_rounded, size: 18),
-                        label: const Text('Ouvrir depuis Drive'),
+                        label: Text(l10n.setOpenFromDriveButton),
                       ),
                       TextButton(
                         onPressed: () async {
                           await drive.signOut();
                           setState(() => _driveUserEmail = null);
                         },
-                        child: const Text('Déconnecter'),
+                        child: Text(l10n.setSignOutButton),
                       ),
                     ],
                   ],
@@ -413,10 +411,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 const Divider(height: 22),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Auto-synchro au lancement'),
-                  subtitle: const Text(
-                    'Vérifie automatiquement si le fichier Drive (PC) a changé à l\'ouverture',
-                  ),
+                  title: Text(l10n.setAutoSyncDriveTitle),
+                  subtitle: Text(l10n.setAutoSyncDriveSubtitle),
                   value: settings.autoSyncDriveOnLaunch,
                   onChanged: (v) =>
                       ref.read(appSettingsProvider.notifier).setAutoSyncDriveOnLaunch(v),
@@ -428,19 +424,21 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           ],
 
           // 3. WebDAV / Nextcloud / kDrive Sync Card (Zero-Google alternative)
-          Text('Synchronisation WebDAV / Nextcloud', style: theme.textTheme.titleLarge),
+          Text(l10n.setWebDavSectionTitle, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _webDavUrl != null ? 'Serveur : $_webDavUrl' : 'Non configuré (Nextcloud, kDrive, NAS...)',
+                  _webDavUrl != null
+                      ? l10n.setWebDavServerLabel(_webDavUrl!)
+                      : l10n.setWebDavNotConfigured,
                   style: theme.textTheme.titleMedium,
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'HTTPS obligatoire • Identifiants stockés dans le Keystore matériel.',
+                  l10n.setWebDavHttpsHint,
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
@@ -451,18 +449,20 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                     OutlinedButton.icon(
                       onPressed: _configureWebDavDialog,
                       icon: const Icon(Icons.dns_rounded, size: 18),
-                      label: Text(_webDavUrl == null ? 'Configurer WebDAV' : 'Modifier serveur'),
+                      label: Text(
+                        _webDavUrl == null ? l10n.setConfigureWebDavButton : l10n.setEditServerButton,
+                      ),
                     ),
                     if (_webDavUrl != null) ...[
                       FilledButton.icon(
                         onPressed: _uploadToWebDav,
                         icon: const Icon(Icons.cloud_upload_rounded, size: 18),
-                        label: const Text('Envoyer'),
+                        label: Text(l10n.setWebDavUploadButton),
                       ),
                       OutlinedButton.icon(
                         onPressed: _browseWebDavFiles,
                         icon: const Icon(Icons.cloud_download_rounded, size: 18),
-                        label: const Text('Parcourir'),
+                        label: Text(l10n.setWebDavBrowseButton),
                       ),
                     ],
                   ],
@@ -477,11 +477,11 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Fichiers .portfolio (${pState.entries.length})', style: theme.textTheme.titleLarge),
+              Text(l10n.setPortfolioFilesSection(pState.entries.length), style: theme.textTheme.titleLarge),
               TextButton.icon(
                 onPressed: _createBlankPortfolioDialog,
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Nouveau'),
+                label: Text(l10n.setNewButton),
               ),
             ],
           ),
@@ -511,19 +511,19 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       ),
                       subtitle: Text(
                         '${_formatLabel(entry.format)}'
-                        '${entry.safUri != null ? ' • SAF (In-Place)' : (entry.driveFileId != null ? ' • Drive' : ' • Local')}'
-                        '${entry.hasUnsyncedChanges ? ' • Modifié' : ''}',
+                        '${entry.safUri != null ? ' • ${l10n.setBadgeSafInPlace}' : (entry.driveFileId != null ? ' • Drive' : ' • ${l10n.statusLocal}')}'
+                        '${entry.hasUnsyncedChanges ? ' • ${l10n.dashStatusModifiedShort}' : ''}',
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            tooltip: 'Renommer',
+                            tooltip: l10n.commonRename,
                             icon: const Icon(Icons.edit_outlined, size: 19),
                             onPressed: () => _renamePortfolioDialog(entry),
                           ),
                           IconButton(
-                            tooltip: 'Supprimer',
+                            tooltip: l10n.delete,
                             icon: const Icon(Icons.delete_outline_rounded, size: 19),
                             onPressed: () =>
                                 ref.read(portfolioProvider.notifier).deletePortfolioFile(entry),
@@ -543,7 +543,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 child: OutlinedButton.icon(
                   onPressed: _importLocalFile,
                   icon: const Icon(Icons.file_open_rounded, size: 18),
-                  label: const Text('Importer .portfolio'),
+                  label: Text(l10n.setImportPortfolioShort),
                 ),
               ),
               const SizedBox(width: 8),
@@ -551,7 +551,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 child: OutlinedButton.icon(
                   onPressed: _exportActiveFile,
                   icon: const Icon(Icons.share_rounded, size: 18),
-                  label: const Text('Exporter / Partager'),
+                  label: Text(l10n.setExportShareShort),
                 ),
               ),
             ],
@@ -563,7 +563,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
               child: FilledButton.tonalIcon(
                 onPressed: _openViaAndroidSaf,
                 icon: const Icon(Icons.folder_shared_rounded, size: 18),
-                label: const Text('Ouvrir via Android SAF (Syncthing / Nextcloud / Drive sans OAuth)'),
+                label: Text(l10n.setOpenViaSafLongButton),
               ),
             ),
             const SizedBox(height: 6),
@@ -571,7 +571,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           TextButton.icon(
             onPressed: () => ref.read(portfolioProvider.notifier).loadNewDemoPortfolio(),
             icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-            label: const Text('Générer un portefeuille de démonstration'),
+            label: Text(l10n.setGenerateDemoPortfolio),
           ),
 
           const SizedBox(height: 20),
@@ -580,15 +580,15 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Snapshots locaux (${_snapshots.length}/5)', style: theme.textTheme.titleLarge),
+              Text(l10n.setLocalSnapshotsSection(_snapshots.length), style: theme.textTheme.titleLarge),
               TextButton.icon(
                 onPressed: () async {
                   await ref.read(portfolioProvider.notifier).createManualSnapshot();
                   await _loadSnapshots();
-                  _snack('Snapshot local créé.');
+                  _snack(l10n.setLocalSnapshotCreatedSnack);
                 },
                 icon: const Icon(Icons.save_alt_rounded, size: 18),
-                label: const Text('Sauvegarder'),
+                label: Text(l10n.setBackupSnapshotButton),
               ),
             ],
           ),
@@ -596,11 +596,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           FintechCard(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: _snapshots.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(14),
-                    child: Text(
-                      'Les 5 dernières versions de ton fichier .portfolio sont archivées automatiquement avant chaque modification.',
-                    ),
+                ? Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(l10n.setSnapshotsEmptyInfo),
                   )
                 : Column(
                     children: [
@@ -611,15 +609,18 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           final stat = snap.statSync();
                           final kb = (stat.size / 1024).toStringAsFixed(1);
                           final mod = stat.modified;
-                          final label =
-                              '${mod.day.toString().padLeft(2, '0')}/${mod.month.toString().padLeft(2, '0')}/${mod.year} à ${mod.hour.toString().padLeft(2, '0')}:${mod.minute.toString().padLeft(2, '0')}';
+                          final dateStr =
+                              '${mod.day.toString().padLeft(2, '0')}/${mod.month.toString().padLeft(2, '0')}/${mod.year}';
+                          final timeStr =
+                              '${mod.hour.toString().padLeft(2, '0')}:${mod.minute.toString().padLeft(2, '0')}';
+                          final label = l10n.setSnapshotDateTimeAt(dateStr, timeStr);
                           return ListTile(
                             leading: const Icon(Icons.history_rounded, color: AppColors.primaryLight),
-                            title: Text('Snapshot du $label'),
-                            subtitle: Text('$kb Ko'),
+                            title: Text(l10n.setSnapshotItemTitle(label)),
+                            subtitle: Text(l10n.setFileSizeKb(kb)),
                             trailing: OutlinedButton(
                               onPressed: () => _confirmRestoreSnapshot(snap, label),
-                              child: const Text('Restaurer'),
+                              child: Text(l10n.commonRestore),
                             ),
                           );
                         }),
@@ -631,7 +632,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           const SizedBox(height: 20),
 
           // 5. Security, Appearance & Language
-          Text('Sécurité, Apparence & Langue', style: theme.textTheme.titleLarge),
+          Text(l10n.setSecurityAppearanceSection, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
@@ -640,18 +641,16 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.fingerprint_rounded, color: AppColors.primaryLight),
-                  title: const Text('Verrouillage par empreinte digitale'),
-                  subtitle: const Text(
-                    'Demande votre empreinte à l\'ouverture et au retour en premier plan',
-                  ),
+                  title: Text(l10n.setFingerprintLockTitle),
+                  subtitle: Text(l10n.setFingerprintLockSubtitle),
                   value: settings.biometricLockEnabled,
                   onChanged: _toggleBiometricLock,
                 ),
                 if (settings.biometricLockEnabled) ...[
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Biométrie stricte uniquement'),
-                    subtitle: const Text('Refuse le repli vers le code PIN de l\'appareil'),
+                    title: Text(l10n.setStrictBiometricTitle),
+                    subtitle: Text(l10n.setStrictBiometricSubtitle),
                     value: settings.biometricStrictOnly,
                     onChanged: (v) =>
                         ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(v),
@@ -660,14 +659,14 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Verrouillage auto (inactivité)'),
+                      Text(l10n.setAutoLockInactivityLabel),
                       DropdownButton<int>(
                         value: settings.inactivityTimeoutMinutes,
-                        items: const [
-                          DropdownMenuItem(value: 0, child: Text('Jamais')),
-                          DropdownMenuItem(value: 1, child: Text('1 min')),
-                          DropdownMenuItem(value: 5, child: Text('5 min')),
-                          DropdownMenuItem(value: 15, child: Text('15 min')),
+                        items: [
+                          DropdownMenuItem(value: 0, child: Text(l10n.setInactivityNever)),
+                          DropdownMenuItem(value: 1, child: Text(l10n.setInactivityMinutes(1))),
+                          DropdownMenuItem(value: 5, child: Text(l10n.setInactivityMinutes(5))),
+                          DropdownMenuItem(value: 15, child: Text(l10n.setInactivityMinutes(15))),
                         ],
                         onChanged: (v) {
                           if (v != null) {
@@ -682,39 +681,39 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.screenshot_monitor_rounded, color: AppColors.secondary),
-                  title: const Text('Bloquer captures & aperçu récent'),
-                  subtitle: const Text('Active Android FLAG_SECURE et le voile d\'arrière-plan'),
+                  title: Text(l10n.setBlockScreenshotsTitle),
+                  subtitle: Text(l10n.setBlockScreenshotsSubtitle),
                   value: settings.screenshotProtectionEnabled,
                   onChanged: (v) =>
                       ref.read(appSettingsProvider.notifier).setScreenshotProtection(v),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Mode discret'),
-                  subtitle: const Text('Masque les montants en € (les % restent visibles)'),
+                  title: Text(l10n.discreetMode),
+                  subtitle: Text(l10n.setDiscreetModeSubtitle),
                   value: settings.discreetMode,
                   onChanged: (_) => ref.read(appSettingsProvider.notifier).toggleDiscreetMode(),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Mode discret au démarrage'),
-                  subtitle: const Text('Démarre toujours l\'application avec les € masqués'),
+                  title: Text(l10n.setDiscreetOnLaunchTitle),
+                  subtitle: Text(l10n.setDiscreetOnLaunchSubtitle),
                   value: settings.discreetOnLaunch,
                   onChanged: (v) =>
                       ref.read(appSettingsProvider.notifier).setDiscreetOnLaunch(v),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Secouer pour masquer / afficher'),
-                  subtitle: const Text('Secouez le téléphone pour basculer le mode discret'),
+                  title: Text(l10n.setShakeToToggleTitle),
+                  subtitle: Text(l10n.setShakeToToggleSubtitle),
                   value: settings.shakeToToggleDiscreet,
                   onChanged: (v) =>
                       ref.read(appSettingsProvider.notifier).setShakeToToggleDiscreet(v),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Widget Android discret (% uniquement)'),
-                  subtitle: const Text('Affiche la courbe sparkline et le % sans le montant en €'),
+                  title: Text(l10n.setWidgetDiscreetTitle),
+                  subtitle: Text(l10n.setWidgetDiscreetSubtitle),
                   value: settings.widgetDiscreetMode,
                   onChanged: (v) async {
                     await ref.read(appSettingsProvider.notifier).setWidgetDiscreetMode(v);
@@ -725,23 +724,23 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 ),
                 const Divider(),
                 const SizedBox(height: 8),
-                Text('Thème', style: theme.textTheme.titleMedium),
+                Text(l10n.setThemeLabel, style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
                 SegmentedButton<ThemeMode>(
                   segments: [
                     ButtonSegment(
                       value: ThemeMode.dark,
-                      label: Text(l10n?.darkMode ?? 'Sombre'),
+                      label: Text(l10n.darkMode),
                       icon: const Icon(Icons.dark_mode_rounded, size: 16),
                     ),
                     ButtonSegment(
                       value: ThemeMode.light,
-                      label: Text(l10n?.lightMode ?? 'Clair'),
+                      label: Text(l10n.lightMode),
                       icon: const Icon(Icons.light_mode_rounded, size: 16),
                     ),
                     ButtonSegment(
                       value: ThemeMode.system,
-                      label: Text(l10n?.systemMode ?? 'Système'),
+                      label: Text(l10n.systemMode),
                     ),
                   ],
                   selected: {settings.themeMode},
@@ -749,14 +748,14 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       ref.read(appSettingsProvider.notifier).setThemeMode(v.first),
                 ),
                 const SizedBox(height: 16),
-                Text(l10n?.language ?? 'Langue', style: theme.textTheme.titleMedium),
+                Text(l10n.language, style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
                 SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'sys', label: Text('Auto')),
-                    ButtonSegment(value: 'fr', label: Text('FR')),
-                    ButtonSegment(value: 'en', label: Text('EN')),
-                    ButtonSegment(value: 'de', label: Text('DE')),
+                  segments: [
+                    ButtonSegment(value: 'sys', label: Text(l10n.setLanguageAuto)),
+                    const ButtonSegment(value: 'fr', label: Text('FR')),
+                    const ButtonSegment(value: 'en', label: Text('EN')),
+                    const ButtonSegment(value: 'de', label: Text('DE')),
                   ],
                   selected: {settings.locale?.languageCode ?? 'sys'},
                   onSelectionChanged: (v) {
@@ -770,9 +769,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.bug_report_outlined, color: AppColors.primaryLight),
-                  title: Text(l10n?.diagnosticsLogTitle ?? 'Journal diagnostic local'),
+                  title: Text(l10n.diagnosticsLogTitle),
                   subtitle: Text(
-                    '${AppLogger.entries.length} • ${l10n?.diagnosticsLogSubtitle ?? 'aucun montant ni mot de passe'}',
+                    '${AppLogger.entries.length} • ${l10n.diagnosticsLogSubtitle}',
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: _showDiagnosticsLogDialog,

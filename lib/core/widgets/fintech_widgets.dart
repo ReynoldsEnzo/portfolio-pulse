@@ -3,6 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../formatting/formatters.dart';
+import '../l10n/l10n_ext.dart';
 import '../theme/app_theme.dart';
 
 class FintechCard extends StatelessWidget {
@@ -95,21 +96,21 @@ class PeriodSelectorBar extends StatelessWidget {
     this.onPickCustomDate,
   });
 
-  static const _labels = <(ReportingPeriod, String)>[
-    (ReportingPeriod.p1M, '1M'),
-    (ReportingPeriod.p3M, '3M'),
-    (ReportingPeriod.p6M, '6M'),
-    (ReportingPeriod.ytd, 'YTD'),
-    (ReportingPeriod.p1Y, '1A'),
-    (ReportingPeriod.p3Y, '3A'),
-    (ReportingPeriod.p5Y, '5A'),
-    (ReportingPeriod.max, 'Max'),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final isCustom = selected == ReportingPeriod.custom;
+    final labels = <(ReportingPeriod, String)>[
+      (ReportingPeriod.p1M, l10n.period1M),
+      (ReportingPeriod.p3M, l10n.period3M),
+      (ReportingPeriod.p6M, l10n.period6M),
+      (ReportingPeriod.ytd, l10n.periodYTD),
+      (ReportingPeriod.p1Y, l10n.period1Y),
+      (ReportingPeriod.p3Y, l10n.period3Y),
+      (ReportingPeriod.p5Y, l10n.period5Y),
+      (ReportingPeriod.max, l10n.periodMax),
+    ];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
@@ -154,7 +155,7 @@ class PeriodSelectorBar extends StatelessWidget {
                       Text(
                         customStartDate != null
                             ? AppFormatters.dateShort(customStartDate!)
-                            : 'Date',
+                            : l10n.periodCustomDate,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -174,7 +175,7 @@ class PeriodSelectorBar extends StatelessWidget {
                 ),
               ),
             ),
-          ..._labels.map((item) {
+          ...labels.map((item) {
             final isSelected = item.$1 == selected;
             return Padding(
               padding: const EdgeInsets.only(right: 6),
@@ -318,10 +319,11 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     if (widget.series.length < 2) {
       return SizedBox(
         height: widget.height,
-        child: const Center(child: Text('Pas assez de données pour afficher le graphique')),
+        child: Center(child: Text(l10n.chartNotEnoughData)),
       );
     }
 
@@ -406,7 +408,7 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
             final deltaColor = deltaPositive ? AppColors.gain : AppColors.loss;
 
             final metricText = widget.percentageMode
-                ? 'TTWROR ${AppFormatters.percent(ttwrorRel)}'
+                ? '${l10n.ttwror} ${AppFormatters.percent(ttwrorRel)}'
                 : '${AppFormatters.currency(wealthDelta, currencyCode: widget.baseCurrency, discreet: widget.discreet, signed: true)} (${AppFormatters.percent(ttwrorRel)})';
 
             compareBanner = Positioned(
@@ -571,7 +573,7 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                               );
                             } else if (hasBench) {
                               return LineTooltipItem(
-                                '${widget.benchmarkLabel ?? 'Benchmark'} : ${AppFormatters.percent(spot.y / 100.0)}',
+                                '${widget.benchmarkLabel ?? l10n.chartBenchmark} : ${AppFormatters.percent(spot.y / 100.0)}',
                                 const TextStyle(
                                   color: AppColors.warning,
                                   fontWeight: FontWeight.w600,
@@ -580,7 +582,13 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                               );
                             } else {
                               return LineTooltipItem(
-                                'Investi : ${AppFormatters.currency(pt.investedCapital, currencyCode: widget.baseCurrency, discreet: widget.discreet)}',
+                                l10n.chartInvestedTooltip(
+                                  AppFormatters.currency(
+                                    pt.investedCapital,
+                                    currencyCode: widget.baseCurrency,
+                                    discreet: widget.discreet,
+                                  ),
+                                ),
                                 const TextStyle(
                                   color: AppColors.primaryLight,
                                   fontWeight: FontWeight.w600,
@@ -670,9 +678,10 @@ class MonthlyReturnsHeatmap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final years = heatmap.keys.toList()..sort((a, b) => b.compareTo(a));
     if (years.isEmpty) {
-      return const Center(child: Text('Aucune donnée mensuelle'));
+      return Center(child: Text(l10n.chartNoMonthlyData));
     }
 
     final theme = Theme.of(context);
@@ -699,7 +708,7 @@ class MonthlyReturnsHeatmap extends StatelessWidget {
                 width: 58,
                 child: Center(
                   child: Text(
-                    'Total',
+                    l10n.chartHeatmapTotal,
                     style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w800),
                   ),
                 ),

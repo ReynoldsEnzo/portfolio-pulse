@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/security/native_bridge.dart';
 import '../../domain/models/portfolio_models.dart';
@@ -614,9 +615,7 @@ class PortfolioStorageRepository {
                 });
                 throw SafConflictException(
                   entry: conflictEntry,
-                  message:
-                      'Conflit SAF détecté : le fichier lié (Syncthing/Nextcloud/PC) a été modifié '
-                      'depuis son ouverture. Vos modifications locales sont préservées.',
+                  message: currentAppL10n.dataSafConflictMessage,
                 );
               }
             }

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../data/sync/google_drive_sync_service.dart';
@@ -43,7 +43,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     final fullClient = pState.client;
 
     // Identify standalone accounts (not dedicated reference accounts of a single portfolio)
@@ -105,7 +105,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            pState.activeEntry?.name ?? 'Portfolio Pulse',
+                            pState.activeEntry?.name ?? l10n.appTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
@@ -117,12 +117,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     ),
                     Text(
                       pState.activeEntry?.safUri != null
-                          ? '${l10n?.statusSafLinked ?? 'SAF Sync'} • $curr'
+                          ? '${l10n.statusSafLinked} • $curr'
                           : pState.activeEntry?.driveFileId != null
                               ? (pState.activeEntry?.hasUnsyncedChanges == true
-                                  ? '${l10n?.statusUnsynced ?? 'Modifié localement'} • $curr'
-                                  : '${l10n?.statusSynced ?? 'Drive synchronisé'} • $curr')
-                              : '${l10n?.statusLocal ?? 'Local'} • $curr',
+                                  ? '${l10n.statusUnsynced} • $curr'
+                                  : '${l10n.statusSynced} • $curr')
+                              : '${l10n.statusLocal} • $curr',
                       style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
                     ),
                   ],
@@ -133,17 +133,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Recherche globale',
+            tooltip: l10n.dashGlobalSearchTooltip,
             icon: const Icon(Icons.search_rounded, size: 21),
             onPressed: () => _showGlobalSearch(context, fullClient, discreet),
           ),
           IconButton(
-            tooltip: l10n?.quickDcaTooltip ?? 'DCA Express (2 taps)',
+            tooltip: l10n.quickDcaTooltip,
             icon: const Icon(Icons.bolt_rounded, size: 22),
             onPressed: () => _showQuickDcaSheet(context, fullClient, discreet),
           ),
           IconButton(
-            tooltip: l10n?.discreetMode ?? 'Mode discret',
+            tooltip: l10n.discreetMode,
             icon: Icon(
               discreet ? Icons.visibility_off_rounded : Icons.visibility_rounded,
               size: 21,
@@ -151,7 +151,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             onPressed: () => ref.read(appSettingsProvider.notifier).toggleDiscreetMode(),
           ),
           IconButton(
-            tooltip: l10n?.updateQuotes ?? 'Actualiser les cours',
+            tooltip: l10n.updateQuotes,
             icon: pState.isUpdatingQuotes
                 ? const SizedBox(
                     width: 18,
@@ -168,11 +168,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(updatedClient);
                     }
                     if (context.mounted && summary != null) {
+                      final activeL10n = context.l10n;
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            'Cours mis à jour : ${summary.updatedSecurities} titres, ${summary.updatedFxPairs} devises'
-                            '${summary.errors.isNotEmpty ? ' (${summary.errors.length} erreurs)' : ''}',
+                            summary.errors.isNotEmpty
+                                ? activeL10n.dashQuotesUpdatedWithErrors(
+                                    summary.updatedSecurities,
+                                    summary.updatedFxPairs,
+                                    summary.errors.length,
+                                  )
+                                : activeL10n.dashQuotesUpdated(
+                                    summary.updatedSecurities,
+                                    summary.updatedFxPairs,
+                                  ),
                           ),
                         ),
                       );
@@ -199,7 +208,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Conflit Google Drive détecté',
+                            l10n.driveConflictTitle,
                             style: theme.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w800,
                               color: AppColors.warning,
@@ -215,7 +224,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       ],
                     ),
                     Text(
-                      'Ce fichier a été modifié sur PC (Drive) et sur ce téléphone.',
+                      l10n.dashDriveConflictMessage,
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 8),
@@ -229,7 +238,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             pState.pendingDriveConflict!,
                             'remote',
                           ),
-                          child: const Text('Prendre Drive (PC)'),
+                          child: Text(l10n.dashKeepDrivePc),
                         ),
                         OutlinedButton(
                           onPressed: () => _resolveConflict(
@@ -237,7 +246,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             pState.pendingDriveConflict!,
                             'local',
                           ),
-                          child: const Text('Écraser avec mobile'),
+                          child: Text(l10n.overwriteWithMobile),
                         ),
                         TextButton(
                           onPressed: () => _resolveConflict(
@@ -245,7 +254,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             pState.pendingDriveConflict!,
                             'copy',
                           ),
-                          child: const Text('Copie Drive'),
+                          child: Text(l10n.dashSaveDriveCopy),
                         ),
                       ],
                     ),
@@ -268,7 +277,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Conflit fichier Android SAF',
+                            l10n.safConflictTitle,
                             style: theme.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w800,
                               color: AppColors.warning,
@@ -300,20 +309,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                   .resolveSafConflictKeepExternal();
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Version PC/SAF rechargée avec succès.'),
+                                  SnackBar(
+                                    content: Text(context.l10n.dashSafReloadedSuccess),
                                   ),
                                 );
                               }
                             } catch (e) {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Erreur rechargement SAF : $e')),
+                                  SnackBar(
+                                    content: Text(context.l10n.dashSafReloadError(e.toString())),
+                                  ),
                                 );
                               }
                             }
                           },
-                          child: const Text('Recharger version PC (SAF)'),
+                          child: Text(l10n.dashReloadSafPc),
                         ),
                         OutlinedButton(
                           onPressed: () async {
@@ -323,20 +334,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                   .resolveSafConflictForceLocal();
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Modifications mobiles enregistrées sur le fichier SAF.'),
+                                  SnackBar(
+                                    content: Text(context.l10n.dashSafSavedSuccess),
                                   ),
                                 );
                               }
                             } catch (e) {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Erreur écriture SAF : $e')),
+                                  SnackBar(
+                                    content: Text(context.l10n.dashSafWriteError(e.toString())),
+                                  ),
                                 );
                               }
                             }
                           },
-                          child: const Text('Écraser avec mobile'),
+                          child: Text(l10n.overwriteWithMobile),
                         ),
                       ],
                     ),
@@ -356,7 +369,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Taux de change estimés (${stmt.fallbackFxCurrencies.join(', ')}) : actualisez les cours pour récupérer les taux FX réels.',
+                        l10n.dashFxFallbackWarning(stmt.fallbackFxCurrencies.join(', ')),
                         style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
                       ),
                     ),
@@ -364,7 +377,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       onPressed: pState.isUpdatingQuotes
                           ? null
                           : () => ref.read(portfolioProvider.notifier).refreshLiveQuotes(),
-                      child: const Text('Actualiser'),
+                      child: Text(l10n.commonRefresh),
                     ),
                   ],
                 ),
@@ -381,7 +394,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
-                        label: Text(l10n?.allFilter ?? 'Tous'),
+                        label: Text(l10n.allFilter),
                         selected: !pState.hasScopeFilter,
                         visualDensity: VisualDensity.compact,
                         onSelected: (_) => ref.read(portfolioProvider.notifier).setScopeFilter(),
@@ -432,7 +445,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(l10n?.totalWealth ?? 'Patrimoine total', style: theme.textTheme.bodySmall),
+                          Text(l10n.totalWealth, style: theme.textTheme.bodySmall),
                           const SizedBox(height: 3),
                           Text(
                             AppFormatters.currency(
@@ -450,7 +463,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           GainPill(ratio: perf.ttwror),
                           const SizedBox(height: 5),
                           Text(
-                            'TTWROR',
+                            l10n.ttwror,
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
@@ -471,13 +484,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           runSpacing: 4,
                           children: [
                             _InlineStat(
-                              label: '24h',
+                              label: l10n.dashLabel24h,
                               value:
                                   '${AppFormatters.currency(total24h, currencyCode: curr, discreet: discreet, signed: true)} (${AppFormatters.percent(total24hRatio)})',
                               color: total24h >= 0 ? AppColors.gain : AppColors.loss,
                             ),
                             _InlineStat(
-                              label: 'TRI',
+                              label: l10n.dashIrrShort,
                               value: AppFormatters.percent(perf.irr),
                               color: perf.irr >= 0 ? AppColors.gain : AppColors.loss,
                             ),
@@ -496,7 +509,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             border: Border.all(color: theme.colorScheme.outline),
                           ),
                           child: Text(
-                            _ttwrorChartMode ? 'TTWROR %' : 'Valeur €',
+                            _ttwrorChartMode
+                                ? l10n.dashChartModeTtwror
+                                : l10n.dashChartModeValue(AppFormatters.currencySymbol(curr)),
                             style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
@@ -525,7 +540,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           ),
                           const SizedBox(width: 5),
                           Text(
-                            'Depuis le ${AppFormatters.dateShort(perf.startDate)}',
+                            '${l10n.sinceDatePrefix} ${AppFormatters.dateShort(perf.startDate)}',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: AppColors.primaryLight,
                               fontWeight: FontWeight.w600,
@@ -577,25 +592,31 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Actifs à risque (${riskAssets.length})',
+                      '${l10n.riskAssets} (${riskAssets.length})',
                       style: theme.textTheme.titleLarge,
                     ),
                     Text(
-                      'Titres : ${AppFormatters.currency(stmt.totalSecuritiesBase, currencyCode: curr, discreet: discreet)}',
+                      l10n.dashSecuritiesTotal(
+                        AppFormatters.currency(
+                          stmt.totalSecuritiesBase,
+                          currencyCode: curr,
+                          discreet: discreet,
+                        ),
+                      ),
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
                 ),
                 PopupMenuButton<_AssetSort>(
-                  tooltip: 'Trier les actifs',
+                  tooltip: l10n.dashSortAssetsTooltip,
                   icon: const Icon(Icons.sort_rounded, size: 21),
                   initialValue: _sort,
                   onSelected: (v) => setState(() => _sort = v),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: _AssetSort.valueDesc, child: Text('Valeur totale')),
-                    PopupMenuItem(value: _AssetSort.dailyDesc, child: Text('Gain 24h')),
-                    PopupMenuItem(value: _AssetSort.totalGainDesc, child: Text('Gain total')),
-                    PopupMenuItem(value: _AssetSort.nameAsc, child: Text('Nom A-Z')),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: _AssetSort.valueDesc, child: Text(l10n.dashSortTotalValue)),
+                    PopupMenuItem(value: _AssetSort.dailyDesc, child: Text(l10n.dashSortDailyGain)),
+                    PopupMenuItem(value: _AssetSort.totalGainDesc, child: Text(l10n.totalReturn)),
+                    PopupMenuItem(value: _AssetSort.nameAsc, child: Text(l10n.dashSortNameAsc)),
                   ],
                 ),
               ],
@@ -603,8 +624,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             const SizedBox(height: 10),
 
             if (riskAssets.isEmpty)
-              const FintechCard(
-                child: Text('Aucun actif à risque détenu pour le moment.'),
+              FintechCard(
+                child: Text(l10n.dashNoRiskAssets),
               )
             else
               ...riskAssets.map(
@@ -645,12 +666,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Liquidités & Comptes (${stmt.cashAccounts.length})',
-                            style: theme.textTheme.titleMedium),
+                        Text(
+                          l10n.dashCashAndAccountsCount(stmt.cashAccounts.length),
+                          style: theme.textTheme.titleMedium,
+                        ),
                         Text(
                           stmt.totalWealthBase > 0
-                              ? '${(stmt.totalCashBase / stmt.totalWealthBase * 100).toStringAsFixed(1)} % du patrimoine'
-                              : 'Comptes espèces',
+                              ? l10n.dashPercentOfWealth(
+                                  (stmt.totalCashBase / stmt.totalWealthBase * 100)
+                                      .toStringAsFixed(1),
+                                )
+                              : l10n.dashCashAccounts,
                           style: theme.textTheme.bodySmall,
                         ),
                       ],

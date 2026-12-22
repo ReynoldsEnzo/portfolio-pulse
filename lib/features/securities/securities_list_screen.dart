@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../state/portfolio_providers.dart';
 import 'security_detail_screen.dart';
@@ -32,16 +32,16 @@ class _SecuritiesListScreenState extends ConsumerState<SecuritiesListScreen> {
           (s.isin?.toLowerCase().contains(q) ?? false);
     }).toList();
 
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('${l10n?.allSecuritiesTitle ?? 'Tous les titres'} (${secs.length})'),
+        title: Text('${l10n.allSecuritiesTitle} (${secs.length})'),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => showSecurityEditorDialog(context, ref),
         icon: const Icon(Icons.add_rounded),
-        label: Text(l10n?.newSecurity ?? 'Nouveau titre'),
+        label: Text(l10n.newSecurity),
       ),
       body: Column(
         children: [
@@ -49,7 +49,7 @@ class _SecuritiesListScreenState extends ConsumerState<SecuritiesListScreen> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             child: TextField(
               decoration: InputDecoration(
-                hintText: l10n?.search ?? 'Rechercher un titre, ISIN, ticker...',
+                hintText: l10n.search,
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
               ),
               onChanged: (v) => setState(() => _query = v.trim()),
@@ -77,7 +77,9 @@ class _SecuritiesListScreenState extends ConsumerState<SecuritiesListScreen> {
                               [
                                 if (sec.tickerSymbol != null) sec.tickerSymbol!,
                                 if (sec.isin != null) sec.isin!,
-                                sec.feed ?? 'MANUAL',
+                                (sec.feed == null || sec.feed == 'MANUAL')
+                                    ? l10n.secFeedManual
+                                    : sec.feed!,
                               ].join(' • '),
                               style: Theme.of(context).textTheme.bodySmall,
                             ),

@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/models/portfolio_models.dart';
@@ -22,21 +22,21 @@ class AccountsAndPlansScreen extends ConsumerWidget {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     return DefaultTabController(
       length: 4,
       initialIndex: initialTab.clamp(0, 3),
       child: Scaffold(
         appBar: AppBar(
-          title: Text(l10n?.accountsTabTitle ?? 'Comptes, Plans & Listes'),
+          title: Text(l10n.accountsTabTitle),
           bottom: TabBar(
             isScrollable: true,
             tabs: [
-              Tab(text: l10n?.accounts ?? 'Comptes'),
-              Tab(text: l10n?.portfolios ?? 'Portefeuilles'),
-              Tab(text: l10n?.investmentPlans ?? 'Plans DCA'),
-              Tab(text: l10n?.watchlists ?? 'Watchlists'),
+              Tab(text: l10n.accounts),
+              Tab(text: l10n.portfolios),
+              Tab(text: l10n.investmentPlans),
+              Tab(text: l10n.watchlists),
             ],
           ),
         ),
@@ -62,11 +62,12 @@ class _AccountsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
+    final l10n = context.l10n;
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _editAccount(context, ref),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Compte'),
+        label: Text(l10n.accAccountSingular),
       ),
       body: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
@@ -90,7 +91,7 @@ class _AccountsTab extends ConsumerWidget {
                     children: [
                       Text(acc.name, style: Theme.of(context).textTheme.titleMedium),
                       Text(
-                        '${acc.currencyCode} • ${acc.transactions.length} opérations',
+                        l10n.accCurrencyTxCount(acc.currencyCode, acc.transactions.length),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       if (acc.note != null && acc.note!.isNotEmpty)
@@ -111,6 +112,7 @@ class _AccountsTab extends ConsumerWidget {
   }
 
   Future<void> _editAccount(BuildContext context, WidgetRef ref, {Account? existing}) async {
+    final l10n = context.l10n;
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final currCtrl = TextEditingController(text: existing?.currencyCode ?? client.baseCurrency);
     final noteCtrl = TextEditingController(text: existing?.note ?? '');
@@ -118,20 +120,20 @@ class _AccountsTab extends ConsumerWidget {
       final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? 'Nouveau compte espèces' : 'Modifier le compte'),
+        title: Text(existing == null ? l10n.accNewCashAccountTitle : l10n.accEditAccountTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nom')),
+            TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
             const SizedBox(height: 10),
-            TextField(controller: currCtrl, decoration: const InputDecoration(labelText: 'Devise')),
+            TextField(controller: currCtrl, decoration: InputDecoration(labelText: l10n.commonCurrency)),
             const SizedBox(height: 10),
-            TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Note')),
+            TextField(controller: noteCtrl, decoration: InputDecoration(labelText: l10n.commonNote)),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
         ],
       ),
     );
@@ -158,11 +160,12 @@ class _PortfoliosTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _editPortfolio(context, ref),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Portefeuille'),
+        label: Text(l10n.accPortfolioSingular),
       ),
       body: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
@@ -181,7 +184,7 @@ class _PortfoliosTab extends ConsumerWidget {
               ),
               title: Text(p.name, style: Theme.of(context).textTheme.titleMedium),
               subtitle: Text(
-                '${p.transactions.length} opérations • Compte réf: ${refAcc?.name ?? 'Aucun'}',
+                l10n.accPortfolioSubtitle(p.transactions.length, refAcc?.name ?? l10n.commonNone),
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
             ),
@@ -192,6 +195,7 @@ class _PortfoliosTab extends ConsumerWidget {
   }
 
   Future<void> _editPortfolio(BuildContext context, WidgetRef ref, {Portfolio? existing}) async {
+    final l10n = context.l10n;
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final noteCtrl = TextEditingController(text: existing?.note ?? '');
     String? refAccUuid = existing?.referenceAccountUuid ?? client.accounts.firstOrNull?.uuid;
@@ -200,27 +204,27 @@ class _PortfoliosTab extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'Nouveau portefeuille titres' : 'Modifier le portefeuille'),
+          title: Text(existing == null ? l10n.accNewPortfolioTitle : l10n.accEditPortfolioTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nom')),
+              TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: client.accounts.any((a) => a.uuid == refAccUuid) ? refAccUuid : null,
-                decoration: const InputDecoration(labelText: 'Compte espèces de référence'),
+                decoration: InputDecoration(labelText: l10n.accReferenceAccountLabel),
                 items: client.accounts
                     .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
                     .toList(),
                 onChanged: (v) => setLocal(() => refAccUuid = v),
               ),
               const SizedBox(height: 10),
-              TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Note')),
+              TextField(controller: noteCtrl, decoration: InputDecoration(labelText: l10n.commonNote)),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
           ],
         ),
       ),
@@ -248,14 +252,15 @@ class _PlansTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _editPlan(context, ref),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Plan DCA'),
+        label: Text(l10n.accPlanFab),
       ),
       body: client.plans.isEmpty
-          ? const Center(child: Text('Aucun plan d\'épargne configuré'))
+          ? Center(child: Text(l10n.accNoPlans))
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
               itemCount: client.plans.length,
@@ -284,7 +289,11 @@ class _PlansTab extends ConsumerWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${sec?.name ?? 'Titre'} • Tous les ${plan.intervalMonths} mois • ${plan.transactionUuids.length} exécutions',
+                        l10n.accPlanSubtitle(
+                          sec?.name ?? l10n.commonSecurity,
+                          plan.intervalMonths,
+                          plan.transactionUuids.length,
+                        ),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 10),
@@ -294,7 +303,7 @@ class _PlansTab extends ConsumerWidget {
                           OutlinedButton.icon(
                             onPressed: () => _editPlan(context, ref, existing: plan, index: i),
                             icon: const Icon(Icons.edit_rounded, size: 16),
-                            label: const Text('Modifier'),
+                            label: Text(l10n.commonEdit),
                           ),
                           const SizedBox(width: 8),
                           FilledButton.icon(
@@ -302,12 +311,12 @@ class _PlansTab extends ConsumerWidget {
                               await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(plan);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Plan "${plan.name}" exécuté au cours actuel.')),
+                                  SnackBar(content: Text(l10n.accPlanExecutedSnack(plan.name))),
                                 );
                               }
                             },
                             icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                            label: const Text('Exécuter'),
+                            label: Text(l10n.commonExecute),
                           ),
                         ],
                       ),
@@ -325,6 +334,7 @@ class _PlansTab extends ConsumerWidget {
     InvestmentPlan? existing,
     int? index,
   }) async {
+    final l10n = context.l10n;
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final amtCtrl = TextEditingController(
       text: existing != null ? existing.amount.toStringAsFixed(2) : '200',
@@ -340,17 +350,17 @@ class _PlansTab extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'Nouveau plan d\'épargne' : 'Modifier le plan'),
+          title: Text(existing == null ? l10n.accNewPlanTitle : l10n.accEditPlanTitle),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nom')),
+                TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: client.securities.any((s) => s.uuid == secUuid) ? secUuid : null,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Titre'),
+                  decoration: InputDecoration(labelText: l10n.commonSecurity),
                   items: client.securities
                       .map((s) => DropdownMenuItem(value: s.uuid, child: Text(s.name, overflow: TextOverflow.ellipsis)))
                       .toList(),
@@ -359,7 +369,7 @@ class _PlansTab extends ConsumerWidget {
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: client.portfolios.any((p) => p.uuid == portUuid) ? portUuid : null,
-                  decoration: const InputDecoration(labelText: 'Portefeuille'),
+                  decoration: InputDecoration(labelText: l10n.accPortfolioSingular),
                   items: client.portfolios
                       .map((p) => DropdownMenuItem(value: p.uuid, child: Text(p.name)))
                       .toList(),
@@ -368,7 +378,7 @@ class _PlansTab extends ConsumerWidget {
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: client.accounts.any((a) => a.uuid == accUuid) ? accUuid : null,
-                  decoration: const InputDecoration(labelText: 'Compte'),
+                  decoration: InputDecoration(labelText: l10n.accAccountSingular),
                   items: client.accounts
                       .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
                       .toList(),
@@ -381,7 +391,7 @@ class _PlansTab extends ConsumerWidget {
                       child: TextField(
                         controller: amtCtrl,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Montant'),
+                        decoration: InputDecoration(labelText: l10n.commonAmount),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -389,7 +399,7 @@ class _PlansTab extends ConsumerWidget {
                       child: TextField(
                         controller: feesCtrl,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Frais'),
+                        decoration: InputDecoration(labelText: l10n.commonFees),
                       ),
                     ),
                   ],
@@ -398,8 +408,8 @@ class _PlansTab extends ConsumerWidget {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
           ],
         ),
       ),
@@ -433,14 +443,15 @@ class _WatchlistsTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _createWatchlist(context, ref),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Watchlist'),
+        label: Text(l10n.accWatchlistSingular),
       ),
       body: client.watchlists.isEmpty
-          ? const Center(child: Text('Aucune watchlist'))
+          ? Center(child: Text(l10n.accNoWatchlists))
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
               itemCount: client.watchlists.length,
@@ -468,9 +479,9 @@ class _WatchlistsTab extends ConsumerWidget {
                       ),
                       const Divider(),
                       if (secs.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('Aucun titre dans cette liste'),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(l10n.accWatchlistEmpty),
                         )
                       else
                         ...secs.map(
@@ -495,6 +506,7 @@ class _WatchlistsTab extends ConsumerWidget {
   }
 
   Future<void> _createWatchlist(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
     final nameCtrl = TextEditingController();
     final selected = <String>{};
     try {
@@ -502,13 +514,13 @@ class _WatchlistsTab extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('Nouvelle Watchlist'),
+          title: Text(l10n.accNewWatchlistTitle),
           content: SizedBox(
             width: 320,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nom')),
+                TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
                 const SizedBox(height: 10),
                 SizedBox(
                   height: 200,
@@ -535,8 +547,8 @@ class _WatchlistsTab extends ConsumerWidget {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Créer')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonCreate)),
           ],
         ),
       ),

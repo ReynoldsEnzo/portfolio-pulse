@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../state/portfolio_providers.dart';
@@ -13,99 +13,99 @@ class MoreHubScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pState = ref.watch(portfolioProvider);
     final client = pState.client;
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n?.toolsAndAnalytics ?? 'Outils & Analyses')),
+      appBar: AppBar(title: Text(l10n.toolsAndAnalytics)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
           _HubTile(
             icon: Icons.account_balance_wallet_rounded,
             color: AppColors.primary,
-            title: l10n?.holdingsDetailedTitle ?? 'État du patrimoine détaillé (FIFO)',
-            subtitle: l10n?.holdingsDetailedSubtitle ?? 'Répartition graphique, PRU FIFO, recherche & comptes espèces',
+            title: l10n.holdingsDetailedTitle,
+            subtitle: l10n.holdingsDetailedSubtitle,
             onTap: () => context.push('/holdings'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.payments_rounded,
             color: AppColors.gain,
-            title: l10n?.dividendsIncomeTitle ?? 'Dividendes & Revenus',
-            subtitle: l10n?.dividendsIncomeSubtitle ?? 'Historique mensuel, annuel, rendement sur coût',
+            title: l10n.dividendsIncomeTitle,
+            subtitle: l10n.dividendsIncomeSubtitle,
             onTap: () => context.push('/dividends'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.pie_chart_rounded,
             color: AppColors.primaryLight,
-            title: '${l10n?.taxonomies ?? 'Taxonomies'} & ${l10n?.rebalancing ?? 'Rééquilibrage'}',
-            subtitle: '${client?.taxonomies.length ?? 0} • ${l10n?.taxonomiesSubtitle ?? 'Allocation cible vs réel'}',
+            title: '${l10n.taxonomies} & ${l10n.rebalancing}',
+            subtitle: '${client?.taxonomies.length ?? 0} • ${l10n.taxonomiesSubtitle}',
             onTap: () => context.push('/taxonomies'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.candlestick_chart_rounded,
             color: AppColors.secondary,
-            title: l10n?.allSecuritiesTitle ?? 'Tous les titres',
-            subtitle: '${client?.securities.length ?? 0} • ${l10n?.allSecuritiesSubtitle ?? 'Cours, fiches, création & notes'}',
+            title: l10n.allSecuritiesTitle,
+            subtitle: '${client?.securities.length ?? 0} • ${l10n.allSecuritiesSubtitle}',
             onTap: () => context.push('/securities'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.account_balance_rounded,
             color: AppColors.warning,
-            title: l10n?.accountsAndPlansTitle ?? 'Comptes, Portefeuilles, Plans & Watchlists',
+            title: l10n.accountsAndPlansTitle,
             subtitle:
-                '${client?.accounts.length ?? 0} ${l10n?.accounts ?? 'comptes'} • ${client?.portfolios.length ?? 0} ${l10n?.portfolios ?? 'portefeuilles'} • ${client?.plans.length ?? 0} ${l10n?.investmentPlans ?? 'plans DCA'}',
+                '${client?.accounts.length ?? 0} ${l10n.accounts} • ${client?.portfolios.length ?? 0} ${l10n.portfolios} • ${client?.plans.length ?? 0} ${l10n.investmentPlans}',
             onTap: () => context.push('/accounts'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.picture_as_pdf_rounded,
             color: AppColors.loss,
-            title: l10n?.pdfImportTitle ?? 'Importer un relevé PDF courtier',
-            subtitle: l10n?.pdfImportSubtitle ?? 'BoursoBank, Fortuneo, Bourse Direct, Trade Republic, Saxo, IBKR, Degiro',
+            title: l10n.pdfImportTitle,
+            subtitle: l10n.pdfImportSubtitle,
             onTap: () => context.push('/pdf-import'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.local_fire_department_rounded,
             color: const Color(0xFFF97316),
-            title: l10n?.fireSimulatorTitle ?? 'Simulateur FIRE & Intérêts composés',
-            subtitle: l10n?.fireSimulatorSubtitle ?? 'Projection 3 scénarios basée sur ton patrimoine et ton épargne réelle',
+            title: l10n.fireSimulatorTitle,
+            subtitle: l10n.fireSimulatorSubtitle,
             onTap: () => context.push('/fire-simulator'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.analytics_rounded,
             color: Colors.purpleAccent,
-            title: l10n?.riskMetricsTitle ?? 'Risques, Devises & Frais cumulés',
-            subtitle: l10n?.riskMetricsSubtitle ?? 'Sharpe, Sortino, corrélation d\'actifs, exposition FX & impôts',
+            title: l10n.riskMetricsTitle,
+            subtitle: l10n.riskMetricsSubtitle,
             onTap: () => context.push('/risk'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.notifications_active_rounded,
             color: AppColors.warning,
-            title: l10n?.alertsTitle ?? 'Alertes de cours & Rappels DCA',
-            subtitle: l10n?.alertsSubtitle ?? 'Notifications locales 100 % privées sans serveur',
+            title: l10n.alertsTitle,
+            subtitle: l10n.alertsSubtitle,
             onTap: () => context.push('/alerts'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.cloud_sync_rounded,
             color: Colors.lightBlueAccent,
-            title: l10n?.settingsSecurityTitle ?? 'Sécurité AES-256, Cloud Sync & Paramètres',
-            subtitle: l10n?.settingsSecuritySubtitle ?? 'Chiffrement .portfolio, Google Drive, WebDAV/Nextcloud, biométrie',
+            title: l10n.settingsSecurityTitle,
+            subtitle: l10n.settingsSecuritySubtitle,
             onTap: () => context.push('/settings'),
           ),
           const SizedBox(height: 10),
           _HubTile(
             icon: Icons.favorite_rounded,
             color: const Color(0xFFEC4899),
-            title: l10n?.supportProjectTitle ?? 'Soutenir le projet (Faire un don)',
-            subtitle: l10n?.supportProjectSubtitle ?? 'Bitcoin (BTC), Ethereum (ETH) & Monero (XMR)',
+            title: l10n.supportProjectTitle,
+            subtitle: l10n.supportProjectSubtitle,
             onTap: () => context.push('/support'),
           ),
         ],

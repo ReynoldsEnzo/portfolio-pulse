@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../state/portfolio_providers.dart';
-import '../l10n/generated/app_localizations.dart';
+import '../l10n/l10n_ext.dart';
 import '../theme/app_theme.dart';
 import 'native_bridge.dart';
 
@@ -20,6 +20,8 @@ class BiometricLockGate extends ConsumerStatefulWidget {
   ConsumerState<BiometricLockGate> createState() => _BiometricLockGateState();
 }
 
+enum _LockStatusReason { inactivity, authFailed }
+
 class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     with WidgetsBindingObserver {
   bool _unlocked = false;
@@ -27,7 +29,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   bool _hasTriggeredInitialAuth = false;
   bool _wasBackgrounded = false;
   bool _privacyVeilVisible = false;
-  String? _statusMessage;
+  _LockStatusReason? _statusReason;
   Timer? _inactivityTimer;
   bool? _lastFlagSecure;
   bool? _lastShakeEnabled;
@@ -70,7 +72,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
         if (mounted && _unlocked && !_isAuthenticating) {
           setState(() {
             _unlocked = false;
-            _statusMessage = 'Verrouillé automatiquement après inactivité.';
+            _statusReason = _LockStatusReason.inactivity;
           });
         }
       },
@@ -98,7 +100,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
           setState(() {
             _unlocked = false;
             _privacyVeilVisible = true;
-            _statusMessage = null;
+            _statusReason = null;
           });
         }
       }
@@ -128,7 +130,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
     setState(() {
       _isAuthenticating = true;
-      _statusMessage = null;
+      _statusReason = null;
     });
 
     final ok = await bioService.authenticate(
@@ -140,7 +142,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       _isAuthenticating = false;
       _unlocked = ok;
       if (!ok) {
-        _statusMessage = 'Authentification annulée ou échouée. Réessayez.';
+        _statusReason = _LockStatusReason.authFailed;
       }
     });
     if (ok) _resetInactivityTimer();
@@ -210,7 +212,12 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     }
 
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
+    final statusMessage = switch (_statusReason) {
+      _LockStatusReason.inactivity => l10n.bioLockedInactivity,
+      _LockStatusReason.authFailed => l10n.bioAuthFailed,
+      null => null,
+    };
     return Scaffold(
       body: Container(
         width: double.infinity,
@@ -253,21 +260,21 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
                 ),
                 const SizedBox(height: 26),
                 Text(
-                  'Portfolio Pulse',
+                  l10n.appTitle,
                   style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  l10n?.biometricLockedSubtitle ?? 'Accès verrouillé par empreinte digitale',
+                  l10n.biometricLockedSubtitle,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.textTheme.bodySmall?.color,
                   ),
                 ),
-                if (_statusMessage != null) ...[
+                if (statusMessage != null) ...[
                   const SizedBox(height: 16),
                   Text(
-                    _statusMessage!,
+                    statusMessage,
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: AppColors.loss, fontSize: 13),
                   ),
@@ -289,9 +296,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
                           )
                         : const Icon(Icons.fingerprint_rounded, size: 22),
                     label: Text(
-                      _isAuthenticating
-                          ? (l10n?.verifying ?? 'Vérification...')
-                          : (l10n?.unlock ?? 'Déverrouiller'),
+                      _isAuthenticating ? l10n.verifying : l10n.unlock,
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                   ),
@@ -313,14 +318,14 @@ class _PrivacyVeilOverlay extends StatelessWidget {
     return Container(
       color: AppColors.darkBg,
       alignment: Alignment.center,
-      child: const Column(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.shield_rounded, color: AppColors.primaryLight, size: 54),
-          SizedBox(height: 12),
+          const Icon(Icons.shield_rounded, color: AppColors.primaryLight, size: 54),
+          const SizedBox(height: 12),
           Text(
-            'Portfolio Pulse',
-            style: TextStyle(
+            context.l10n.appTitle,
+            style: const TextStyle(
               color: Colors.white,
               fontSize: 20,
               fontWeight: FontWeight.w800,

@@ -118,5 +118,1381 @@
   "buyLabel": "Achat",
   "sellLabel": "Vente",
   "depositLabel": "Dépôt",
-  "withdrawalLabel": "Retrait"
+  "withdrawalLabel": "Retrait",
+  "commonRefresh": "Actualiser",
+  "commonManage": "Gérer",
+  "commonSecurity": "Titre",
+  "commonFees": "Frais",
+  "commonCopy": "Copier",
+  "commonClose": "Fermer",
+  "commonEdit": "Modifier",
+  "commonExecute": "Exécuter",
+  "commonCreate": "Créer",
+  "commonAdd": "Ajouter",
+  "commonConfirm": "Valider",
+  "commonClear": "Effacer",
+  "commonName": "Nom",
+  "commonNote": "Note",
+  "commonCurrency": "Devise",
+  "commonDate": "Date",
+  "commonAmount": "Montant",
+  "commonNone": "Aucun",
+  "commonRename": "Renommer",
+  "commonRestore": "Restaurer",
+  "bioLockedInactivity": "Verrouillé automatiquement après inactivité.",
+  "bioAuthFailed": "Authentification annulée ou échouée. Réessayez.",
+  "periodCustomDate": "Date",
+  "chartNotEnoughData": "Pas assez de données pour afficher le graphique",
+  "chartBenchmark": "Benchmark",
+  "chartInvestedTooltip": "Investi : {amount}",
+  "@chartInvestedTooltip": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "chartNoMonthlyData": "Aucune donnée mensuelle",
+  "chartHeatmapTotal": "Total",
+  "dashGlobalSearchTooltip": "Recherche globale",
+  "dashQuotesUpdated": "Cours mis à jour : {securities} titres, {fxPairs} devises",
+  "@dashQuotesUpdated": {
+    "placeholders": {
+      "securities": {
+        "type": "int"
+      },
+      "fxPairs": {
+        "type": "int"
+      }
+    }
+  },
+  "dashQuotesUpdatedWithErrors": "Cours mis à jour : {securities} titres, {fxPairs} devises ({errors} erreurs)",
+  "@dashQuotesUpdatedWithErrors": {
+    "placeholders": {
+      "securities": {
+        "type": "int"
+      },
+      "fxPairs": {
+        "type": "int"
+      },
+      "errors": {
+        "type": "int"
+      }
+    }
+  },
+  "dashDriveConflictMessage": "Ce fichier a été modifié sur PC (Drive) et sur ce téléphone.",
+  "dashKeepDrivePc": "Prendre Drive (PC)",
+  "dashSaveDriveCopy": "Copie Drive",
+  "dashSafReloadedSuccess": "Version PC/SAF rechargée avec succès.",
+  "dashSafReloadError": "Erreur rechargement SAF : {error}",
+  "@dashSafReloadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "dashReloadSafPc": "Recharger version PC (SAF)",
+  "dashSafSavedSuccess": "Modifications mobiles enregistrées sur le fichier SAF.",
+  "dashSafWriteError": "Erreur écriture SAF : {error}",
+  "@dashSafWriteError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "dashFxFallbackWarning": "Taux de change estimés ({currencies}) : actualisez les cours pour récupérer les taux FX réels.",
+  "@dashFxFallbackWarning": {
+    "placeholders": {
+      "currencies": {
+        "type": "String"
+      }
+    }
+  },
+  "dashLabel24h": "24h",
+  "dashIrrShort": "TRI",
+  "dashChartModeTtwror": "TTWROR %",
+  "dashChartModeValue": "Valeur ({currency})",
+  "@dashChartModeValue": {
+    "placeholders": {
+      "currency": {
+        "type": "String"
+      }
+    }
+  },
+  "dashSecuritiesTotal": "Titres : {amount}",
+  "@dashSecuritiesTotal": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "dashSortAssetsTooltip": "Trier les actifs",
+  "dashSortTotalValue": "Valeur totale",
+  "dashSortDailyGain": "Gain 24h",
+  "dashSortNameAsc": "Nom A-Z",
+  "dashNoRiskAssets": "Aucun actif à risque détenu pour le moment.",
+  "dashCashAndAccountsCount": "Liquidités & Comptes ({count})",
+  "@dashCashAndAccountsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dashPercentOfWealth": "{percent} % du patrimoine",
+  "@dashPercentOfWealth": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "dashCashAccounts": "Comptes espèces",
+  "dashSharesAtPrice": "{shares} parts • {price}",
+  "@dashSharesAtPrice": {
+    "placeholders": {
+      "shares": {
+        "type": "String"
+      },
+      "price": {
+        "type": "String"
+      }
+    }
+  },
+  "dashPickStartDateHelp": "Date de début du graphique TTWROR",
+  "dashMyPortfoliosTitle": "Mes portefeuilles (.portfolio)",
+  "dashStatusModifiedShort": "Modifié",
+  "dashManagePlans": "Gérer plans",
+  "dashNoDcaPlansEmpty": "Aucun modèle DCA configuré. Créez un plan dans Comptes & Plans pour exécuter vos achats récurrents en 2 taps.",
+  "dashCreateFirstDcaPlan": "Créer mon premier plan DCA",
+  "dashExecutePlanTitle": "Exécuter : {name}",
+  "@dashExecutePlanTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "dashAmountWithCurrency": "Montant ({currency})",
+  "@dashAmountWithCurrency": {
+    "placeholders": {
+      "currency": {
+        "type": "String"
+      }
+    }
+  },
+  "dashPriceWithCurrency": "Cours ({currency})",
+  "@dashPriceWithCurrency": {
+    "placeholders": {
+      "currency": {
+        "type": "String"
+      }
+    }
+  },
+  "dashEstimatedShares": "Parts estimées : {shares}",
+  "@dashEstimatedShares": {
+    "placeholders": {
+      "shares": {
+        "type": "String"
+      }
+    }
+  },
+  "dashConfirmBuy": "Valider l'achat",
+  "dashDcaSavedSnack": "DCA « {name} » enregistré !",
+  "@dashDcaSavedSnack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "dashAesPasswordLabel": "Mot de passe AES-256",
+  "dashDecrypt": "Déchiffrer",
+  "dashEncryptedDriveFileTitle": "Fichier Drive chiffré",
+  "dashDriveCopySavedSnack": "Copie enregistrée sur Google Drive.",
+  "dashConflictResolveError": "Erreur résolution conflit : {error}",
+  "@dashConflictResolveError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "supportThankYouTitle": "Merci pour votre soutien !",
+  "supportDescription": "Portfolio Pulse est gratuit, sans publicité et open-source. Si l'application vous aide à suivre votre portefeuille, vous pouvez faire un don en cryptomonnaie :",
+  "supportAddressCopiedClipboard": "Adresse {symbol} copiée dans le presse-papiers !",
+  "@supportAddressCopiedClipboard": {
+    "placeholders": {
+      "symbol": {
+        "type": "String"
+      }
+    }
+  },
+  "supportQrCode": "QR Code",
+  "supportAddressCopied": "Adresse {symbol} copiée !",
+  "@supportAddressCopied": {
+    "placeholders": {
+      "symbol": {
+        "type": "String"
+      }
+    }
+  },
+  "perfBenchmarkLivretAShort": "Livret A (3 %)",
+  "perfBenchmarkInflationShort": "Inflation (2 %)",
+  "perfRiskTooltip": "Risques, Sharpe & Corrélation",
+  "perfCustomStartDateHelp": "Date de début de la période",
+  "perfIrrSubtitle": "Rendement pondéré flux",
+  "perfVolatilityAnn": "Volatilité (ann.)",
+  "perfVolatilitySubtitle": "Écart-type annualisé",
+  "perfMaxDrawdownSubtitle": "Pire baisse pic-creux",
+  "perfCumulativeChartTitle": "Performance cumulée (%)",
+  "perfWealthVsInvestedTitle": "Patrimoine vs Investi",
+  "perfBenchmarkLabel": "Comparer avec un benchmark",
+  "perfBenchmarkNone": "Aucun benchmark",
+  "perfBenchmarkLivretA": "Livret A (3,0 % / an)",
+  "perfBenchmarkInflation": "Inflation (2,0 % / an)",
+  "perfCalculationTitle": "Calcul de la performance (période)",
+  "perfStartWealth": "Patrimoine initial ({date})",
+  "@perfStartWealth": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "perfNetFlows": "Apports / Retraits nets",
+  "perfDividendsReceived": "Dividendes perçus",
+  "perfInterest": "Intérêts",
+  "perfTaxes": "Taxes & Impôts",
+  "perfAbsoluteGain": "Gain absolu sur la période",
+  "perfEndWealth": "Patrimoine final ({date})",
+  "@perfEndWealth": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "holdSortValueDesc": "Valorisation décroissante",
+  "holdSortGainPctDesc": "Performance %",
+  "holdSortGainAbsDesc": "Plus-value ({currency})",
+  "@holdSortGainAbsDesc": {
+    "placeholders": {
+      "currency": {
+        "type": "String"
+      }
+    }
+  },
+  "holdNetWorth": "Patrimoine net",
+  "holdTotalFifoCost": "PRU FIFO total",
+  "holdSearchHint": "Filtrer par nom, ticker, ISIN...",
+  "holdSharesLabel": "Parts",
+  "holdQuoteLabel": "Cours",
+  "holdAvgCostFifo": "PRU (FIFO)",
+  "holdGainLossShort": "+/- Value",
+  "holdCashAccountsHeader": "Comptes espèces ({count})",
+  "@holdCashAccountsHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "txEmptyState": "Aucune opération trouvée",
+  "txTypeDeliveryInShort": "Livraison +",
+  "txTypeDeliveryOutShort": "Livraison -",
+  "txTypeDividend": "Dividende",
+  "txTypeTaxes": "Taxes",
+  "txTypeTransferIn": "Transfert +",
+  "txTypeTransferOut": "Transfert -",
+  "txSharesCount": "{shares} parts",
+  "@txSharesCount": {
+    "placeholders": {
+      "shares": {
+        "type": "String"
+      }
+    }
+  },
+  "txFeesTaxesPrefix": "Frais/Tax : {amount}",
+  "@txFeesTaxesPrefix": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "txPdfImportNote": "Import PDF ({broker})",
+  "@txPdfImportNote": {
+    "placeholders": {
+      "broker": {
+        "type": "String"
+      }
+    }
+  },
+  "txReadOnlyTransferTitle": "Transfert apparié en lecture seule",
+  "txReadOnlyTransferBody": "Les transferts de titres ou jambes entrantes de virements sont protégés en lecture seule pour éviter toute désynchronisation avec Portfolio Performance Desktop. Vous pouvez toutefois supprimer la paire complète via l'icône corbeille.",
+  "txTypeLabel": "Type d'opération",
+  "txModeDeliveryInbound": "Livraison entrante (sans compte)",
+  "txModeDeliveryOutbound": "Livraison sortante (sans compte)",
+  "txModeDeposit": "Dépôt espèces",
+  "txModeRemoval": "Retrait espèces",
+  "txModeInterestCharge": "Intérêts débiteurs",
+  "txModeFeesRefund": "Remboursement de frais",
+  "txModeTaxes": "Taxes / Impôts",
+  "txModeTaxRefund": "Remboursement d'impôts",
+  "txModeAccountTransfer": "Transfert entre comptes",
+  "txDateLabel": "Date de l'opération",
+  "txSelectSecurityError": "Sélectionnez un titre",
+  "txPortfolioLabel": "Portefeuille titres",
+  "txSelectPortfolioError": "Sélectionnez un portefeuille",
+  "txSourceAccountLabel": "Compte source",
+  "txCashAccountLabel": "Compte espèces",
+  "txSelectAccountError": "Sélectionnez un compte",
+  "txTargetAccountLabel": "Compte destination",
+  "txSelectTargetAccountError": "Sélectionnez le compte cible",
+  "txSharesLabel": "Quantité (parts)",
+  "txRequiredError": "Requis",
+  "txUnitPriceLabel": "Cours unitaire",
+  "txTotalAmountLabel": "Montant total",
+  "txTotalAmountHelper": "Montant net débité/crédité (frais et taxes inclus)",
+  "txInvalidAmountError": "Montant invalide",
+  "txNoteOptionalLabel": "Note (optionnelle)",
+  "txSaveChanges": "Enregistrer les modifications",
+  "txAddToPortfolio": "Ajouter dans .portfolio",
+  "txDeleteTitle": "Supprimer l'opération ?",
+  "txDeleteContent": "Cette opération sera supprimée du fichier .portfolio (un backup .bak est conservé).",
+  "pdfCardTitle": "Avis d'opéré / Dividende PDF",
+  "pdfSelectFileBtn": "Sélectionner un relevé PDF",
+  "pdfOrderChip": "Ordre #{index} ({isin})",
+  "@pdfOrderChip": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "isin": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfExtractedDataTitle": "Données extraites",
+  "pdfDetectedTypeLabel": "Type détecté",
+  "pdfDateNotDetected": "{date} (non détectée — à vérifier)",
+  "@pdfDateNotDetected": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfNotDetected": "Non détecté",
+  "pdfMatchedSecurityLabel": "Titre associé",
+  "pdfNewSecuritySuffix": "{name} (nouveau)",
+  "@pdfNewSecuritySuffix": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfToSelect": "À choisir",
+  "pdfQuantityLabel": "Quantité",
+  "pdfNetAmountLabel": "Montant net",
+  "pdfReviewAndSaveBtn": "Vérifier et enregistrer l'opération",
+  "pdfReadFailed": "Impossible de lire le fichier PDF.",
+  "pdfReadError": "Erreur lors de la lecture du PDF : {error}",
+  "@pdfReadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfFallbackSecurityName": "Titre {isin}",
+  "@pdfFallbackSecurityName": {
+    "placeholders": {
+      "isin": {
+        "type": "String"
+      }
+    }
+  },
+  "secFeedManual": "Manuel",
+  "secEnterQuoteTooltip": "Saisir un cours",
+  "secEditTitle": "Modifier le titre",
+  "secAddTransactionFab": "Opération",
+  "secIsinPrefix": "ISIN : {value}",
+  "@secIsinPrefix": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "secTickerPrefix": "Ticker : {value}",
+  "@secTickerPrefix": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "secFeedPrefix": "Source : {value}",
+  "@secFeedPrefix": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "secPriceAsOfDate": "au {date}",
+  "@secPriceAsOfDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "secMarketValue": "Valorisation",
+  "secSharesWeightSubtitle": "{shares} parts • {weight} % du portefeuille",
+  "@secSharesWeightSubtitle": {
+    "placeholders": {
+      "shares": {
+        "type": "String"
+      },
+      "weight": {
+        "type": "String"
+      }
+    }
+  },
+  "secFifoAvgCostPerShare": "PRU FIFO / part",
+  "secCostBasisPrefix": "Coût : {amount}",
+  "@secCostBasisPrefix": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "secDividendsAndRealized": "Dividendes & Réalisé",
+  "secYocAndDivSubtitle": "YoC : {yoc} • Div : {div}",
+  "@secYocAndDivSubtitle": {
+    "placeholders": {
+      "yoc": {
+        "type": "String"
+      },
+      "div": {
+        "type": "String"
+      }
+    }
+  },
+  "secDivOnlySubtitle": "Div : {div}",
+  "@secDivOnlySubtitle": {
+    "placeholders": {
+      "div": {
+        "type": "String"
+      }
+    }
+  },
+  "secNotesTitle": "Notes",
+  "secTxHistoryHeader": "Historique des opérations ({count})",
+  "@secTxHistoryHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "secNoTransactions": "Aucune opération enregistrée sur ce titre.",
+  "secManualPriceTitle": "Ajouter / Modifier un cours",
+  "secNotEnoughPriceHistory": "Pas assez d'historique de cours",
+  "secSplitMarker": "Split {details}",
+  "@secSplitMarker": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "secAvgCostLegend": "PRU {amount}",
+  "@secAvgCostLegend": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "secBuysLegend": "Achats ({count})",
+  "@secBuysLegend": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "secSellsLegend": "Ventes ({count})",
+  "@secSellsLegend": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "secAvgCostShort": "PRU",
+  "secNameRequiredLabel": "Nom du titre *",
+  "secTickerFieldLabel": "Ticker Yahoo ou ID CoinGecko",
+  "secTickerFieldHint": "ex : CW8.PA, AAPL, bitcoin",
+  "secQuoteFeedLabel": "Source des cours",
+  "secFeedCoinGecko": "CoinGecko (Crypto)",
+  "secInitialPriceLabel": "Cours initial (optionnel)",
+  "accAccountSingular": "Compte",
+  "accCurrencyTxCount": "{currency} • {count} opérations",
+  "@accCurrencyTxCount": {
+    "placeholders": {
+      "currency": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "accNewCashAccountTitle": "Nouveau compte espèces",
+  "accEditAccountTitle": "Modifier le compte",
+  "accPortfolioSingular": "Portefeuille",
+  "accPortfolioSubtitle": "{count} opérations • Compte réf. : {refAccount}",
+  "@accPortfolioSubtitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "refAccount": {
+        "type": "String"
+      }
+    }
+  },
+  "accNewPortfolioTitle": "Nouveau portefeuille titres",
+  "accEditPortfolioTitle": "Modifier le portefeuille",
+  "accReferenceAccountLabel": "Compte espèces de référence",
+  "accPlanFab": "Plan DCA",
+  "accNoPlans": "Aucun plan d'épargne configuré",
+  "accPlanSubtitle": "{security} • Tous les {months} mois • {count} exécutions",
+  "@accPlanSubtitle": {
+    "placeholders": {
+      "security": {
+        "type": "String"
+      },
+      "months": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "accPlanExecutedSnack": "Plan « {name} » exécuté au cours actuel.",
+  "@accPlanExecutedSnack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "accNewPlanTitle": "Nouveau plan d'épargne",
+  "accEditPlanTitle": "Modifier le plan",
+  "accWatchlistSingular": "Watchlist",
+  "accNoWatchlists": "Aucune watchlist",
+  "accWatchlistEmpty": "Aucun titre dans cette liste",
+  "accNewWatchlistTitle": "Nouvelle Watchlist",
+  "divForecast12m": "Prévisionnel 12M",
+  "divTrailing12m": "12 derniers mois",
+  "divAvgMonthly": "Moy. : {amount}/mois",
+  "@divAvgMonthly": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "divYieldOnCostLabel": "Yield on Cost (YoC)",
+  "divTotalAllTime": "Cumul : {amount}",
+  "@divTotalAllTime": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "divChartMonthlyTitle": "Revenus perçus (12 derniers mois)",
+  "divChartYearlyTitle": "Revenus annuels",
+  "divChartForecastTitle": "Calendrier prévisionnel (12 prochains mois)",
+  "divViewMonthly": "Mois",
+  "divViewYearly": "Années",
+  "divViewForecast": "Prévision",
+  "divForecastDisclaimer": "Estimation basée sur les versements des 12 derniers mois ajustés au nombre actuel de parts détenues.",
+  "divNoDataChart": "Aucun dividende ou intérêt enregistré",
+  "divBreakdownSection": "Répartition par source & Yield on Cost",
+  "divNoIncomeReceived": "Aucun revenu perçu.",
+  "divUnknownSource": "Source inconnue",
+  "divAccountInterest": "{name} (Intérêts)",
+  "@divAccountInterest": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "divYocBadge": "YoC {percent} %",
+  "@divYocBadge": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "fireProjectionInYears": "Projection dans {years} ans",
+  "@fireProjectionInYears": {
+    "placeholders": {
+      "years": {
+        "type": "int"
+      }
+    }
+  },
+  "fireCompoundInterestGain": "Intérêts : +{amount}",
+  "@fireCompoundInterestGain": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "firePassiveIncomeLabel": "Revenu passif (4 %)",
+  "firePerMonthShort": "{amount}/m",
+  "@firePerMonthShort": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "fireReachedInYear": "FIRE atteint en {year}",
+  "@fireReachedInYear": {
+    "placeholders": {
+      "year": {
+        "type": "int"
+      }
+    }
+  },
+  "fireTargetCapitalSubtitle": "Cible : {amount}",
+  "@fireTargetCapitalSubtitle": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "fireTrajectoriesTitle": "Trajectoires (3 scénarios)",
+  "fireLegendOptimistic": "Optimiste ({rate} %)",
+  "@fireLegendOptimistic": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "fireLegendMedian": "Médian ({rate} %)",
+  "@fireLegendMedian": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "fireLegendConservative": "Prudent ({rate} %)",
+  "@fireLegendConservative": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "fireLegendInvested": "Versé",
+  "fireScenarioConservative": "Prudent",
+  "fireScenarioMedian": "Médian",
+  "fireScenarioOptimistic": "Optimiste",
+  "fireParametersTitle": "Paramètres de simulation",
+  "fireInitialCapitalLabel": "Patrimoine de départ",
+  "fireMonthlySavingsLabel": "Épargne mensuelle (DCA)",
+  "fireAmountPerMonth": "{amount}/mois",
+  "@fireAmountPerMonth": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "fireExpectedReturnLabel": "Rendement annuel espéré",
+  "firePercentPerYear": "{rate} % / an",
+  "@firePercentPerYear": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "fireHorizonLabel": "Horizon de placement",
+  "fireYearsValue": "{years} ans",
+  "@fireYearsValue": {
+    "placeholders": {
+      "years": {
+        "type": "int"
+      }
+    }
+  },
+  "fireTargetMonthlyIncomeLabel": "Objectif FIRE (revenu passif / mois)",
+  "fireTargetLineLabel": "Cible FIRE",
+  "fireYearPill": "FIRE {year}",
+  "@fireYearPill": {
+    "placeholders": {
+      "year": {
+        "type": "int"
+      }
+    }
+  },
+  "fireBeyondHorizon": "Hors horizon",
+  "riskSharpeRatio": "Ratio de Sharpe",
+  "riskFreeRateSubtitle": "Taux sans risque : 3 %",
+  "riskSortinoRatio": "Ratio de Sortino",
+  "riskDownsideOnlySubtitle": "Risque baissier seul",
+  "riskCurrencyExposureTitle": "Exposition par devise",
+  "riskCorrelationTitle": "Corrélation entre principaux actifs (1A)",
+  "riskCorrelationMinSecurities": "Au moins 2 titres avec historique requis.",
+  "riskCumulativeFeesTaxesTitle": "Frais & Impôts cumulés",
+  "riskTotalFees": "Total Frais",
+  "riskTotalTaxes": "Total Impôts",
+  "riskNoFeesOrTaxes": "Aucun frais ou impôt enregistré.",
+  "riskYearlyFeesTaxesRow": "Frais : {fees}  •  Impôts : {taxes}",
+  "@riskYearlyFeesTaxesRow": {
+    "placeholders": {
+      "fees": {
+        "type": "String"
+      },
+      "taxes": {
+        "type": "String"
+      }
+    }
+  },
+  "alertNotifTitle": "Alerte cours : {name}",
+  "@alertNotifTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "alertNotifBody": "Cours actuel {current} ({operator} {target})",
+  "@alertNotifBody": {
+    "placeholders": {
+      "current": {
+        "type": "String"
+      },
+      "operator": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "alertCheckNowTooltip": "Vérifier les alertes maintenant",
+  "alertTriggeredCount": "{count} alerte(s) déclenchée(s) !",
+  "@alertTriggeredCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alertNoneTriggered": "Aucune alerte déclenchée pour le moment.",
+  "alertNewFab": "Nouvelle alerte",
+  "alertPriceAlertsSection": "Alertes de cours ({count})",
+  "@alertPriceAlertsSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alertEmptyPriceAlerts": "Créez une alerte de prix cible (à la hausse ou à la baisse) sur n'importe quel titre. Vérification 100 % locale sans serveur tiers.",
+  "alertDeletedSecurity": "Titre supprimé",
+  "alertTargetCurrentRow": "Cible : {operator} {target} • Actuel : {current}",
+  "@alertTargetCurrentRow": {
+    "placeholders": {
+      "operator": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      },
+      "current": {
+        "type": "String"
+      }
+    }
+  },
+  "alertTriggeredChip": "Atteint",
+  "alertDcaRemindersSection": "Rappels Plans DCA ({count})",
+  "@alertDcaRemindersSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alertNoSavingsPlans": "Aucun plan d'épargne programmé.",
+  "alertNextDcaDue": "{security} • Prochaine échéance : {date}",
+  "@alertNextDcaDue": {
+    "placeholders": {
+      "security": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "alertPlanExecutedSnack": "Plan « {name} » exécuté.",
+  "@alertPlanExecutedSnack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "alertCreateDialogTitle": "Nouvelle alerte de cours",
+  "alertTriggerAbove": "Hausse (≥)",
+  "alertTriggerBelow": "Baisse (≤)",
+  "alertTargetPriceLabel": "Cours cible",
+  "taxoNewTaxonomy": "Nouvelle taxonomie",
+  "taxoCreateTaxonomyButton": "Créer une taxonomie",
+  "taxoUnassigned": "Non classé : {amount}",
+  "@taxoUnassigned": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "taxoRebalanceSectionTitle": "Rééquilibrage (Réel vs Cible)",
+  "taxoAddCategoryButton": "Catégorie",
+  "taxoActualWeight": "Réel : {percent} %",
+  "@taxoActualWeight": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "taxoTargetWeight": "Cible : {percent} %",
+  "@taxoTargetWeight": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "taxoActionBuyAmount": "Acheter {amount}",
+  "@taxoActionBuyAmount": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "taxoActionSellAmount": "Vendre {amount}",
+  "@taxoActionSellAmount": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "taxoNameHintLabel": "Nom (ex: Secteurs, Devises)",
+  "taxoNewCategoryTitle": "Nouvelle catégorie",
+  "taxoCategoryNameLabel": "Nom de la catégorie",
+  "taxoTargetWeightLabel": "Poids cible (%)",
+  "taxoTargetAllocationLabel": "Allocation cible (%)",
+  "taxoApplyPercentButton": "Valider %",
+  "taxoAssignedSecurities": "Titres assignés",
+  "taxoAssignedAccounts": "Comptes espèces assignés",
+  "taxoBuyOnlyTitle": "Rééquilibrage sans vendre (DCA / PEA)",
+  "taxoBuyOnlyDescription": "Indiquez un nouvel apport : l'app calcule combien acheter sur chaque poche sans rien vendre.",
+  "taxoAmountToInvestLabel": "Montant à investir ({currency})",
+  "@taxoAmountToInvestLabel": {
+    "placeholders": {
+      "currency": {
+        "type": "String"
+      }
+    }
+  },
+  "taxoWeightTransition": "{current} % → {post} % (cible {target} %)",
+  "@taxoWeightTransition": {
+    "placeholders": {
+      "current": {
+        "type": "String"
+      },
+      "post": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "setInstalledVersion": "Version installée : v{version}",
+  "@setInstalledVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "setCheckLatestReleaseHint": "Vérifiez la dernière release sur GitHub",
+  "setNewVersionAvailable": "Nouvelle version disponible : {tag}",
+  "@setNewVersionAvailable": {
+    "placeholders": {
+      "tag": {
+        "type": "String"
+      }
+    }
+  },
+  "setAppUpToDate": "Votre application est à jour ({tag})",
+  "@setAppUpToDate": {
+    "placeholders": {
+      "tag": {
+        "type": "String"
+      }
+    }
+  },
+  "setInstallTag": "Installer {tag}",
+  "@setInstallTag": {
+    "placeholders": {
+      "tag": {
+        "type": "String"
+      }
+    }
+  },
+  "setEncryptionSectionTitle": "Chiffrement AES-256 & Format .portfolio",
+  "setEncryptedProtobufTitle": "Chiffré en AES-256 + Protobuf",
+  "setEncryptedXmlTitle": "Chiffré en AES-256 (XML)",
+  "setUnencryptedFormatTitle": "Non chiffré ({format})",
+  "@setUnencryptedFormatTitle": {
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "setEncryptedProtobufSubtitle": "Format binaire moderne chiffré AES-256 (rapide, compact, compatible PC)",
+  "setEncryptedXmlSubtitle": "Format XML chiffré AES-256 (compatible Portfolio Performance PC)",
+  "setUnencryptedSubtitle": "Non chiffré — activez AES-256 + Protobuf avant de synchroniser sur le cloud",
+  "setAesProtobufActive": "AES-256 + Protobuf (actif)",
+  "setEncryptAesProtobuf": "Chiffrer AES-256 + Protobuf",
+  "setAesXmlActive": "AES-256 XML (actif)",
+  "setEncryptAesXml": "Chiffrer AES-256 (XML)",
+  "setBiometricRemoveEncryptionReason": "Confirmez votre identité pour retirer le chiffrement AES-256",
+  "setVerificationCancelledEncryptionKept": "Vérification annulée : chiffrement conservé.",
+  "setConfirmCurrentAesPasswordTitle": "Confirmer le mot de passe AES-256 actuel",
+  "setWrongPasswordEncryptionKept": "Mot de passe incorrect : chiffrement conservé.",
+  "setConvertedToZipSnack": "Fichier repassé en ZIP XML standard.",
+  "setDecryptToZipButton": "Déchiffrer (ZIP standard)",
+  "setDriveConnectedAs": "Connecté : {email}",
+  "@setDriveConnectedAs": {
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "setDriveNotConnected": "Non connecté à Google Drive",
+  "setDriveLinkedSubtitle": "Fichier lié à Google Drive",
+  "setLocalPortfolioOnly": "Portefeuille local uniquement",
+  "setSignInButton": "Se connecter",
+  "setSyncButton": "Synchroniser",
+  "setOpenFromDriveButton": "Ouvrir depuis Drive",
+  "setSignOutButton": "Déconnecter",
+  "setAutoSyncDriveTitle": "Auto-synchro au lancement",
+  "setAutoSyncDriveSubtitle": "Vérifie automatiquement si le fichier Drive (PC) a changé à l'ouverture",
+  "setWebDavSectionTitle": "Synchronisation WebDAV / Nextcloud",
+  "setWebDavServerLabel": "Serveur : {url}",
+  "@setWebDavServerLabel": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "setWebDavNotConfigured": "Non configuré (Nextcloud, kDrive, NAS...)",
+  "setWebDavHttpsHint": "HTTPS obligatoire • Identifiants stockés dans le Keystore matériel.",
+  "setConfigureWebDavButton": "Configurer WebDAV",
+  "setEditServerButton": "Modifier serveur",
+  "setWebDavUploadButton": "Envoyer",
+  "setWebDavBrowseButton": "Parcourir",
+  "setPortfolioFilesSection": "Fichiers .portfolio ({count})",
+  "@setPortfolioFilesSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "setNewButton": "Nouveau",
+  "setBadgeSafInPlace": "SAF (In-Place)",
+  "setImportPortfolioShort": "Importer .portfolio",
+  "setExportShareShort": "Exporter / Partager",
+  "setOpenViaSafLongButton": "Ouvrir via Android SAF (Syncthing / Nextcloud / Drive sans OAuth)",
+  "setGenerateDemoPortfolio": "Générer un portefeuille de démonstration",
+  "setLocalSnapshotsSection": "Snapshots locaux ({count}/5)",
+  "@setLocalSnapshotsSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "setLocalSnapshotCreatedSnack": "Snapshot local créé.",
+  "setBackupSnapshotButton": "Sauvegarder",
+  "setSnapshotsEmptyInfo": "Les 5 dernières versions de votre fichier .portfolio sont archivées automatiquement avant chaque modification.",
+  "setSnapshotDateTimeAt": "{date} à {time}",
+  "@setSnapshotDateTimeAt": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "setSnapshotItemTitle": "Snapshot du {label}",
+  "@setSnapshotItemTitle": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "setFileSizeKb": "{kb} Ko",
+  "@setFileSizeKb": {
+    "placeholders": {
+      "kb": {
+        "type": "String"
+      }
+    }
+  },
+  "setSecurityAppearanceSection": "Sécurité, Apparence & Langue",
+  "setFingerprintLockTitle": "Verrouillage par empreinte digitale",
+  "setFingerprintLockSubtitle": "Demande votre empreinte à l'ouverture et au retour en premier plan",
+  "setStrictBiometricTitle": "Biométrie stricte uniquement",
+  "setStrictBiometricSubtitle": "Refuse le repli vers le code PIN de l'appareil",
+  "setAutoLockInactivityLabel": "Verrouillage auto (inactivité)",
+  "setInactivityNever": "Jamais",
+  "setInactivityMinutes": "{minutes} min",
+  "@setInactivityMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "setBlockScreenshotsTitle": "Bloquer captures & aperçu récent",
+  "setBlockScreenshotsSubtitle": "Active Android FLAG_SECURE et le voile d'arrière-plan",
+  "setDiscreetModeSubtitle": "Masque les montants (les % restent visibles)",
+  "setDiscreetOnLaunchTitle": "Mode discret au démarrage",
+  "setDiscreetOnLaunchSubtitle": "Démarre toujours l'application avec les montants masqués",
+  "setShakeToToggleTitle": "Secouer pour masquer / afficher",
+  "setShakeToToggleSubtitle": "Secouez le téléphone pour basculer le mode discret",
+  "setWidgetDiscreetTitle": "Widget Android discret (% uniquement)",
+  "setWidgetDiscreetSubtitle": "Affiche la courbe sparkline et le % sans le montant",
+  "setThemeLabel": "Thème",
+  "setLanguageAuto": "Auto",
+  "setDiagDialogTitle": "Journal diagnostic (anonymisé)",
+  "setDiagClearedSnack": "Journal effacé.",
+  "setDiagCopiedSnack": "Journal copié dans le presse-papiers.",
+  "setFormatPlainXml": "XML clair",
+  "setEncryptProtobufDialogTitle": "Chiffrer en AES-256 + Protobuf",
+  "setEncryptXmlDialogTitle": "Chiffrer le fichier en AES-256",
+  "setEncryptedKeystoreSnack": "Portefeuille chiffré en AES-256 et mot de passe protégé dans le Keystore.",
+  "setPasswordLabel": "Mot de passe",
+  "setConfirmPasswordLabel": "Confirmer le mot de passe",
+  "setPasswordMinLengthError": "Minimum 4 caractères.",
+  "setPasswordMismatchError": "Les mots de passe ne correspondent pas.",
+  "setWebDavDialogTitle": "Serveur WebDAV (HTTPS)",
+  "setWebDavUrlLabel": "URL dossier WebDAV (https://...)",
+  "setWebDavUrlHint": "https://cloud.exemple.fr/remote.php/dav/files/user/Portfolio/",
+  "setWebDavUserLabel": "Utilisateur",
+  "setWebDavPasswordLabel": "Mot de passe / App Password",
+  "setWebDavHttpsRequiredSnack": "Sécurité : seule une URL HTTPS chiffrée est acceptée.",
+  "setWebDavSavedSnack": "Serveur WebDAV enregistré dans le coffre sécurisé.",
+  "setRestoreSnapshotTitle": "Restaurer ce snapshot ?",
+  "setRestoreSnapshotBody": "Votre portefeuille actuel sera sauvegardé automatiquement avant de restaurer la version du {label}.",
+  "@setRestoreSnapshotBody": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "setSnapshotRestoredSnack": "Snapshot du {label} restauré avec succès.",
+  "@setSnapshotRestoredSnack": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "setSnapshotRestoreErrorSnack": "Impossible de restaurer : {error}",
+  "@setSnapshotRestoreErrorSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setWebDavUploadSuccessSnack": "Envoyé avec succès sur WebDAV ({fileName}).",
+  "@setWebDavUploadSuccessSnack": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "setWebDavConflictTitle": "Conflit WebDAV (HTTP 412)",
+  "setWebDavConflictBody": "{message}\n\nSouhaitez-vous recharger la version distante ou forcer l'envoi mobile ?",
+  "@setWebDavConflictBody": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "setWebDavReloadRemoteButton": "Recharger WebDAV",
+  "setWebDavForceUploadButton": "Forcer l'envoi",
+  "setWebDavEncryptedTitle": "Fichier WebDAV chiffré",
+  "setWebDavReloadedSnack": "Version WebDAV rechargée sur ce portefeuille.",
+  "setWebDavReloadErrorSnack": "Erreur rechargement WebDAV : {error}",
+  "@setWebDavReloadErrorSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setWebDavErrorSnack": "Erreur WebDAV : {error}",
+  "@setWebDavErrorSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setWebDavNoFilesSnack": "Aucun fichier .portfolio trouvé dans ce dossier WebDAV.",
+  "setBiometricDisableReason": "Confirmez votre identité pour désactiver le verrouillage biométrique",
+  "setBiometricDisableCancelledSnack": "Vérification annulée : le verrouillage reste actif.",
+  "setBiometricDisabledSnack": "Verrouillage biométrique désactivé.",
+  "setBiometricPlatformOnlySnack": "Le verrouillage par empreinte est disponible sur Android et iOS.",
+  "setBiometricNotConfiguredSnack": "Aucune empreinte ou sécurité biométrique configurée sur cet appareil.",
+  "setBiometricEnableReason": "Confirmez votre empreinte digitale pour activer le verrouillage",
+  "setBiometricEnabledSnack": "Verrouillage par empreinte activé.",
+  "setBiometricEnableCancelledSnack": "Vérification annulée : le verrouillage n'a pas été activé.",
+  "setDrivePlatformOnlySnack": "Google Sign-In natif est disponible sur Android & iOS. Sur Linux, utilisez WebDAV ou Importer/Exporter.",
+  "setDriveConnectedSnack": "Connecté à Google Drive ({email})",
+  "@setDriveConnectedSnack": {
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "setDriveSignInCancelledSnack": "Connexion annulée ou Client ID Google Cloud non encore configuré (voir docs/GOOGLE_DRIVE_SETUP.md).",
+  "setDriveNoFilesSnack": "Aucun fichier .portfolio ou .xml trouvé sur Google Drive.",
+  "setModifiedAtLabel": "Modifié : {date}",
+  "@setModifiedAtLabel": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "setDriveErrorSnack": "Erreur Google Drive : {error}",
+  "@setDriveErrorSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setSyncConflictTitle": "Conflit de synchronisation",
+  "setSyncConflictBody": "{message}\n\nChoisissez comment résoudre ce conflit sans perdre de données :",
+  "@setSyncConflictBody": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "setSyncConflictSaveCopyButton": "Enregistrer en copie Drive",
+  "setSyncConflictKeepPcButton": "Garder version PC (Drive)",
+  "setDriveBackupCopyUploadedSnack": "Copie de sauvegarde envoyée sur Google Drive.",
+  "setImportReadErrorSnack": "Impossible de lire le fichier sélectionné.",
+  "setEncryptedPortfolioTitle": "Fichier .portfolio chiffré",
+  "setPortfolioSafLinkedSnack": "Portefeuille « {name} » lié en direct via Android SAF !",
+  "@setPortfolioSafLinkedSnack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "setPortfolioImportedSnack": "Portefeuille « {name} » importé avec succès.",
+  "@setPortfolioImportedSnack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "setImportFailedSnack": "Échec import : {error}",
+  "@setImportFailedSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setRenamePortfolioTitle": "Renommer le fichier .portfolio",
+  "setNewNameLabel": "Nouveau nom",
+  "setNewNameHint": "ex: Mon Portefeuille",
+  "setRenamedSnack": "Renommé en « {name} ».",
+  "@setRenamedSnack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "setNewPortfolioDialogTitle": "Nouveau fichier .portfolio",
+  "setBaseCurrencyLabel": "Devise de base",
+  "setUpdateAvailableSnack": "Nouvelle version disponible : {tag} !",
+  "@setUpdateAvailableSnack": {
+    "placeholders": {
+      "tag": {
+        "type": "String"
+      }
+    }
+  },
+  "setAlreadyUpToDateSnack": "Déjà à jour (v{version}).",
+  "@setAlreadyUpToDateSnack": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "setUpdateCheckErrorSnack": "Erreur vérification mise à jour : {error}",
+  "@setUpdateCheckErrorSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setPreparingDownloadStatus": "Préparation du téléchargement...",
+  "ctrlWidgetDiscreetPerf": "Mode discret • TTWROR",
+  "ctrlSaveFailedError": "Échec d'enregistrement : {error}",
+  "@ctrlSaveFailedError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlSafError": "Erreur SAF : {error}",
+  "@ctrlSafError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlReplaceError": "Erreur remplacement : {error}",
+  "@ctrlReplaceError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlImportError": "Erreur d'import : {error}",
+  "@ctrlImportError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlNoActivePortfolio": "Aucun portefeuille actif.",
+  "ctrlSyncError": "Erreur sync : {error}",
+  "@ctrlSyncError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlDrivePcVersionRestored": "Version PC (Google Drive) restaurée sur ce portefeuille.",
+  "ctrlDriveError": "Erreur Drive : {error}",
+  "@ctrlDriveError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "dataSafConflictMessage": "Conflit SAF détecté : le fichier lié (Syncthing/Nextcloud/PC) a été modifié depuis son ouverture. Vos modifications locales sont préservées.",
+  "dataDrivePleaseSignIn": "Veuillez vous connecter à Google Drive.",
+  "dataDriveUploadedFile": "Fichier envoyé sur Google Drive ({name}).",
+  "@dataDriveUploadedFile": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "dataDriveUpToDate": "Déjà à jour avec Google Drive.",
+  "dataDriveConflictDetected": "Conflit détecté : le fichier a été modifié à la fois sur PC (Google Drive) et sur ce téléphone.",
+  "dataDriveDownloadedNewer": "Version plus récente téléchargée depuis Google Drive.",
+  "dataDriveChangesSaved": "Modifications enregistrées sur Google Drive.",
+  "dataUpdateFetchingSha": "Récupération de l'empreinte SHA-256...",
+  "dataUpdateDownloadingFile": "Téléchargement de {fileName}...",
+  "@dataUpdateDownloadingFile": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "dataUpdateDownloadingProgress": "Téléchargement {percent} % ({mb} Mo)...",
+  "@dataUpdateDownloadingProgress": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      },
+      "mb": {
+        "type": "String"
+      }
+    }
+  },
+  "dataUpdateVerifyingSha": "Vérification de l'intégrité SHA-256...",
+  "dataUpdateLaunchingInstaller": "Lancement de l'installateur Android..."
 }

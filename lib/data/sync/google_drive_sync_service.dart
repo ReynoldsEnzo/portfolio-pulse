@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:http/http.dart' as http;
+import '../../core/l10n/l10n_ext.dart';
 import '../storage/portfolio_storage.dart';
 
 class DriveFileSummary {
@@ -200,11 +201,12 @@ class GoogleDriveSyncService {
       );
     }
 
+    final l10n = currentAppL10n;
     final session = await _openApi();
     if (session == null) {
       return SyncResult(
         status: SyncStatus.notConnected,
-        message: 'Veuillez vous connecter à Google Drive.',
+        message: l10n.dataDrivePleaseSignIn,
       );
     }
     final (authClient, api) = session;
@@ -220,7 +222,7 @@ class GoogleDriveSyncService {
         final created = await _uploadNewFile(api, targetName, localBytes);
         return SyncResult(
           status: SyncStatus.uploaded,
-          message: 'Fichier envoyé sur Google Drive (${created.name}).',
+          message: l10n.dataDriveUploadedFile(created.name),
           remoteInfo: created,
         );
       }
@@ -247,7 +249,7 @@ class GoogleDriveSyncService {
       if (!remoteChanged && !localChanged) {
         return SyncResult(
           status: SyncStatus.upToDate,
-          message: 'Déjà à jour avec Google Drive.',
+          message: l10n.dataDriveUpToDate,
           remoteInfo: remoteSummary,
         );
       }
@@ -255,8 +257,7 @@ class GoogleDriveSyncService {
       if (remoteChanged && localChanged && !forceOverwriteRemote) {
         return SyncResult(
           status: SyncStatus.conflict,
-          message:
-              'Conflit détecté : le fichier a été modifié à la fois sur PC (Google Drive) et sur ce téléphone.',
+          message: l10n.dataDriveConflictDetected,
           remoteInfo: remoteSummary,
         );
       }
@@ -265,7 +266,7 @@ class GoogleDriveSyncService {
         final (summary, bytes) = await _downloadFileWithApi(api, entry.driveFileId!);
         return SyncResult(
           status: SyncStatus.downloaded,
-          message: 'Version plus récente téléchargée depuis Google Drive.',
+          message: l10n.dataDriveDownloadedNewer,
           remoteInfo: summary,
           downloadedBytes: bytes,
         );
@@ -275,7 +276,7 @@ class GoogleDriveSyncService {
       final updated = await _updateExistingFile(api, entry.driveFileId!, localBytes);
       return SyncResult(
         status: SyncStatus.uploaded,
-        message: 'Modifications enregistrées sur Google Drive.',
+        message: l10n.dataDriveChangesSaved,
         remoteInfo: updated,
       );
     } finally {

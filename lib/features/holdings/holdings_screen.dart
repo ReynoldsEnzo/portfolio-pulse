@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -33,7 +33,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     final filtered = stmt.positions.where((p) {
       if (_search.isEmpty) return true;
@@ -52,17 +52,20 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n?.holdingsTitle ?? 'État du patrimoine'),
+        title: Text(l10n.holdingsTitle),
         actions: [
           PopupMenuButton<_HoldingsSort>(
             icon: const Icon(Icons.sort_rounded),
             initialValue: _sort,
             onSelected: (v) => setState(() => _sort = v),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: _HoldingsSort.valueDesc, child: Text('Valorisation décroissante')),
-              PopupMenuItem(value: _HoldingsSort.gainPctDesc, child: Text('Performance %')),
-              PopupMenuItem(value: _HoldingsSort.gainAbsDesc, child: Text('Plus-value €')),
-              PopupMenuItem(value: _HoldingsSort.nameAsc, child: Text('Nom A-Z')),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: _HoldingsSort.valueDesc, child: Text(l10n.holdSortValueDesc)),
+              PopupMenuItem(value: _HoldingsSort.gainPctDesc, child: Text(l10n.holdSortGainPctDesc)),
+              PopupMenuItem(
+                value: _HoldingsSort.gainAbsDesc,
+                child: Text(l10n.holdSortGainAbsDesc(AppFormatters.currencySymbol(curr))),
+              ),
+              PopupMenuItem(value: _HoldingsSort.nameAsc, child: Text(l10n.dashSortNameAsc)),
             ],
           ),
         ],
@@ -93,7 +96,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Patrimoine net', style: theme.textTheme.bodySmall),
+                          Text(l10n.holdNetWorth, style: theme.textTheme.bodySmall),
                           const SizedBox(height: 2),
                           Text(
                             AppFormatters.currency(
@@ -106,7 +109,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                           const SizedBox(height: 10),
                           _LegendMiniRow(
                             color: AppColors.primary,
-                            label: 'Titres',
+                            label: l10n.securities,
                             value: AppFormatters.currency(
                               stmt.totalSecuritiesBase,
                               currencyCode: curr,
@@ -116,7 +119,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                           const SizedBox(height: 4),
                           _LegendMiniRow(
                             color: AppColors.gain,
-                            label: 'Liquidités',
+                            label: l10n.cashLiquidity,
                             value: AppFormatters.currency(
                               stmt.totalCashBase,
                               currencyCode: curr,
@@ -126,7 +129,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                           const SizedBox(height: 4),
                           _LegendMiniRow(
                             color: AppColors.secondary,
-                            label: 'PRU FIFO total',
+                            label: l10n.holdTotalFifoCost,
                             value: AppFormatters.currency(
                               stmt.totalCostBasisBase,
                               currencyCode: curr,
@@ -146,9 +149,9 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
 
           // Search bar
           TextField(
-            decoration: const InputDecoration(
-              hintText: 'Filtrer par nom, ticker, ISIN...',
-              prefixIcon: Icon(Icons.search_rounded, size: 20),
+            decoration: InputDecoration(
+              hintText: l10n.holdSearchHint,
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
             ),
             onChanged: (v) => setState(() => _search = v.trim()),
           ),
@@ -157,7 +160,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
 
           // Securities Section
           Text(
-            'Titres (${filtered.length})',
+            '${l10n.securities} (${filtered.length})',
             style: theme.textTheme.titleLarge,
           ),
           const SizedBox(height: 8),
@@ -218,18 +221,18 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         _MiniStat(
-                          label: 'Parts',
+                          label: l10n.holdSharesLabel,
                           value: AppFormatters.shares(pos.shares),
                         ),
                         _MiniStat(
-                          label: 'Cours',
+                          label: l10n.holdQuoteLabel,
                           value: AppFormatters.currency(
                             pos.latestPriceNative,
                             currencyCode: pos.security.currencyCode,
                           ),
                         ),
                         _MiniStat(
-                          label: 'PRU (FIFO)',
+                          label: l10n.holdAvgCostFifo,
                           value: AppFormatters.currency(
                             pos.averageCostBase,
                             currencyCode: curr,
@@ -237,7 +240,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                           ),
                         ),
                         _MiniStat(
-                          label: '+/- Value',
+                          label: l10n.holdGainLossShort,
                           value: AppFormatters.currency(
                             pos.unrealizedGainBase,
                             currencyCode: curr,
@@ -258,7 +261,7 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
 
           // Cash Accounts Section
           Text(
-            'Comptes espèces (${stmt.cashAccounts.length})',
+            l10n.holdCashAccountsHeader(stmt.cashAccounts.length),
             style: theme.textTheme.titleLarge,
           ),
           const SizedBox(height: 8),

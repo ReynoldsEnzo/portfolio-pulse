@@ -3,7 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -47,7 +47,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
 
     final curr = stmt.baseCurrency;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     final report = PortfolioAnalyticsEngine.computeFireProjection(
       currentWealth: _initialCapital,
       monthlyContribution: _monthlySavings,
@@ -60,7 +60,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
     final totalGainMed = finalPt.medianWealth - finalPt.investedCapital;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n?.fireSimulatorTitle ?? 'Simulateur FIRE & Intérêts composés')),
+      appBar: AppBar(title: Text(l10n.fireSimulatorTitle)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [
@@ -69,28 +69,32 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Projection dans $_horizonYears ans',
+                  label: l10n.fireProjectionInYears(_horizonYears),
                   value: AppFormatters.compactCurrency(
                     finalPt.medianWealth,
                     currencyCode: curr,
                     discreet: discreet,
                   ),
                   valueColor: AppColors.gain,
-                  subtitle:
-                      'Intérêts : +${AppFormatters.compactCurrency(totalGainMed, currencyCode: curr, discreet: discreet)}',
+                  subtitle: l10n.fireCompoundInterestGain(
+                    AppFormatters.compactCurrency(totalGainMed, currencyCode: curr, discreet: discreet),
+                  ),
                   icon: Icons.auto_graph_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Revenu passif (4 %)',
-                  value:
-                      '${AppFormatters.currency(report.finalMedianMonthlyPassive, currencyCode: curr, discreet: discreet)}/m',
+                  label: l10n.firePassiveIncomeLabel,
+                  value: l10n.firePerMonthShort(
+                    AppFormatters.currency(report.finalMedianMonthlyPassive, currencyCode: curr, discreet: discreet),
+                  ),
                   valueColor: AppColors.primaryLight,
                   subtitle: report.fireYearMedian != null
-                      ? 'FIRE atteint en ${report.fireYearMedian}'
-                      : 'Cible : ${AppFormatters.compactCurrency(report.fireTargetCapital, currencyCode: curr, discreet: discreet)}',
+                      ? l10n.fireReachedInYear(report.fireYearMedian!)
+                      : l10n.fireTargetCapitalSubtitle(
+                          AppFormatters.compactCurrency(report.fireTargetCapital, currencyCode: curr, discreet: discreet),
+                        ),
                   icon: Icons.local_fire_department_rounded,
                 ),
               ),
@@ -103,7 +107,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Trajectoires (3 scénarios)', style: theme.textTheme.titleMedium),
+                Text(l10n.fireTrajectoriesTitle, style: theme.textTheme.titleMedium),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 12,
@@ -111,17 +115,17 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   children: [
                     _LegendDot(
                       color: AppColors.gain,
-                      label: 'Optimiste (${(report.optimisticRate * 100).toStringAsFixed(1)} %)',
+                      label: l10n.fireLegendOptimistic((report.optimisticRate * 100).toStringAsFixed(1)),
                     ),
                     _LegendDot(
                       color: AppColors.primaryLight,
-                      label: 'Médian (${(report.medianRate * 100).toStringAsFixed(1)} %)',
+                      label: l10n.fireLegendMedian((report.medianRate * 100).toStringAsFixed(1)),
                     ),
                     _LegendDot(
                       color: AppColors.warning,
-                      label: 'Prudent (${(report.pessimisticRate * 100).toStringAsFixed(1)} %)',
+                      label: l10n.fireLegendConservative((report.pessimisticRate * 100).toStringAsFixed(1)),
                     ),
-                    const _LegendDot(color: Colors.grey, label: 'Versé'),
+                    _LegendDot(color: Colors.grey, label: l10n.fireLegendInvested),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -136,7 +140,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   children: [
                     Expanded(
                       child: _ScenarioPill(
-                        label: 'Prudent',
+                        label: l10n.fireScenarioConservative,
                         value: AppFormatters.compactCurrency(
                           finalPt.pessimisticWealth,
                           currencyCode: curr,
@@ -149,7 +153,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: _ScenarioPill(
-                        label: 'Médian',
+                        label: l10n.fireScenarioMedian,
                         value: AppFormatters.compactCurrency(
                           finalPt.medianWealth,
                           currencyCode: curr,
@@ -162,7 +166,7 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: _ScenarioPill(
-                        label: 'Optimiste',
+                        label: l10n.fireScenarioOptimistic,
                         value: AppFormatters.compactCurrency(
                           finalPt.optimisticWealth,
                           currencyCode: curr,
@@ -185,10 +189,10 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Paramètres de simulation', style: theme.textTheme.titleMedium),
+                Text(l10n.fireParametersTitle, style: theme.textTheme.titleMedium),
                 const SizedBox(height: 10),
                 _SliderRow(
-                  label: 'Patrimoine de départ',
+                  label: l10n.fireInitialCapitalLabel,
                   valueLabel: AppFormatters.currency(
                     _initialCapital,
                     currencyCode: curr,
@@ -201,9 +205,10 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   onChanged: (v) => setState(() => _initialCapital = (v / 100).round() * 100.0),
                 ),
                 _SliderRow(
-                  label: 'Épargne mensuelle (DCA)',
-                  valueLabel:
-                      '${AppFormatters.currency(_monthlySavings, currencyCode: curr, discreet: discreet)}/mois',
+                  label: l10n.fireMonthlySavingsLabel,
+                  valueLabel: l10n.fireAmountPerMonth(
+                    AppFormatters.currency(_monthlySavings, currencyCode: curr, discreet: discreet),
+                  ),
                   value: _monthlySavings.clamp(0, 5000),
                   min: 0,
                   max: 5000,
@@ -211,8 +216,8 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   onChanged: (v) => setState(() => _monthlySavings = (v / 50).round() * 50.0),
                 ),
                 _SliderRow(
-                  label: 'Rendement annuel espéré',
-                  valueLabel: '${_expectedReturnPct.toStringAsFixed(1)} % / an',
+                  label: l10n.fireExpectedReturnLabel,
+                  valueLabel: l10n.firePercentPerYear(_expectedReturnPct.toStringAsFixed(1)),
                   value: _expectedReturnPct.clamp(1.0, 15.0),
                   min: 1.0,
                   max: 15.0,
@@ -220,8 +225,8 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   onChanged: (v) => setState(() => _expectedReturnPct = (v * 2).round() / 2.0),
                 ),
                 _SliderRow(
-                  label: 'Horizon de placement',
-                  valueLabel: '$_horizonYears ans',
+                  label: l10n.fireHorizonLabel,
+                  valueLabel: l10n.fireYearsValue(_horizonYears),
                   value: _horizonYears.toDouble(),
                   min: 5,
                   max: 40,
@@ -229,9 +234,10 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   onChanged: (v) => setState(() => _horizonYears = v.round()),
                 ),
                 _SliderRow(
-                  label: 'Objectif FIRE (revenu passif / mois)',
-                  valueLabel:
-                      '${AppFormatters.currency(_targetMonthlyIncome, currencyCode: curr, discreet: discreet)}/mois',
+                  label: l10n.fireTargetMonthlyIncomeLabel,
+                  valueLabel: l10n.fireAmountPerMonth(
+                    AppFormatters.currency(_targetMonthlyIncome, currencyCode: curr, discreet: discreet),
+                  ),
                   value: _targetMonthlyIncome.clamp(500, 10000),
                   min: 500,
                   max: 10000,
@@ -264,6 +270,7 @@ class _FireChart extends StatelessWidget {
     final pts = report.points;
     if (pts.length < 2) return const SizedBox(height: 180);
     final theme = Theme.of(context);
+    final l10n = context.l10n;
 
     final maxY = max(
       pts.last.optimisticWealth,
@@ -303,7 +310,7 @@ class _FireChart extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                       color: Color(0xFFEC4899),
                     ),
-                    labelResolver: (_) => 'Cible FIRE',
+                    labelResolver: (_) => l10n.fireTargetLineLabel,
                   ),
                 ),
             ],
@@ -427,6 +434,7 @@ class _ScenarioPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
@@ -444,7 +452,7 @@ class _ScenarioPill extends StatelessWidget {
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
           ),
           Text(
-            fireYear != null ? 'FIRE $fireYear' : 'Hors horizon',
+            fireYear != null ? l10n.fireYearPill(fireYear!) : l10n.fireBeyondHorizon,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 10),
           ),
         ],

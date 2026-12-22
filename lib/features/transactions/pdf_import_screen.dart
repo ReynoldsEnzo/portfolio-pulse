@@ -3,7 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
@@ -32,7 +32,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
   Widget build(BuildContext context) {
     final client = ref.watch(portfolioProvider).client;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     Security? matchedSecurity;
     if (_parsed?.isin != null && client != null) {
@@ -42,7 +42,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n?.pdfImportAppBar ?? 'Import relevé PDF')),
+      appBar: AppBar(title: Text(l10n.pdfImportAppBar)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 60),
         children: [
@@ -66,9 +66,9 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Avis d\'opéré / Dividende PDF', style: theme.textTheme.titleMedium),
+                          Text(l10n.pdfCardTitle, style: theme.textTheme.titleMedium),
                           Text(
-                            'BoursoBank, Fortuneo, Bourse Direct, Saxo, Trade Republic, IBKR, Degiro...',
+                            l10n.pdfImportSubtitle,
                             style: theme.textTheme.bodySmall,
                           ),
                         ],
@@ -88,7 +88,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : const Icon(Icons.upload_file_rounded),
-                    label: const Text('Sélectionner un relevé PDF'),
+                    label: Text(l10n.pdfSelectFileBtn),
                   ),
                 ),
                 if (_error != null) ...[
@@ -109,7 +109,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: ChoiceChip(
-                          label: Text('Ordre #${i + 1} (${_parsedList[i].isin ?? '?'})'),
+                          label: Text(l10n.pdfOrderChip(i + 1, _parsedList[i].isin ?? '?')),
                           selected: i == _selectedIdx,
                           onSelected: (_) => setState(() => _selectedIdx = i),
                         ),
@@ -126,37 +126,44 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Données extraites', style: theme.textTheme.titleLarge),
+                      Text(l10n.pdfExtractedDataTitle, style: theme.textTheme.titleLarge),
                       Chip(label: Text(_parsed!.brokerName)),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  _InfoRow('Type détecté', _parsed!.mode.name.toUpperCase()),
                   _InfoRow(
-                    'Date',
+                    l10n.pdfDetectedTypeLabel,
+                    switch (_parsed!.mode) {
+                      ParsedBrokerMode.buy => l10n.buyLabel,
+                      ParsedBrokerMode.sell => l10n.sellLabel,
+                      ParsedBrokerMode.dividend => l10n.txTypeDividend,
+                    },
+                  ),
+                  _InfoRow(
+                    l10n.commonDate,
                     _parsed!.dateDetected
                         ? AppFormatters.dateShort(_parsed!.date)
-                        : '${AppFormatters.dateShort(_parsed!.date)} (non détectée — à vérifier)',
+                        : l10n.pdfDateNotDetected(AppFormatters.dateShort(_parsed!.date)),
                   ),
-                  _InfoRow('ISIN', _parsed!.isin ?? 'Non détecté'),
+                  _InfoRow('ISIN', _parsed!.isin ?? l10n.pdfNotDetected),
                   _InfoRow(
-                    'Titre associé',
+                    l10n.pdfMatchedSecurityLabel,
                     matchedSecurity?.name ??
                         (_parsed!.securityNameHint != null
-                            ? '${_parsed!.securityNameHint} (nouveau)'
-                            : 'À choisir'),
+                            ? l10n.pdfNewSecuritySuffix(_parsed!.securityNameHint!)
+                            : l10n.pdfToSelect),
                   ),
-                  _InfoRow('Quantité', AppFormatters.shares(_parsed!.shares)),
+                  _InfoRow(l10n.pdfQuantityLabel, AppFormatters.shares(_parsed!.shares)),
                   _InfoRow(
-                    'Cours unitaire',
+                    l10n.txUnitPriceLabel,
                     AppFormatters.currency(_parsed!.unitPrice, currencyCode: _parsed!.currencyCode),
                   ),
                   _InfoRow(
-                    'Frais / Taxes',
+                    l10n.feesAndTaxes,
                     '${AppFormatters.currency(_parsed!.fees, currencyCode: _parsed!.currencyCode)} / ${AppFormatters.currency(_parsed!.taxes, currencyCode: _parsed!.currencyCode)}',
                   ),
                   _InfoRow(
-                    'Montant net',
+                    l10n.pdfNetAmountLabel,
                     AppFormatters.currency(_parsed!.totalAmount, currencyCode: _parsed!.currencyCode),
                   ),
                   const SizedBox(height: 16),
@@ -165,7 +172,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                     child: FilledButton.icon(
                       onPressed: () => _proceedToEditor(matchedSecurity),
                       icon: const Icon(Icons.check_circle_outline_rounded),
-                      label: const Text('Vérifier et enregistrer l\'opération'),
+                      label: Text(l10n.pdfReviewAndSaveBtn),
                     ),
                   ),
                 ],
@@ -178,6 +185,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
   }
 
   Future<void> _pickPdf() async {
+    final l10n = context.l10n;
     setState(() {
       _isReading = true;
       _error = null;
@@ -189,27 +197,29 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
         withData: true,
       );
       if (result == null || result.files.isEmpty) {
-        setState(() => _isReading = false);
+        if (mounted) setState(() => _isReading = false);
         return;
       }
       final picked = result.files.first;
       final bytes = picked.bytes ??
           (picked.path != null ? await File(picked.path!).readAsBytes() : null);
-      if (bytes == null) throw Exception('Impossible de lire le fichier PDF.');
+      if (bytes == null) throw Exception(l10n.pdfReadFailed);
 
       final parsedList = await BrokerPdfImporter.parsePdfBytes(
         bytes,
         nativeTextExtractor: NativeBridge.extractPdfText,
       );
+      if (!mounted) return;
       setState(() {
         _parsedList = parsedList;
         _selectedIdx = 0;
         _isReading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isReading = false;
-        _error = 'Erreur lors de la lecture du PDF : $e';
+        _error = l10n.pdfReadError(e.toString());
       });
     }
   }
@@ -217,11 +227,12 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
   Future<void> _proceedToEditor(Security? matched) async {
     final p = _parsed;
     if (p == null) return;
+    final l10n = context.l10n;
     Security? targetSec = matched;
 
     if (targetSec == null && p.isin != null) {
       targetSec = Security(
-        name: p.securityNameHint ?? 'Titre ${p.isin}',
+        name: p.securityNameHint ?? l10n.pdfFallbackSecurityName(p.isin!),
         isin: p.isin,
         currencyCode: p.currencyCode,
         feed: 'YAHOO',

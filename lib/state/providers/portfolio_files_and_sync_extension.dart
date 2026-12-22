@@ -77,7 +77,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
       unawaited(_syncHomeWidget(client, entry));
       unawaited(BackgroundAlertsScheduler.syncForClient(client));
     } catch (e) {
-      _s = _s.copyWith(isLoading: false, errorMessage: 'Erreur d\'import : $e');
+      _s = _s.copyWith(isLoading: false, errorMessage: currentAppL10n.ctrlImportError('$e'));
       rethrow;
     }
   }
@@ -156,7 +156,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
   Future<SyncResult> syncWithGoogleDrive({bool forceOverwriteRemote = false}) async {
     final entry = _s.activeEntry;
     if (entry == null) {
-      return SyncResult(status: SyncStatus.error, message: 'Aucun portefeuille actif.');
+      return SyncResult(status: SyncStatus.error, message: currentAppL10n.ctrlNoActivePortfolio);
     }
     _s = _s.copyWith(isSyncing: true);
     try {
@@ -219,7 +219,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
     } catch (e) {
       AppLogger.error('DriveSync', 'syncWithGoogleDrive failed', e);
       _s = _s.copyWith(isSyncing: false);
-      return SyncResult(status: SyncStatus.error, message: 'Erreur sync : $e');
+      return SyncResult(status: SyncStatus.error, message: currentAppL10n.ctrlSyncError('$e'));
     }
   }
 
@@ -231,7 +231,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
   }) async {
     final entry = _s.activeEntry;
     if (entry == null) {
-      return SyncResult(status: SyncStatus.error, message: 'Aucun portefeuille actif.');
+      return SyncResult(status: SyncStatus.error, message: currentAppL10n.ctrlNoActivePortfolio);
     }
     _s = _s.copyWith(isSyncing: true, clearError: true);
     try {
@@ -245,7 +245,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
       );
       return SyncResult(
         status: SyncStatus.downloaded,
-        message: 'Version PC (Google Drive) restaurée sur ce portefeuille.',
+        message: currentAppL10n.ctrlDrivePcVersionRestored,
         remoteInfo: summary,
       );
     } on IncorrectPortfolioPasswordException {
@@ -254,7 +254,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
     } catch (e) {
       AppLogger.error('DriveSync', 'resolveDriveConflictKeepRemote failed', e);
       _s = _s.copyWith(isSyncing: false);
-      return SyncResult(status: SyncStatus.error, message: 'Erreur Drive : $e');
+      return SyncResult(status: SyncStatus.error, message: currentAppL10n.ctrlDriveError('$e'));
     }
   }
 }

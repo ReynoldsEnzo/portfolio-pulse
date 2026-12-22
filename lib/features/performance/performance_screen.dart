@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -34,7 +34,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     // Compute optional benchmark overlay series
     List<double>? benchReturns;
@@ -42,13 +42,13 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
     if (_percentageChartMode && _selectedBenchmark != 'none' && perf.series.isNotEmpty) {
       final dates = perf.series.map((e) => e.date).toList();
       if (_selectedBenchmark == 'livret_a') {
-        benchLabel = 'Livret A (3%)';
+        benchLabel = l10n.perfBenchmarkLivretAShort;
         benchReturns = PortfolioAnalyticsEngine.computeBenchmarkCumulativeReturns(
           dates: dates,
           constantAnnualRate: 0.03,
         );
       } else if (_selectedBenchmark == 'inflation') {
-        benchLabel = 'Inflation (2%)';
+        benchLabel = l10n.perfBenchmarkInflationShort;
         benchReturns = PortfolioAnalyticsEngine.computeBenchmarkCumulativeReturns(
           dates: dates,
           constantAnnualRate: 0.02,
@@ -70,10 +70,10 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n?.navPerformance ?? 'Performance'),
+        title: Text(l10n.navPerformance),
         actions: [
           IconButton(
-            tooltip: 'Risques, Sharpe & Corrélation',
+            tooltip: l10n.perfRiskTooltip,
             icon: const Icon(Icons.analytics_outlined),
             onPressed: () => context.push('/risk'),
           ),
@@ -90,7 +90,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
               final initial = pState.customStartDate ?? perf.startDate;
               final picked = await showDatePicker(
                 context: context,
-                helpText: 'Date de début de la période',
+                helpText: l10n.perfCustomStartDateHelp,
                 initialDate: initial.isAfter(now) ? now : initial,
                 firstDate: DateTime(1990),
                 lastDate: now,
@@ -108,20 +108,20 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: l10n?.ttwror ?? 'TTWROR (cumulé)',
+                  label: l10n.ttwror,
                   value: AppFormatters.percent(perf.ttwror),
                   valueColor: perf.ttwror >= 0 ? AppColors.gain : AppColors.loss,
-                  subtitle: '${l10n?.ttwrorAnnualized ?? 'Annualisé'} : ${AppFormatters.percent(perf.ttwrorAnnualized)}',
+                  subtitle: '${l10n.ttwrorAnnualized} : ${AppFormatters.percent(perf.ttwrorAnnualized)}',
                   icon: Icons.show_chart_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: l10n?.irr ?? 'TRI (IRR)',
+                  label: l10n.irr,
                   value: AppFormatters.percent(perf.irr),
                   valueColor: perf.irr >= 0 ? AppColors.gain : AppColors.loss,
-                  subtitle: 'Rendement pondéré flux',
+                  subtitle: l10n.perfIrrSubtitle,
                   icon: Icons.timeline_rounded,
                 ),
               ),
@@ -132,19 +132,19 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Volatilité (ann.)',
+                  label: l10n.perfVolatilityAnn,
                   value: AppFormatters.percent(perf.volatilityAnnualized, signed: false),
-                  subtitle: 'Écart-type annualisé',
+                  subtitle: l10n.perfVolatilitySubtitle,
                   icon: Icons.waves_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Max Drawdown',
+                  label: l10n.maxDrawdown,
                   value: AppFormatters.percent(perf.maxDrawdown),
                   valueColor: AppColors.loss,
-                  subtitle: 'Pire baisse pic-creux',
+                  subtitle: l10n.perfMaxDrawdownSubtitle,
                   icon: Icons.south_east_rounded,
                 ),
               ),
@@ -153,13 +153,13 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
 
           const SizedBox(height: 16),
 
-          // Comparative Chart Card (TTWROR % vs Wealth/Invested €)
+          // Comparative Chart Card (TTWROR % vs Wealth/Invested)
           FintechCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _percentageChartMode ? 'Performance cumulée (%)' : 'Patrimoine vs Investi',
+                  _percentageChartMode ? l10n.perfCumulativeChartTitle : l10n.perfWealthVsInvestedTitle,
                   style: theme.textTheme.titleMedium,
                 ),
                 const SizedBox(height: 10),
@@ -171,9 +171,12 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    segments: const [
-                      ButtonSegment(value: true, label: Text('TTWROR %')),
-                      ButtonSegment(value: false, label: Text('Valeur (€)')),
+                    segments: [
+                      ButtonSegment(value: true, label: Text(l10n.dashChartModeTtwror)),
+                      ButtonSegment(
+                        value: false,
+                        label: Text(l10n.dashChartModeValue(AppFormatters.currencySymbol(curr))),
+                      ),
                     ],
                     selected: {_percentageChartMode},
                     onSelectionChanged: (v) => setState(() => _percentageChartMode = v.first),
@@ -187,14 +190,14 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                         child: DropdownButtonFormField<String>(
                           initialValue: _selectedBenchmark,
                           isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Comparer avec un benchmark',
-                            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: InputDecoration(
+                            labelText: l10n.perfBenchmarkLabel,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           ),
                           items: [
-                            const DropdownMenuItem(value: 'none', child: Text('Aucun benchmark')),
-                            const DropdownMenuItem(value: 'livret_a', child: Text('Livret A (3,0 % / an)')),
-                            const DropdownMenuItem(value: 'inflation', child: Text('Inflation (2,0 % / an)')),
+                            DropdownMenuItem(value: 'none', child: Text(l10n.perfBenchmarkNone)),
+                            DropdownMenuItem(value: 'livret_a', child: Text(l10n.perfBenchmarkLivretA)),
+                            DropdownMenuItem(value: 'inflation', child: Text(l10n.perfBenchmarkInflation)),
                             ...client.securities.take(8).map(
                                   (s) => DropdownMenuItem(
                                     value: 'sec:${s.uuid}',
@@ -246,7 +249,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                   children: [
                     const Icon(Icons.grid_view_rounded, size: 18, color: AppColors.primaryLight),
                     const SizedBox(width: 8),
-                    Text('Heatmap des rendements mensuels (%)', style: theme.textTheme.titleMedium),
+                    Text(l10n.monthlyHeatmap, style: theme.textTheme.titleMedium),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -265,14 +268,14 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Calcul de la performance (période)', style: theme.textTheme.titleMedium),
+                Text(l10n.perfCalculationTitle, style: theme.textTheme.titleMedium),
                 const SizedBox(height: 12),
                 _CalcLine(
-                  label: 'Patrimoine initial (${AppFormatters.dateShort(perf.startDate)})',
+                  label: l10n.perfStartWealth(AppFormatters.dateShort(perf.startDate)),
                   value: AppFormatters.currency(perf.startWealth, currencyCode: curr, discreet: discreet),
                 ),
                 _CalcLine(
-                  label: 'Apports / Retraits nets',
+                  label: l10n.perfNetFlows,
                   value: AppFormatters.currency(
                     perf.netExternalFlows,
                     currencyCode: curr,
@@ -281,7 +284,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                   ),
                 ),
                 _CalcLine(
-                  label: 'Dividendes perçus',
+                  label: l10n.perfDividendsReceived,
                   value: AppFormatters.currency(
                     perf.dividendsInPeriod,
                     currencyCode: curr,
@@ -291,7 +294,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                   color: AppColors.gain,
                 ),
                 _CalcLine(
-                  label: 'Intérêts',
+                  label: l10n.perfInterest,
                   value: AppFormatters.currency(
                     perf.interestInPeriod,
                     currencyCode: curr,
@@ -301,7 +304,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                   color: AppColors.gain,
                 ),
                 _CalcLine(
-                  label: 'Frais',
+                  label: l10n.commonFees,
                   value: AppFormatters.currency(
                     -perf.feesInPeriod,
                     currencyCode: curr,
@@ -310,7 +313,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                   color: AppColors.loss,
                 ),
                 _CalcLine(
-                  label: 'Taxes & Impôts',
+                  label: l10n.perfTaxes,
                   value: AppFormatters.currency(
                     -perf.taxesInPeriod,
                     currencyCode: curr,
@@ -320,7 +323,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                 ),
                 const Divider(height: 20),
                 _CalcLine(
-                  label: 'Gain absolu sur la période',
+                  label: l10n.perfAbsoluteGain,
                   value: AppFormatters.currency(
                     perf.absoluteGain,
                     currencyCode: curr,
@@ -331,7 +334,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                   color: perf.absoluteGain >= 0 ? AppColors.gain : AppColors.loss,
                 ),
                 _CalcLine(
-                  label: 'Patrimoine final (${AppFormatters.dateShort(perf.endDate)})',
+                  label: l10n.perfEndWealth(AppFormatters.dateShort(perf.endDate)),
                   value: AppFormatters.currency(perf.endWealth, currencyCode: curr, discreet: discreet),
                   bold: true,
                 ),

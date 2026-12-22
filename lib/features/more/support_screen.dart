@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 
@@ -52,9 +52,9 @@ class SupportScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(title: Text(l10n?.supportAppBar ?? 'Soutenir le projet')),
+      appBar: AppBar(title: Text(l10n.supportAppBar)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 60),
         children: [
@@ -79,7 +79,7 @@ class SupportScreen extends StatelessWidget {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Merci pour votre soutien !',
+                        l10n.supportThankYouTitle,
                         style: theme.textTheme.titleLarge,
                       ),
                     ),
@@ -87,8 +87,7 @@ class SupportScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Portfolio Pulse est gratuit, sans publicité et open-source. '
-                  'Si l\'application vous aide à suivre votre portefeuille, vous pouvez faire un don en cryptomonnaie :',
+                  l10n.supportDescription,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.textTheme.bodySmall?.color,
                   ),
@@ -117,6 +116,7 @@ class _WalletCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return FintechCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -174,12 +174,14 @@ class _WalletCard extends StatelessWidget {
                     await Clipboard.setData(ClipboardData(text: wallet.address));
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Adresse ${wallet.symbol} copiée dans le presse-papiers !')),
+                        SnackBar(
+                          content: Text(context.l10n.supportAddressCopiedClipboard(wallet.symbol)),
+                        ),
                       );
                     }
                   },
                   icon: const Icon(Icons.copy_rounded, size: 17),
-                  label: const Text('Copier'),
+                  label: Text(l10n.commonCopy),
                 ),
               ),
               const SizedBox(width: 10),
@@ -187,7 +189,7 @@ class _WalletCard extends StatelessWidget {
                 child: OutlinedButton.icon(
                   onPressed: () => _showQrDialog(context, wallet),
                   icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                  label: const Text('QR Code'),
+                  label: Text(l10n.supportQrCode),
                 ),
               ),
             ],
@@ -200,50 +202,55 @@ class _WalletCard extends StatelessWidget {
   void _showQrDialog(BuildContext context, _DonationWallet w) {
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${w.name} (${w.symbol})'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        return AlertDialog(
+          title: Text('${w.name} (${w.symbol})'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: QrImageView(
+                  data: w.address,
+                  version: QrVersions.auto,
+                  size: 220,
+                  backgroundColor: Colors.white,
+                ),
               ),
-              child: QrImageView(
-                data: w.address,
-                version: QrVersions.auto,
-                size: 220,
-                backgroundColor: Colors.white,
+              const SizedBox(height: 12),
+              Text(
+                w.network,
+                style: Theme.of(ctx).textTheme.bodySmall,
               ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: w.address));
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                }
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(context.l10n.supportAddressCopied(w.symbol))),
+                  );
+                }
+              },
+              child: Text(l10n.commonCopy),
             ),
-            const SizedBox(height: 12),
-            Text(
-              w.network,
-              style: Theme.of(ctx).textTheme.bodySmall,
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(l10n.commonClose),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: w.address));
-              if (ctx.mounted) {
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Adresse ${w.symbol} copiée !')),
-                );
-              }
-            },
-            child: const Text('Copier'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Fermer'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

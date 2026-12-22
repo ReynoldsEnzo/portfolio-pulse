@@ -2,11 +2,12 @@ part of '../settings_and_sync_screen.dart';
 
 extension _SettingsDialogs on _SettingsAndSyncScreenState {
   Future<void> _showDiagnosticsLogDialog() async {
+    final l10n = context.l10n;
     final text = AppLogger.exportAnonymizedText();
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Journal diagnostic (anonymisé)'),
+        title: Text(l10n.setDiagDialogTitle),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -22,17 +23,17 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
               AppLogger.clear();
               Navigator.pop(ctx);
               _updateUi(() {});
-              _snack('Journal effacé.');
+              _snack(l10n.setDiagClearedSnack);
             },
-            child: const Text('Effacer'),
+            child: Text(l10n.commonClear),
           ),
           FilledButton.tonal(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: text));
               if (ctx.mounted) Navigator.pop(ctx);
-              _snack('Journal copié dans le presse-papiers.');
+              _snack(l10n.setDiagCopiedSnack);
             },
-            child: const Text('Copier'),
+            child: Text(l10n.commonCopy),
           ),
         ],
       ),
@@ -44,16 +45,17 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
       PortfolioFileFormat.encryptedXml => 'AES-256 XML',
       PortfolioFileFormat.encryptedProtobuf => 'AES-256 Protobuf',
       PortfolioFileFormat.protobuf => 'Protobuf (PPPBV1)',
-      PortfolioFileFormat.xml => 'XML clair',
+      PortfolioFileFormat.xml => context.l10n.setFormatPlainXml,
       _ => 'ZIP XML',
     };
   }
 
   Future<void> _configureEncryption({required bool useProtobuf}) async {
+    final l10n = context.l10n;
     final pwd = await _askPasswordDialog(
       title: useProtobuf
-          ? 'Chiffrer en AES-256 + Protobuf'
-          : 'Chiffrer le fichier en AES-256',
+          ? l10n.setEncryptProtobufDialogTitle
+          : l10n.setEncryptXmlDialogTitle,
       confirm: true,
     );
     if (pwd == null || pwd.isEmpty) return;
@@ -64,65 +66,66 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
               : PortfolioFileFormat.encryptedXml,
           password: pwd,
         );
-    _snack('Portefeuille chiffré en AES-256 et mot de passe protégé dans le Keystore.');
+    _snack(l10n.setEncryptedKeystoreSnack);
   }
 
   Future<String?> _askPasswordDialog({
     required String title,
     bool confirm = false,
   }) async {
+    final l10n = context.l10n;
     final pwdCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     String? err;
     try {
       return await showDialog<String>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(title),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: pwdCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Mot de passe'),
-              ),
-              if (confirm) ...[
-                const SizedBox(height: 10),
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: Text(title),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 TextField(
-                  controller: confirmCtrl,
+                  controller: pwdCtrl,
                   obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Confirmer le mot de passe'),
+                  decoration: InputDecoration(labelText: l10n.setPasswordLabel),
                 ),
+                if (confirm) ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: confirmCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(labelText: l10n.setConfirmPasswordLabel),
+                  ),
+                ],
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
+                ],
               ],
-              if (err != null) ...[
-                const SizedBox(height: 8),
-                Text(err!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
-              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
+              FilledButton(
+                onPressed: () {
+                  final p1 = pwdCtrl.text;
+                  if (p1.length < 4) {
+                    setLocal(() => err = l10n.setPasswordMinLengthError);
+                    return;
+                  }
+                  if (confirm && p1 != confirmCtrl.text) {
+                    setLocal(() => err = l10n.setPasswordMismatchError);
+                    return;
+                  }
+                  Navigator.pop(ctx, p1);
+                },
+                child: Text(l10n.commonConfirm),
+              ),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-            FilledButton(
-              onPressed: () {
-                final p1 = pwdCtrl.text;
-                if (p1.length < 4) {
-                  setLocal(() => err = 'Minimum 4 caractères.');
-                  return;
-                }
-                if (confirm && p1 != confirmCtrl.text) {
-                  setLocal(() => err = 'Les mots de passe ne correspondent pas.');
-                  return;
-                }
-                Navigator.pop(ctx, p1);
-              },
-              child: const Text('Valider'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
     } finally {
       pwdCtrl.dispose();
       confirmCtrl.dispose();
@@ -132,47 +135,51 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
   Future<void> _configureWebDavDialog() async {
     final existing = await ref.read(secureVaultProvider).readWebDavCredentials();
     if (!mounted) return;
+    final l10n = context.l10n;
     final urlCtrl = TextEditingController(text: existing?.$1 ?? 'https://');
     final userCtrl = TextEditingController(text: existing?.$2 ?? '');
     final passCtrl = TextEditingController(text: existing?.$3 ?? '');
     try {
       final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Serveur WebDAV (HTTPS)'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: urlCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'URL dossier WebDAV (https://...)',
-                  hintText: 'https://cloud.exemple.fr/remote.php/dav/files/user/Portfolio/',
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.setWebDavDialogTitle),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: urlCtrl,
+                  decoration: InputDecoration(
+                    labelText: l10n.setWebDavUrlLabel,
+                    hintText: l10n.setWebDavUrlHint,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(controller: userCtrl, decoration: const InputDecoration(labelText: 'Utilisateur')),
-              const SizedBox(height: 10),
-              TextField(
-                controller: passCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Mot de passe / App Password'),
-              ),
-            ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: userCtrl,
+                  decoration: InputDecoration(labelText: l10n.setWebDavUserLabel),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(labelText: l10n.setWebDavPasswordLabel),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer')),
-        ],
-      ),
-    );
+      );
 
       if (ok == true) {
         final url = urlCtrl.text.trim();
         if (!url.toLowerCase().startsWith('https://')) {
-          _snack('Sécurité : seule une URL HTTPS chiffrée est acceptée.');
+          _snack(l10n.setWebDavHttpsRequiredSnack);
           return;
         }
         await ref.read(secureVaultProvider).saveWebDavCredentials(
@@ -181,7 +188,7 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
               password: passCtrl.text,
             );
         _updateUi(() => _webDavUrl = url);
-        _snack('Serveur WebDAV enregistré dans le coffre sécurisé.');
+        _snack(l10n.setWebDavSavedSnack);
       }
     } finally {
       urlCtrl.dispose();
@@ -197,16 +204,15 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
   }
 
   Future<void> _confirmRestoreSnapshot(File snap, String label) async {
+    final l10n = context.l10n;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Restaurer ce snapshot ?'),
-        content: Text(
-          'Votre portefeuille actuel sera sauvegardé automatiquement avant de restaurer la version du $label.',
-        ),
+        title: Text(l10n.setRestoreSnapshotTitle),
+        content: Text(l10n.setRestoreSnapshotBody(label)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restaurer')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonRestore)),
         ],
       ),
     );
@@ -214,9 +220,9 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
       try {
         await ref.read(portfolioProvider.notifier).restoreSnapshot(snap);
         await _loadSnapshots();
-        _snack('Snapshot du $label restauré avec succès.');
+        _snack(l10n.setSnapshotRestoredSnack(label));
       } catch (e) {
-        _snack('Impossible de restaurer : $e');
+        _snack(l10n.setSnapshotRestoreErrorSnack('$e'));
       }
     }
   }

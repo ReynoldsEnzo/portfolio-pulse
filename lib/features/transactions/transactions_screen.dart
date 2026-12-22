@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -27,7 +27,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final settings = ref.watch(appSettingsProvider);
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     final filtered = allTxs.where((tx) {
       final matchesFilter = switch (_filter) {
@@ -52,7 +52,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('${l10n?.navTransactions ?? 'Opérations'} (${filtered.length})'),
+        title: Text('${l10n.navTransactions} (${filtered.length})'),
       ),
       body: Column(
         children: [
@@ -62,7 +62,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               children: [
                 TextField(
                   decoration: InputDecoration(
-                    hintText: l10n?.search ?? 'Rechercher une opération, titre, note...',
+                    hintText: l10n.search,
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   ),
                   onChanged: (v) => setState(() => _query = v.trim()),
@@ -73,25 +73,25 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                   child: Row(
                     children: [
                       _FilterChipBtn(
-                        label: l10n?.filterAll ?? 'Toutes',
+                        label: l10n.filterAll,
                         selected: _filter == _TxFilter.all,
                         onTap: () => setState(() => _filter = _TxFilter.all),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
-                        label: l10n?.filterTrades ?? 'Achats / Ventes',
+                        label: l10n.filterTrades,
                         selected: _filter == _TxFilter.trades,
                         onTap: () => setState(() => _filter = _TxFilter.trades),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
-                        label: l10n?.filterDividendsInterest ?? 'Dividendes & Intérêts',
+                        label: l10n.filterDividendsInterest,
                         selected: _filter == _TxFilter.dividends,
                         onTap: () => setState(() => _filter = _TxFilter.dividends),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
-                        label: l10n?.filterCashFlows ?? 'Flux espèces',
+                        label: l10n.filterCashFlows,
                         selected: _filter == _TxFilter.cash,
                         onTap: () => setState(() => _filter = _TxFilter.cash),
                       ),
@@ -103,7 +103,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           ),
           Expanded(
             child: filtered.isEmpty
-                ? const Center(child: Text('Aucune opération trouvée'))
+                ? Center(child: Text(l10n.txEmptyState))
                 : ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
                     itemCount: filtered.length,
@@ -159,36 +159,38 @@ class _TransactionCard extends StatelessWidget {
     required this.onTap,
   });
 
-  (String, IconData, Color) _meta() {
+  (IconData, Color) _meta() {
     switch (tx.typeLabelKey) {
       case 'BUY':
-        return ('Achat', Icons.add_shopping_cart_rounded, AppColors.primaryLight);
+        return (Icons.add_shopping_cart_rounded, AppColors.primaryLight);
       case 'SELL':
-        return ('Vente', Icons.sell_rounded, AppColors.warning);
+        return (Icons.sell_rounded, AppColors.warning);
       case 'DELIVERY_INBOUND':
-        return ('Livraison +', Icons.move_to_inbox_rounded, AppColors.primaryLight);
+        return (Icons.move_to_inbox_rounded, AppColors.primaryLight);
       case 'DELIVERY_OUTBOUND':
-        return ('Livraison -', Icons.outbox_rounded, AppColors.warning);
+        return (Icons.outbox_rounded, AppColors.warning);
       case 'DIVIDENDS':
-        return ('Dividende', Icons.payments_rounded, AppColors.gain);
+        return (Icons.payments_rounded, AppColors.gain);
       case 'INTEREST':
-        return ('Intérêts', Icons.savings_rounded, AppColors.gain);
+        return (Icons.savings_rounded, AppColors.gain);
       case 'DEPOSIT':
-        return ('Dépôt', Icons.arrow_downward_rounded, AppColors.secondary);
+        return (Icons.arrow_downward_rounded, AppColors.secondary);
       case 'REMOVAL':
-        return ('Retrait', Icons.arrow_upward_rounded, AppColors.loss);
+        return (Icons.arrow_upward_rounded, AppColors.loss);
       case 'FEES':
-        return ('Frais', Icons.receipt_long_rounded, AppColors.loss);
+        return (Icons.receipt_long_rounded, AppColors.loss);
       case 'TAXES':
-        return ('Taxes', Icons.account_balance_rounded, AppColors.loss);
+        return (Icons.account_balance_rounded, AppColors.loss);
       default:
-        return (tx.typeLabelKey, Icons.swap_horiz_rounded, AppColors.secondary);
+        return (Icons.swap_horiz_rounded, AppColors.secondary);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final (label, icon, color) = _meta();
+    final l10n = context.l10n;
+    final label = localizedTxTypeLabel(l10n, tx.typeLabelKey);
+    final (icon, color) = _meta();
     return FintechCard(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       onTap: onTap,
@@ -219,7 +221,7 @@ class _TransactionCard extends StatelessWidget {
                   [
                     label,
                     AppFormatters.dateShort(tx.date),
-                    if (tx.shares > 0) '${AppFormatters.shares(tx.shares)} parts',
+                    if (tx.shares > 0) l10n.txSharesCount(AppFormatters.shares(tx.shares)),
                   ].join(' • '),
                   style: theme.textTheme.bodySmall,
                 ),
@@ -254,7 +256,13 @@ class _TransactionCard extends StatelessWidget {
               ),
               if (tx.fees > 0 || tx.taxes > 0)
                 Text(
-                  'Frais/Tax: ${AppFormatters.currency(tx.fees + tx.taxes, currencyCode: tx.currencyCode, discreet: discreet)}',
+                  l10n.txFeesTaxesPrefix(
+                    AppFormatters.currency(
+                      tx.fees + tx.taxes,
+                      currencyCode: tx.currencyCode,
+                      discreet: discreet,
+                    ),
+                  ),
                   style: theme.textTheme.bodySmall?.copyWith(fontSize: 10),
                 ),
             ],

@@ -375,4 +375,1726 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get withdrawalLabel => 'Entnahme';
+
+  @override
+  String get commonRefresh => 'Aktualisieren';
+
+  @override
+  String get commonManage => 'Verwalten';
+
+  @override
+  String get commonSecurity => 'Wertpapier';
+
+  @override
+  String get commonFees => 'Gebühren';
+
+  @override
+  String get commonCopy => 'Kopieren';
+
+  @override
+  String get commonClose => 'Schließen';
+
+  @override
+  String get commonEdit => 'Bearbeiten';
+
+  @override
+  String get commonExecute => 'Ausführen';
+
+  @override
+  String get commonCreate => 'Erstellen';
+
+  @override
+  String get commonAdd => 'Hinzufügen';
+
+  @override
+  String get commonConfirm => 'Bestätigen';
+
+  @override
+  String get commonClear => 'Leeren';
+
+  @override
+  String get commonName => 'Name';
+
+  @override
+  String get commonNote => 'Notiz';
+
+  @override
+  String get commonCurrency => 'Währung';
+
+  @override
+  String get commonDate => 'Datum';
+
+  @override
+  String get commonAmount => 'Betrag';
+
+  @override
+  String get commonNone => 'Keines';
+
+  @override
+  String get commonRename => 'Umbenennen';
+
+  @override
+  String get commonRestore => 'Wiederherstellen';
+
+  @override
+  String get bioLockedInactivity => 'Automatisch nach Inaktivität gesperrt.';
+
+  @override
+  String get bioAuthFailed =>
+      'Authentifizierung abgebrochen oder fehlgeschlagen. Bitte erneut versuchen.';
+
+  @override
+  String get periodCustomDate => 'Datum';
+
+  @override
+  String get chartNotEnoughData => 'Nicht genügend Daten für das Diagramm';
+
+  @override
+  String get chartBenchmark => 'Benchmark';
+
+  @override
+  String chartInvestedTooltip(String amount) {
+    return 'Investiert: $amount';
+  }
+
+  @override
+  String get chartNoMonthlyData => 'Keine monatlichen Daten';
+
+  @override
+  String get chartHeatmapTotal => 'Gesamt';
+
+  @override
+  String get dashGlobalSearchTooltip => 'Globale Suche';
+
+  @override
+  String dashQuotesUpdated(int securities, int fxPairs) {
+    return 'Kurse aktualisiert: $securities Wertpapiere, $fxPairs Devisen';
+  }
+
+  @override
+  String dashQuotesUpdatedWithErrors(int securities, int fxPairs, int errors) {
+    return 'Kurse aktualisiert: $securities Wertpapiere, $fxPairs Devisen ($errors Fehler)';
+  }
+
+  @override
+  String get dashDriveConflictMessage =>
+      'Diese Datei wurde sowohl auf dem PC (Drive) als auch auf diesem Gerät geändert.';
+
+  @override
+  String get dashKeepDrivePc => 'Drive-Version (PC)';
+
+  @override
+  String get dashSaveDriveCopy => 'Drive-Kopie';
+
+  @override
+  String get dashSafReloadedSuccess =>
+      'PC/SAF-Version erfolgreich neu geladen.';
+
+  @override
+  String dashSafReloadError(String error) {
+    return 'Fehler beim Neuladen (SAF): $error';
+  }
+
+  @override
+  String get dashReloadSafPc => 'PC-Version neu laden (SAF)';
+
+  @override
+  String get dashSafSavedSuccess =>
+      'Mobile Änderungen in SAF-Datei gespeichert.';
+
+  @override
+  String dashSafWriteError(String error) {
+    return 'SAF-Schreibfehler: $error';
+  }
+
+  @override
+  String dashFxFallbackWarning(String currencies) {
+    return 'Geschätzte Wechselkurse ($currencies): Kurse aktualisieren, um echte FX-Kurse abzurufen.';
+  }
+
+  @override
+  String get dashLabel24h => '24h';
+
+  @override
+  String get dashIrrShort => 'IZF';
+
+  @override
+  String get dashChartModeTtwror => 'TTWROR %';
+
+  @override
+  String dashChartModeValue(String currency) {
+    return 'Wert ($currency)';
+  }
+
+  @override
+  String dashSecuritiesTotal(String amount) {
+    return 'Wertpapiere: $amount';
+  }
+
+  @override
+  String get dashSortAssetsTooltip => 'Positionen sortieren';
+
+  @override
+  String get dashSortTotalValue => 'Gesamtwert';
+
+  @override
+  String get dashSortDailyGain => '24h-Gewinn';
+
+  @override
+  String get dashSortNameAsc => 'Name A–Z';
+
+  @override
+  String get dashNoRiskAssets => 'Derzeit keine Wertpapiere im Depot.';
+
+  @override
+  String dashCashAndAccountsCount(int count) {
+    return 'Konten & Liquidität ($count)';
+  }
+
+  @override
+  String dashPercentOfWealth(String percent) {
+    return '$percent % des Vermögens';
+  }
+
+  @override
+  String get dashCashAccounts => 'Verrechnungskonten';
+
+  @override
+  String dashSharesAtPrice(String shares, String price) {
+    return '$shares Stück • $price';
+  }
+
+  @override
+  String get dashPickStartDateHelp => 'Startdatum für TTWROR-Diagramm';
+
+  @override
+  String get dashMyPortfoliosTitle => 'Meine Portfolios (.portfolio)';
+
+  @override
+  String get dashStatusModifiedShort => 'Geändert';
+
+  @override
+  String get dashManagePlans => 'Pläne verwalten';
+
+  @override
+  String get dashNoDcaPlansEmpty =>
+      'Kein Sparplan konfiguriert. Erstelle einen Sparplan unter Konten & Pläne, um wiederkehrende Käufe mit 2 Taps auszuführen.';
+
+  @override
+  String get dashCreateFirstDcaPlan => 'Ersten Sparplan erstellen';
+
+  @override
+  String dashExecutePlanTitle(String name) {
+    return 'Ausführen: $name';
+  }
+
+  @override
+  String dashAmountWithCurrency(String currency) {
+    return 'Betrag ($currency)';
+  }
+
+  @override
+  String dashPriceWithCurrency(String currency) {
+    return 'Kurs ($currency)';
+  }
+
+  @override
+  String dashEstimatedShares(String shares) {
+    return 'Geschätzte Anteile: $shares';
+  }
+
+  @override
+  String get dashConfirmBuy => 'Kauf bestätigen';
+
+  @override
+  String dashDcaSavedSnack(String name) {
+    return 'Sparplan „$name“ verbucht!';
+  }
+
+  @override
+  String get dashAesPasswordLabel => 'AES-256-Passwort';
+
+  @override
+  String get dashDecrypt => 'Entschlüsseln';
+
+  @override
+  String get dashEncryptedDriveFileTitle => 'Verschlüsselte Drive-Datei';
+
+  @override
+  String get dashDriveCopySavedSnack => 'Kopie auf Google Drive gespeichert.';
+
+  @override
+  String dashConflictResolveError(String error) {
+    return 'Fehler bei Konfliktlösung: $error';
+  }
+
+  @override
+  String get supportThankYouTitle => 'Vielen Dank für deine Unterstützung!';
+
+  @override
+  String get supportDescription =>
+      'Portfolio Pulse ist kostenlos, werbefrei und Open-Source. Wenn dir die App beim Verfolgen deines Portfolios hilft, kannst du per Kryptowährung spenden:';
+
+  @override
+  String supportAddressCopiedClipboard(String symbol) {
+    return '$symbol-Adresse in die Zwischenablage kopiert!';
+  }
+
+  @override
+  String get supportQrCode => 'QR-Code';
+
+  @override
+  String supportAddressCopied(String symbol) {
+    return '$symbol-Adresse kopiert!';
+  }
+
+  @override
+  String get perfBenchmarkLivretAShort => 'Tagesgeld (3 %)';
+
+  @override
+  String get perfBenchmarkInflationShort => 'Inflation (2 %)';
+
+  @override
+  String get perfRiskTooltip => 'Risiko, Sharpe & Korrelation';
+
+  @override
+  String get perfCustomStartDateHelp => 'Startdatum des Zeitraums';
+
+  @override
+  String get perfIrrSubtitle => 'Kapitalgewichtete Rendite';
+
+  @override
+  String get perfVolatilityAnn => 'Volatilität (p.a.)';
+
+  @override
+  String get perfVolatilitySubtitle => 'Annualisierte Standardabw.';
+
+  @override
+  String get perfMaxDrawdownSubtitle => 'Größter Verlust (Hoch–Tief)';
+
+  @override
+  String get perfCumulativeChartTitle => 'Kumulierte Performance (%)';
+
+  @override
+  String get perfWealthVsInvestedTitle => 'Vermögen vs. Investiert';
+
+  @override
+  String get perfBenchmarkLabel => 'Mit Benchmark vergleichen';
+
+  @override
+  String get perfBenchmarkNone => 'Kein Benchmark';
+
+  @override
+  String get perfBenchmarkLivretA => 'Tagesgeld (3,0 % / Jahr)';
+
+  @override
+  String get perfBenchmarkInflation => 'Inflation (2,0 % / Jahr)';
+
+  @override
+  String get perfCalculationTitle => 'Performance-Berechnung (Zeitraum)';
+
+  @override
+  String perfStartWealth(String date) {
+    return 'Anfangsvermögen ($date)';
+  }
+
+  @override
+  String get perfNetFlows => 'Netto Ein-/Auszahlungen';
+
+  @override
+  String get perfDividendsReceived => 'Erhaltene Dividenden';
+
+  @override
+  String get perfInterest => 'Zinsen';
+
+  @override
+  String get perfTaxes => 'Steuern';
+
+  @override
+  String get perfAbsoluteGain => 'Absoluter Gewinn (Zeitraum)';
+
+  @override
+  String perfEndWealth(String date) {
+    return 'Endvermögen ($date)';
+  }
+
+  @override
+  String get holdSortValueDesc => 'Marktwert (absteigend)';
+
+  @override
+  String get holdSortGainPctDesc => 'Performance %';
+
+  @override
+  String holdSortGainAbsDesc(String currency) {
+    return 'Buchgewinn ($currency)';
+  }
+
+  @override
+  String get holdNetWorth => 'Nettovermögen';
+
+  @override
+  String get holdTotalFifoCost => 'Einstandswert (FIFO)';
+
+  @override
+  String get holdSearchHint => 'Nach Name, Ticker, ISIN filtern...';
+
+  @override
+  String get holdSharesLabel => 'Anteile';
+
+  @override
+  String get holdQuoteLabel => 'Kurs';
+
+  @override
+  String get holdAvgCostFifo => 'Ø-Einstand (FIFO)';
+
+  @override
+  String get holdGainLossShort => 'Gewinn / Verlust';
+
+  @override
+  String holdCashAccountsHeader(int count) {
+    return 'Verrechnungskonten ($count)';
+  }
+
+  @override
+  String get txEmptyState => 'Keine Buchungen gefunden';
+
+  @override
+  String get txTypeDeliveryInShort => 'Einlieferung';
+
+  @override
+  String get txTypeDeliveryOutShort => 'Auslieferung';
+
+  @override
+  String get txTypeDividend => 'Dividende';
+
+  @override
+  String get txTypeTaxes => 'Steuern';
+
+  @override
+  String get txTypeTransferIn => 'Umbuchung +';
+
+  @override
+  String get txTypeTransferOut => 'Umbuchung -';
+
+  @override
+  String txSharesCount(String shares) {
+    return '$shares Anteile';
+  }
+
+  @override
+  String txFeesTaxesPrefix(String amount) {
+    return 'Geb./St.: $amount';
+  }
+
+  @override
+  String txPdfImportNote(String broker) {
+    return 'PDF-Import ($broker)';
+  }
+
+  @override
+  String get txReadOnlyTransferTitle =>
+      'Gekoppelte Umbuchung (schreibgeschützt)';
+
+  @override
+  String get txReadOnlyTransferBody =>
+      'Depotüberträge und eingehende Umbuchungsseiten sind schreibgeschützt, um Inkonsistenzen mit Portfolio Performance Desktop zu vermeiden. Du kannst das gesamte Paar jedoch über das Papierkorb-Symbol löschen.';
+
+  @override
+  String get txTypeLabel => 'Buchungstyp';
+
+  @override
+  String get txModeDeliveryInbound => 'Einlieferung (ohne Konto)';
+
+  @override
+  String get txModeDeliveryOutbound => 'Auslieferung (ohne Konto)';
+
+  @override
+  String get txModeDeposit => 'Einlage';
+
+  @override
+  String get txModeRemoval => 'Entnahme';
+
+  @override
+  String get txModeInterestCharge => 'Zinsbelastung';
+
+  @override
+  String get txModeFeesRefund => 'Gebührenerstattung';
+
+  @override
+  String get txModeTaxes => 'Steuern';
+
+  @override
+  String get txModeTaxRefund => 'Steuererstattung';
+
+  @override
+  String get txModeAccountTransfer => 'Konto-Umbuchung';
+
+  @override
+  String get txDateLabel => 'Buchungsdatum';
+
+  @override
+  String get txSelectSecurityError => 'Wertpapier auswählen';
+
+  @override
+  String get txPortfolioLabel => 'Depot';
+
+  @override
+  String get txSelectPortfolioError => 'Depot auswählen';
+
+  @override
+  String get txSourceAccountLabel => 'Quellkonto';
+
+  @override
+  String get txCashAccountLabel => 'Verrechnungskonto';
+
+  @override
+  String get txSelectAccountError => 'Konto auswählen';
+
+  @override
+  String get txTargetAccountLabel => 'Zielkonto';
+
+  @override
+  String get txSelectTargetAccountError => 'Zielkonto auswählen';
+
+  @override
+  String get txSharesLabel => 'Stückzahl (Anteile)';
+
+  @override
+  String get txRequiredError => 'Erforderlich';
+
+  @override
+  String get txUnitPriceLabel => 'Kurs';
+
+  @override
+  String get txTotalAmountLabel => 'Gesamtbetrag';
+
+  @override
+  String get txTotalAmountHelper => 'Nettobetrag inkl. Gebühren & Steuern';
+
+  @override
+  String get txInvalidAmountError => 'Ungültiger Betrag';
+
+  @override
+  String get txNoteOptionalLabel => 'Notiz (optional)';
+
+  @override
+  String get txSaveChanges => 'Änderungen speichern';
+
+  @override
+  String get txAddToPortfolio => 'Zu .portfolio hinzufügen';
+
+  @override
+  String get txDeleteTitle => 'Buchung löschen?';
+
+  @override
+  String get txDeleteContent =>
+      'Diese Buchung wird aus der .portfolio-Datei entfernt (ein .bak-Backup bleibt erhalten).';
+
+  @override
+  String get pdfCardTitle => 'Wertpapierabrechnung / Dividenden-PDF';
+
+  @override
+  String get pdfSelectFileBtn => 'PDF-Abrechnung auswählen';
+
+  @override
+  String pdfOrderChip(int index, String isin) {
+    return 'Order #$index ($isin)';
+  }
+
+  @override
+  String get pdfExtractedDataTitle => 'Extrahierte Daten';
+
+  @override
+  String get pdfDetectedTypeLabel => 'Erkannter Typ';
+
+  @override
+  String pdfDateNotDetected(String date) {
+    return '$date (nicht erkannt — prüfen)';
+  }
+
+  @override
+  String get pdfNotDetected => 'Nicht erkannt';
+
+  @override
+  String get pdfMatchedSecurityLabel => 'Zugeordnetes Wertpapier';
+
+  @override
+  String pdfNewSecuritySuffix(String name) {
+    return '$name (neu)';
+  }
+
+  @override
+  String get pdfToSelect => 'Auswählen';
+
+  @override
+  String get pdfQuantityLabel => 'Stückzahl';
+
+  @override
+  String get pdfNetAmountLabel => 'Nettobetrag';
+
+  @override
+  String get pdfReviewAndSaveBtn => 'Buchung prüfen & speichern';
+
+  @override
+  String get pdfReadFailed => 'PDF-Datei konnte nicht gelesen werden.';
+
+  @override
+  String pdfReadError(String error) {
+    return 'Fehler beim Lesen der PDF-Datei: $error';
+  }
+
+  @override
+  String pdfFallbackSecurityName(String isin) {
+    return 'Wertpapier $isin';
+  }
+
+  @override
+  String get secFeedManual => 'Manuell';
+
+  @override
+  String get secEnterQuoteTooltip => 'Kurs eingeben';
+
+  @override
+  String get secEditTitle => 'Wertpapier bearbeiten';
+
+  @override
+  String get secAddTransactionFab => 'Buchung';
+
+  @override
+  String secIsinPrefix(String value) {
+    return 'ISIN: $value';
+  }
+
+  @override
+  String secTickerPrefix(String value) {
+    return 'Ticker: $value';
+  }
+
+  @override
+  String secFeedPrefix(String value) {
+    return 'Quelle: $value';
+  }
+
+  @override
+  String secPriceAsOfDate(String date) {
+    return 'vom $date';
+  }
+
+  @override
+  String get secMarketValue => 'Marktwert';
+
+  @override
+  String secSharesWeightSubtitle(String shares, String weight) {
+    return '$shares Anteile • $weight % des Portfolios';
+  }
+
+  @override
+  String get secFifoAvgCostPerShare => 'Ø-Einstand (FIFO) / Stk.';
+
+  @override
+  String secCostBasisPrefix(String amount) {
+    return 'Einstand: $amount';
+  }
+
+  @override
+  String get secDividendsAndRealized => 'Dividenden & Realisiert';
+
+  @override
+  String secYocAndDivSubtitle(String yoc, String div) {
+    return 'YoC: $yoc • Div.: $div';
+  }
+
+  @override
+  String secDivOnlySubtitle(String div) {
+    return 'Div.: $div';
+  }
+
+  @override
+  String get secNotesTitle => 'Notizen';
+
+  @override
+  String secTxHistoryHeader(int count) {
+    return 'Buchungshistorie ($count)';
+  }
+
+  @override
+  String get secNoTransactions =>
+      'Keine Buchungen für dieses Wertpapier vorhanden.';
+
+  @override
+  String get secManualPriceTitle => 'Kurs hinzufügen / bearbeiten';
+
+  @override
+  String get secNotEnoughPriceHistory => 'Nicht genügend Kurshistorie';
+
+  @override
+  String secSplitMarker(String details) {
+    return 'Split $details';
+  }
+
+  @override
+  String secAvgCostLegend(String amount) {
+    return 'Ø-Kurs $amount';
+  }
+
+  @override
+  String secBuysLegend(int count) {
+    return 'Käufe ($count)';
+  }
+
+  @override
+  String secSellsLegend(int count) {
+    return 'Verkäufe ($count)';
+  }
+
+  @override
+  String get secAvgCostShort => 'Ø-Kurs';
+
+  @override
+  String get secNameRequiredLabel => 'Wertpapiername *';
+
+  @override
+  String get secTickerFieldLabel => 'Yahoo-Ticker oder CoinGecko-ID';
+
+  @override
+  String get secTickerFieldHint => 'z. B. VWCE.DE, AAPL, bitcoin';
+
+  @override
+  String get secQuoteFeedLabel => 'Kurslieferant';
+
+  @override
+  String get secFeedCoinGecko => 'CoinGecko (Krypto)';
+
+  @override
+  String get secInitialPriceLabel => 'Anfangskurs (optional)';
+
+  @override
+  String get accAccountSingular => 'Konto';
+
+  @override
+  String accCurrencyTxCount(String currency, int count) {
+    return '$currency • $count Buchungen';
+  }
+
+  @override
+  String get accNewCashAccountTitle => 'Neues Verrechnungskonto';
+
+  @override
+  String get accEditAccountTitle => 'Konto bearbeiten';
+
+  @override
+  String get accPortfolioSingular => 'Depot';
+
+  @override
+  String accPortfolioSubtitle(int count, String refAccount) {
+    return '$count Buchungen • Referenzkonto: $refAccount';
+  }
+
+  @override
+  String get accNewPortfolioTitle => 'Neues Depot';
+
+  @override
+  String get accEditPortfolioTitle => 'Depot bearbeiten';
+
+  @override
+  String get accReferenceAccountLabel => 'Referenzkonto';
+
+  @override
+  String get accPlanFab => 'Sparplan';
+
+  @override
+  String get accNoPlans => 'Keine Sparpläne eingerichtet';
+
+  @override
+  String accPlanSubtitle(String security, int months, int count) {
+    return '$security • Alle $months Monate • $count Ausführungen';
+  }
+
+  @override
+  String accPlanExecutedSnack(String name) {
+    return 'Sparplan „$name“ zum aktuellen Kurs ausgeführt.';
+  }
+
+  @override
+  String get accNewPlanTitle => 'Neuer Sparplan';
+
+  @override
+  String get accEditPlanTitle => 'Sparplan bearbeiten';
+
+  @override
+  String get accWatchlistSingular => 'Watchlist';
+
+  @override
+  String get accNoWatchlists => 'Keine Watchlists';
+
+  @override
+  String get accWatchlistEmpty => 'Keine Wertpapiere in dieser Liste';
+
+  @override
+  String get accNewWatchlistTitle => 'Neue Watchlist';
+
+  @override
+  String get divForecast12m => '12M-Prognose';
+
+  @override
+  String get divTrailing12m => 'Letzte 12 Monate';
+
+  @override
+  String divAvgMonthly(String amount) {
+    return 'Ø: $amount/Mon.';
+  }
+
+  @override
+  String get divYieldOnCostLabel => 'Einstandsrendite (YoC)';
+
+  @override
+  String divTotalAllTime(String amount) {
+    return 'Gesamt: $amount';
+  }
+
+  @override
+  String get divChartMonthlyTitle => 'Erhaltene Erträge (letzte 12 Monate)';
+
+  @override
+  String get divChartYearlyTitle => 'Jährliche Erträge';
+
+  @override
+  String get divChartForecastTitle => 'Prognosekalender (nächste 12 Monate)';
+
+  @override
+  String get divViewMonthly => 'Monate';
+
+  @override
+  String get divViewYearly => 'Jahre';
+
+  @override
+  String get divViewForecast => 'Prognose';
+
+  @override
+  String get divForecastDisclaimer =>
+      'Schätzung basierend auf den Ausschüttungen der letzten 12 Monate, angepasst an den aktuellen Bestand.';
+
+  @override
+  String get divNoDataChart => 'Keine Dividenden oder Zinsen erfasst';
+
+  @override
+  String get divBreakdownSection => 'Aufteilung nach Quelle & YoC';
+
+  @override
+  String get divNoIncomeReceived => 'Keine Erträge erhalten.';
+
+  @override
+  String get divUnknownSource => 'Unbekannte Quelle';
+
+  @override
+  String divAccountInterest(String name) {
+    return '$name (Zinsen)';
+  }
+
+  @override
+  String divYocBadge(String percent) {
+    return 'YoC $percent %';
+  }
+
+  @override
+  String fireProjectionInYears(int years) {
+    return 'Prognose in $years Jahren';
+  }
+
+  @override
+  String fireCompoundInterestGain(String amount) {
+    return 'Zinsen: +$amount';
+  }
+
+  @override
+  String get firePassiveIncomeLabel => 'Passives Einkommen (4 %)';
+
+  @override
+  String firePerMonthShort(String amount) {
+    return '$amount/M.';
+  }
+
+  @override
+  String fireReachedInYear(int year) {
+    return 'FIRE erreicht in $year';
+  }
+
+  @override
+  String fireTargetCapitalSubtitle(String amount) {
+    return 'Ziel: $amount';
+  }
+
+  @override
+  String get fireTrajectoriesTitle => 'Verläufe (3 Szenarien)';
+
+  @override
+  String fireLegendOptimistic(String rate) {
+    return 'Optimistisch ($rate %)';
+  }
+
+  @override
+  String fireLegendMedian(String rate) {
+    return 'Median ($rate %)';
+  }
+
+  @override
+  String fireLegendConservative(String rate) {
+    return 'Konservativ ($rate %)';
+  }
+
+  @override
+  String get fireLegendInvested => 'Eingezahlt';
+
+  @override
+  String get fireScenarioConservative => 'Konservativ';
+
+  @override
+  String get fireScenarioMedian => 'Median';
+
+  @override
+  String get fireScenarioOptimistic => 'Optimistisch';
+
+  @override
+  String get fireParametersTitle => 'Simulationsparameter';
+
+  @override
+  String get fireInitialCapitalLabel => 'Startkapital';
+
+  @override
+  String get fireMonthlySavingsLabel => 'Monatliche Sparrate';
+
+  @override
+  String fireAmountPerMonth(String amount) {
+    return '$amount/Monat';
+  }
+
+  @override
+  String get fireExpectedReturnLabel => 'Erwartete Jahresrendite';
+
+  @override
+  String firePercentPerYear(String rate) {
+    return '$rate % p.a.';
+  }
+
+  @override
+  String get fireHorizonLabel => 'Anlagehorizont';
+
+  @override
+  String fireYearsValue(int years) {
+    return '$years Jahre';
+  }
+
+  @override
+  String get fireTargetMonthlyIncomeLabel =>
+      'FIRE-Ziel (passives Einkommen / Mon.)';
+
+  @override
+  String get fireTargetLineLabel => 'FIRE-Ziel';
+
+  @override
+  String fireYearPill(int year) {
+    return 'FIRE $year';
+  }
+
+  @override
+  String get fireBeyondHorizon => 'Außerhalb Horizont';
+
+  @override
+  String get riskSharpeRatio => 'Sharpe Ratio';
+
+  @override
+  String get riskFreeRateSubtitle => 'Risikofreier Zins: 3 %';
+
+  @override
+  String get riskSortinoRatio => 'Sortino Ratio';
+
+  @override
+  String get riskDownsideOnlySubtitle => 'Nur Abwärtsrisiko';
+
+  @override
+  String get riskCurrencyExposureTitle => 'Währungsallokation';
+
+  @override
+  String get riskCorrelationTitle => 'Korrelation der Top-Wertpapiere (1J)';
+
+  @override
+  String get riskCorrelationMinSecurities =>
+      'Mindestens 2 Wertpapiere mit Kurshistorie erforderlich.';
+
+  @override
+  String get riskCumulativeFeesTaxesTitle => 'Kumulierte Gebühren & Steuern';
+
+  @override
+  String get riskTotalFees => 'Gesamtgebühren';
+
+  @override
+  String get riskTotalTaxes => 'Gesamtsteuern';
+
+  @override
+  String get riskNoFeesOrTaxes => 'Keine Gebühren oder Steuern erfasst.';
+
+  @override
+  String riskYearlyFeesTaxesRow(String fees, String taxes) {
+    return 'Gebühren: $fees  •  Steuern: $taxes';
+  }
+
+  @override
+  String alertNotifTitle(String name) {
+    return 'Kursalarm: $name';
+  }
+
+  @override
+  String alertNotifBody(String current, String operator, String target) {
+    return 'Aktueller Kurs $current ($operator $target)';
+  }
+
+  @override
+  String get alertCheckNowTooltip => 'Alarme jetzt prüfen';
+
+  @override
+  String alertTriggeredCount(int count) {
+    return '$count Alarm(e) ausgelöst!';
+  }
+
+  @override
+  String get alertNoneTriggered => 'Derzeit kein Alarm ausgelöst.';
+
+  @override
+  String get alertNewFab => 'Neuer Alarm';
+
+  @override
+  String alertPriceAlertsSection(int count) {
+    return 'Kursalarme ($count)';
+  }
+
+  @override
+  String get alertEmptyPriceAlerts =>
+      'Erstelle einen Kursalarm (steigend oder fallend) für beliebige Wertpapiere. 100 % lokale Prüfung ohne Drittserver.';
+
+  @override
+  String get alertDeletedSecurity => 'Gelöschtes Wertpapier';
+
+  @override
+  String alertTargetCurrentRow(String operator, String target, String current) {
+    return 'Ziel: $operator $target • Aktuell: $current';
+  }
+
+  @override
+  String get alertTriggeredChip => 'Erreicht';
+
+  @override
+  String alertDcaRemindersSection(int count) {
+    return 'Sparplan-Erinnerungen ($count)';
+  }
+
+  @override
+  String get alertNoSavingsPlans => 'Keine Sparpläne eingerichtet.';
+
+  @override
+  String alertNextDcaDue(String security, String date) {
+    return '$security • Nächste Ausführung: $date';
+  }
+
+  @override
+  String alertPlanExecutedSnack(String name) {
+    return 'Sparplan „$name“ ausgeführt.';
+  }
+
+  @override
+  String get alertCreateDialogTitle => 'Neuer Kursalarm';
+
+  @override
+  String get alertTriggerAbove => 'Steigend (≥)';
+
+  @override
+  String get alertTriggerBelow => 'Fallend (≤)';
+
+  @override
+  String get alertTargetPriceLabel => 'Zielkurs';
+
+  @override
+  String get taxoNewTaxonomy => 'Neue Klassifizierung';
+
+  @override
+  String get taxoCreateTaxonomyButton => 'Klassifizierung erstellen';
+
+  @override
+  String taxoUnassigned(String amount) {
+    return 'Nicht zugeordnet: $amount';
+  }
+
+  @override
+  String get taxoRebalanceSectionTitle => 'Rebalancing (Ist vs. Soll)';
+
+  @override
+  String get taxoAddCategoryButton => 'Kategorie';
+
+  @override
+  String taxoActualWeight(String percent) {
+    return 'Ist: $percent %';
+  }
+
+  @override
+  String taxoTargetWeight(String percent) {
+    return 'Soll: $percent %';
+  }
+
+  @override
+  String taxoActionBuyAmount(String amount) {
+    return 'Kaufen $amount';
+  }
+
+  @override
+  String taxoActionSellAmount(String amount) {
+    return 'Verkaufen $amount';
+  }
+
+  @override
+  String get taxoNameHintLabel => 'Name (z. B. Branchen, Währungen)';
+
+  @override
+  String get taxoNewCategoryTitle => 'Neue Kategorie';
+
+  @override
+  String get taxoCategoryNameLabel => 'Kategoriename';
+
+  @override
+  String get taxoTargetWeightLabel => 'Sollgewichtung (%)';
+
+  @override
+  String get taxoTargetAllocationLabel => 'Soll-Allokation (%)';
+
+  @override
+  String get taxoApplyPercentButton => '% übernehmen';
+
+  @override
+  String get taxoAssignedSecurities => 'Zugeordnete Wertpapiere';
+
+  @override
+  String get taxoAssignedAccounts => 'Zugeordnete Verrechnungskonten';
+
+  @override
+  String get taxoBuyOnlyTitle => 'Rebalancing ohne Verkauf (Sparplan)';
+
+  @override
+  String get taxoBuyOnlyDescription =>
+      'Gib eine neue Einzahlung ein: Die App berechnet die Kaufbeträge pro Kategorie ohne Verkauf.';
+
+  @override
+  String taxoAmountToInvestLabel(String currency) {
+    return 'Anlagebetrag ($currency)';
+  }
+
+  @override
+  String taxoWeightTransition(String current, String post, String target) {
+    return '$current % → $post % (Soll $target %)';
+  }
+
+  @override
+  String setInstalledVersion(String version) {
+    return 'Installierte Version: v$version';
+  }
+
+  @override
+  String get setCheckLatestReleaseHint =>
+      'Prüfe auf das neueste GitHub-Release';
+
+  @override
+  String setNewVersionAvailable(String tag) {
+    return 'Neue Version verfügbar: $tag';
+  }
+
+  @override
+  String setAppUpToDate(String tag) {
+    return 'Deine App ist aktuell ($tag)';
+  }
+
+  @override
+  String setInstallTag(String tag) {
+    return '$tag installieren';
+  }
+
+  @override
+  String get setEncryptionSectionTitle =>
+      'AES-256-Verschlüsselung & .portfolio-Format';
+
+  @override
+  String get setEncryptedProtobufTitle =>
+      'Verschlüsselt mit AES-256 + Protobuf';
+
+  @override
+  String get setEncryptedXmlTitle => 'Verschlüsselt mit AES-256 (XML)';
+
+  @override
+  String setUnencryptedFormatTitle(String format) {
+    return 'Unverschlüsselt ($format)';
+  }
+
+  @override
+  String get setEncryptedProtobufSubtitle =>
+      'Modernes AES-256-verschlüsseltes Binärformat (schnell, kompakt, PC-kompatibel)';
+
+  @override
+  String get setEncryptedXmlSubtitle =>
+      'AES-256-verschlüsseltes XML-Format (Portfolio Performance PC-kompatibel)';
+
+  @override
+  String get setUnencryptedSubtitle =>
+      'Unverschlüsselt — aktiviere AES-256 + Protobuf vor der Cloud-Synchronisierung';
+
+  @override
+  String get setAesProtobufActive => 'AES-256 + Protobuf (aktiv)';
+
+  @override
+  String get setEncryptAesProtobuf => 'AES-256 + Protobuf verschlüsseln';
+
+  @override
+  String get setAesXmlActive => 'AES-256 XML (aktiv)';
+
+  @override
+  String get setEncryptAesXml => 'AES-256 (XML) verschlüsseln';
+
+  @override
+  String get setBiometricRemoveEncryptionReason =>
+      'Bestätige deine Identität, um die AES-256-Verschlüsselung zu entfernen';
+
+  @override
+  String get setVerificationCancelledEncryptionKept =>
+      'Prüfung abgebrochen: Verschlüsselung beibehalten.';
+
+  @override
+  String get setConfirmCurrentAesPasswordTitle =>
+      'Aktuelles AES-256-Passwort bestätigen';
+
+  @override
+  String get setWrongPasswordEncryptionKept =>
+      'Falsches Passwort: Verschlüsselung beibehalten.';
+
+  @override
+  String get setConvertedToZipSnack =>
+      'Datei wieder in Standard-ZIP-XML umgewandelt.';
+
+  @override
+  String get setDecryptToZipButton => 'Entschlüsseln (Standard-ZIP)';
+
+  @override
+  String setDriveConnectedAs(String email) {
+    return 'Angemeldet: $email';
+  }
+
+  @override
+  String get setDriveNotConnected => 'Nicht mit Google Drive verbunden';
+
+  @override
+  String get setDriveLinkedSubtitle => 'Datei mit Google Drive verknüpft';
+
+  @override
+  String get setLocalPortfolioOnly => 'Nur lokales Portfolio';
+
+  @override
+  String get setSignInButton => 'Anmelden';
+
+  @override
+  String get setSyncButton => 'Synchronisieren';
+
+  @override
+  String get setOpenFromDriveButton => 'Aus Drive öffnen';
+
+  @override
+  String get setSignOutButton => 'Abmelden';
+
+  @override
+  String get setAutoSyncDriveTitle => 'Auto-Sync beim Start';
+
+  @override
+  String get setAutoSyncDriveSubtitle =>
+      'Prüft beim Start automatisch, ob sich die Drive-Datei (PC) geändert hat';
+
+  @override
+  String get setWebDavSectionTitle => 'WebDAV / Nextcloud Sync';
+
+  @override
+  String setWebDavServerLabel(String url) {
+    return 'Server: $url';
+  }
+
+  @override
+  String get setWebDavNotConfigured =>
+      'Nicht konfiguriert (Nextcloud, kDrive, NAS...)';
+
+  @override
+  String get setWebDavHttpsHint =>
+      'HTTPS erforderlich • Zugangsdaten im Hardware-Keystore gespeichert.';
+
+  @override
+  String get setConfigureWebDavButton => 'WebDAV konfigurieren';
+
+  @override
+  String get setEditServerButton => 'Server bearbeiten';
+
+  @override
+  String get setWebDavUploadButton => 'Hochladen';
+
+  @override
+  String get setWebDavBrowseButton => 'Durchsuchen';
+
+  @override
+  String setPortfolioFilesSection(int count) {
+    return '.portfolio-Dateien ($count)';
+  }
+
+  @override
+  String get setNewButton => 'Neu';
+
+  @override
+  String get setBadgeSafInPlace => 'SAF (Direkt)';
+
+  @override
+  String get setImportPortfolioShort => '.portfolio importieren';
+
+  @override
+  String get setExportShareShort => 'Exportieren / Teilen';
+
+  @override
+  String get setOpenViaSafLongButton =>
+      'Über Android SAF öffnen (Syncthing / Nextcloud / Drive ohne OAuth)';
+
+  @override
+  String get setGenerateDemoPortfolio => 'Demo-Portfolio erstellen';
+
+  @override
+  String setLocalSnapshotsSection(int count) {
+    return 'Lokale Snapshots ($count/5)';
+  }
+
+  @override
+  String get setLocalSnapshotCreatedSnack => 'Lokaler Snapshot erstellt.';
+
+  @override
+  String get setBackupSnapshotButton => 'Sichern';
+
+  @override
+  String get setSnapshotsEmptyInfo =>
+      'Die letzten 5 Versionen deiner .portfolio-Datei werden vor jeder Änderung automatisch archiviert.';
+
+  @override
+  String setSnapshotDateTimeAt(String date, String time) {
+    return '$date um $time';
+  }
+
+  @override
+  String setSnapshotItemTitle(String label) {
+    return 'Snapshot vom $label';
+  }
+
+  @override
+  String setFileSizeKb(String kb) {
+    return '$kb KB';
+  }
+
+  @override
+  String get setSecurityAppearanceSection =>
+      'Sicherheit, Darstellung & Sprache';
+
+  @override
+  String get setFingerprintLockTitle => 'Fingerabdrucksperre';
+
+  @override
+  String get setFingerprintLockSubtitle =>
+      'Erfordert Fingerabdruck beim Start und bei Rückkehr in den Vordergrund';
+
+  @override
+  String get setStrictBiometricTitle => 'Nur strikte Biometrie';
+
+  @override
+  String get setStrictBiometricSubtitle => 'Verweigert Fallback auf Geräte-PIN';
+
+  @override
+  String get setAutoLockInactivityLabel => 'Auto-Sperre (Inaktivität)';
+
+  @override
+  String get setInactivityNever => 'Nie';
+
+  @override
+  String setInactivityMinutes(int minutes) {
+    return '$minutes Min.';
+  }
+
+  @override
+  String get setBlockScreenshotsTitle =>
+      'Screenshots & App-Vorschau blockieren';
+
+  @override
+  String get setBlockScreenshotsSubtitle =>
+      'Aktiviert Android FLAG_SECURE und Datenschutz-Überlagerung';
+
+  @override
+  String get setDiscreetModeSubtitle =>
+      'Blendet Geldbeträge aus (% bleiben sichtbar)';
+
+  @override
+  String get setDiscreetOnLaunchTitle => 'Diskreter Modus beim Start';
+
+  @override
+  String get setDiscreetOnLaunchSubtitle =>
+      'Startet die App immer mit ausgeblendeten Beträgen';
+
+  @override
+  String get setShakeToToggleTitle => 'Schütteln zum Ein-/Ausblenden';
+
+  @override
+  String get setShakeToToggleSubtitle =>
+      'Schüttle das Smartphone, um den diskreten Modus umzuschalten';
+
+  @override
+  String get setWidgetDiscreetTitle => 'Diskretes Android-Widget (nur %)';
+
+  @override
+  String get setWidgetDiscreetSubtitle =>
+      'Zeigt Sparkline-Kurve und % ohne Geldbetrag';
+
+  @override
+  String get setThemeLabel => 'Design';
+
+  @override
+  String get setLanguageAuto => 'Auto';
+
+  @override
+  String get setDiagDialogTitle => 'Diagnoseprotokoll (anonymisiert)';
+
+  @override
+  String get setDiagClearedSnack => 'Protokoll gelöscht.';
+
+  @override
+  String get setDiagCopiedSnack => 'Protokoll in die Zwischenablage kopiert.';
+
+  @override
+  String get setFormatPlainXml => 'XML (Klartext)';
+
+  @override
+  String get setEncryptProtobufDialogTitle =>
+      'Mit AES-256 + Protobuf verschlüsseln';
+
+  @override
+  String get setEncryptXmlDialogTitle => 'Datei mit AES-256 verschlüsseln';
+
+  @override
+  String get setEncryptedKeystoreSnack =>
+      'Portfolio mit AES-256 verschlüsselt und Passwort im Keystore gesichert.';
+
+  @override
+  String get setPasswordLabel => 'Passwort';
+
+  @override
+  String get setConfirmPasswordLabel => 'Passwort bestätigen';
+
+  @override
+  String get setPasswordMinLengthError => 'Mindestens 4 Zeichen.';
+
+  @override
+  String get setPasswordMismatchError => 'Passwörter stimmen nicht überein.';
+
+  @override
+  String get setWebDavDialogTitle => 'WebDAV-Server (HTTPS)';
+
+  @override
+  String get setWebDavUrlLabel => 'WebDAV-Ordner-URL (https://...)';
+
+  @override
+  String get setWebDavUrlHint =>
+      'https://cloud.beispiel.de/remote.php/dav/files/user/Portfolio/';
+
+  @override
+  String get setWebDavUserLabel => 'Benutzername';
+
+  @override
+  String get setWebDavPasswordLabel => 'Passwort / App-Passwort';
+
+  @override
+  String get setWebDavHttpsRequiredSnack =>
+      'Sicherheit: Nur eine verschlüsselte HTTPS-URL ist zulässig.';
+
+  @override
+  String get setWebDavSavedSnack =>
+      'WebDAV-Server im sicheren Tresor gespeichert.';
+
+  @override
+  String get setRestoreSnapshotTitle => 'Diesen Snapshot wiederherstellen?';
+
+  @override
+  String setRestoreSnapshotBody(String label) {
+    return 'Dein aktuelles Portfolio wird automatisch gesichert, bevor die Version vom $label wiederhergestellt wird.';
+  }
+
+  @override
+  String setSnapshotRestoredSnack(String label) {
+    return 'Snapshot vom $label erfolgreich wiederhergestellt.';
+  }
+
+  @override
+  String setSnapshotRestoreErrorSnack(String error) {
+    return 'Wiederherstellung fehlgeschlagen: $error';
+  }
+
+  @override
+  String setWebDavUploadSuccessSnack(String fileName) {
+    return 'Erfolgreich auf WebDAV hochgeladen ($fileName).';
+  }
+
+  @override
+  String get setWebDavConflictTitle => 'WebDAV-Konflikt (HTTP 412)';
+
+  @override
+  String setWebDavConflictBody(String message) {
+    return '$message\n\nMöchtest du die entfernte Version laden oder das Hochladen vom Mobilgerät erzwingen?';
+  }
+
+  @override
+  String get setWebDavReloadRemoteButton => 'WebDAV neu laden';
+
+  @override
+  String get setWebDavForceUploadButton => 'Upload erzwingen';
+
+  @override
+  String get setWebDavEncryptedTitle => 'Verschlüsselte WebDAV-Datei';
+
+  @override
+  String get setWebDavReloadedSnack =>
+      'WebDAV-Version in dieses Portfolio geladen.';
+
+  @override
+  String setWebDavReloadErrorSnack(String error) {
+    return 'WebDAV-Ladefehler: $error';
+  }
+
+  @override
+  String setWebDavErrorSnack(String error) {
+    return 'WebDAV-Fehler: $error';
+  }
+
+  @override
+  String get setWebDavNoFilesSnack =>
+      'Keine .portfolio-Dateien in diesem WebDAV-Ordner gefunden.';
+
+  @override
+  String get setBiometricDisableReason =>
+      'Bestätige deine Identität, um die biometrische Sperre zu deaktivieren';
+
+  @override
+  String get setBiometricDisableCancelledSnack =>
+      'Prüfung abgebrochen: Sperre bleibt aktiv.';
+
+  @override
+  String get setBiometricDisabledSnack => 'Biometrische Sperre deaktiviert.';
+
+  @override
+  String get setBiometricPlatformOnlySnack =>
+      'Die Fingerabdrucksperre ist auf Android und iOS verfügbar.';
+
+  @override
+  String get setBiometricNotConfiguredSnack =>
+      'Kein Fingerabdruck oder biometrische Sicherheit auf diesem Gerät eingerichtet.';
+
+  @override
+  String get setBiometricEnableReason =>
+      'Bestätige deinen Fingerabdruck, um die Sperre zu aktivieren';
+
+  @override
+  String get setBiometricEnabledSnack => 'Fingerabdrucksperre aktiviert.';
+
+  @override
+  String get setBiometricEnableCancelledSnack =>
+      'Prüfung abgebrochen: Sperre wurde nicht aktiviert.';
+
+  @override
+  String get setDrivePlatformOnlySnack =>
+      'Natives Google Sign-In ist auf Android & iOS verfügbar. Nutze unter Linux WebDAV oder Import/Export.';
+
+  @override
+  String setDriveConnectedSnack(String email) {
+    return 'Mit Google Drive verbunden ($email)';
+  }
+
+  @override
+  String get setDriveSignInCancelledSnack =>
+      'Anmeldung abgebrochen oder Google Cloud Client-ID noch nicht konfiguriert (siehe docs/GOOGLE_DRIVE_SETUP.md).';
+
+  @override
+  String get setDriveNoFilesSnack =>
+      'Keine .portfolio- oder .xml-Dateien auf Google Drive gefunden.';
+
+  @override
+  String setModifiedAtLabel(String date) {
+    return 'Geändert: $date';
+  }
+
+  @override
+  String setDriveErrorSnack(String error) {
+    return 'Google Drive-Fehler: $error';
+  }
+
+  @override
+  String get setSyncConflictTitle => 'Synchronisierungskonflikt';
+
+  @override
+  String setSyncConflictBody(String message) {
+    return '$message\n\nWähle, wie dieser Konflikt ohne Datenverlust gelöst werden soll:';
+  }
+
+  @override
+  String get setSyncConflictSaveCopyButton => 'Als Drive-Kopie speichern';
+
+  @override
+  String get setSyncConflictKeepPcButton => 'PC-Version behalten (Drive)';
+
+  @override
+  String get setDriveBackupCopyUploadedSnack =>
+      'Sicherungskopie auf Google Drive hochgeladen.';
+
+  @override
+  String get setImportReadErrorSnack =>
+      'Die ausgewählte Datei konnte nicht gelesen werden.';
+
+  @override
+  String get setEncryptedPortfolioTitle => 'Verschlüsselte .portfolio-Datei';
+
+  @override
+  String setPortfolioSafLinkedSnack(String name) {
+    return 'Portfolio „$name“ live per Android SAF verknüpft!';
+  }
+
+  @override
+  String setPortfolioImportedSnack(String name) {
+    return 'Portfolio „$name“ erfolgreich importiert.';
+  }
+
+  @override
+  String setImportFailedSnack(String error) {
+    return 'Import fehlgeschlagen: $error';
+  }
+
+  @override
+  String get setRenamePortfolioTitle => '.portfolio-Datei umbenennen';
+
+  @override
+  String get setNewNameLabel => 'Neuer Name';
+
+  @override
+  String get setNewNameHint => 'z. B. Mein Depot';
+
+  @override
+  String setRenamedSnack(String name) {
+    return 'Umbenannt in „$name“.';
+  }
+
+  @override
+  String get setNewPortfolioDialogTitle => 'Neue .portfolio-Datei';
+
+  @override
+  String get setBaseCurrencyLabel => 'Basiswährung';
+
+  @override
+  String setUpdateAvailableSnack(String tag) {
+    return 'Neue Version verfügbar: $tag!';
+  }
+
+  @override
+  String setAlreadyUpToDateSnack(String version) {
+    return 'Bereits aktuell (v$version).';
+  }
+
+  @override
+  String setUpdateCheckErrorSnack(String error) {
+    return 'Fehler bei der Update-Prüfung: $error';
+  }
+
+  @override
+  String get setPreparingDownloadStatus => 'Download wird vorbereitet...';
+
+  @override
+  String get ctrlWidgetDiscreetPerf => 'Diskreter Modus • TTWROR';
+
+  @override
+  String ctrlSaveFailedError(String error) {
+    return 'Speichern fehlgeschlagen: $error';
+  }
+
+  @override
+  String ctrlSafError(String error) {
+    return 'SAF-Fehler: $error';
+  }
+
+  @override
+  String ctrlReplaceError(String error) {
+    return 'Ersetzungsfehler: $error';
+  }
+
+  @override
+  String ctrlImportError(String error) {
+    return 'Importfehler: $error';
+  }
+
+  @override
+  String get ctrlNoActivePortfolio => 'Kein aktives Portfolio.';
+
+  @override
+  String ctrlSyncError(String error) {
+    return 'Sync-Fehler: $error';
+  }
+
+  @override
+  String get ctrlDrivePcVersionRestored =>
+      'PC-Version (Google Drive) auf diesem Portfolio wiederhergestellt.';
+
+  @override
+  String ctrlDriveError(String error) {
+    return 'Drive-Fehler: $error';
+  }
+
+  @override
+  String get dataSafConflictMessage =>
+      'SAF-Konflikt erkannt: Die verknüpfte Datei (Syncthing/Nextcloud/PC) wurde seit dem Öffnen geändert. Deine lokalen Änderungen bleiben erhalten.';
+
+  @override
+  String get dataDrivePleaseSignIn => 'Bitte bei Google Drive anmelden.';
+
+  @override
+  String dataDriveUploadedFile(String name) {
+    return 'Datei auf Google Drive hochgeladen ($name).';
+  }
+
+  @override
+  String get dataDriveUpToDate => 'Bereits aktuell mit Google Drive.';
+
+  @override
+  String get dataDriveConflictDetected =>
+      'Konflikt erkannt: Die Datei wurde sowohl auf dem PC (Google Drive) als auch auf diesem Gerät geändert.';
+
+  @override
+  String get dataDriveDownloadedNewer =>
+      'Neuere Version von Google Drive heruntergeladen.';
+
+  @override
+  String get dataDriveChangesSaved =>
+      'Änderungen auf Google Drive gespeichert.';
+
+  @override
+  String get dataUpdateFetchingSha => 'SHA-256-Prüfsumme wird abgerufen...';
+
+  @override
+  String dataUpdateDownloadingFile(String fileName) {
+    return '$fileName wird heruntergeladen...';
+  }
+
+  @override
+  String dataUpdateDownloadingProgress(String percent, String mb) {
+    return 'Download $percent % ($mb MB)...';
+  }
+
+  @override
+  String get dataUpdateVerifyingSha => 'SHA-256-Integrität wird geprüft...';
+
+  @override
+  String get dataUpdateLaunchingInstaller =>
+      'Android-Installer wird gestartet...';
 }

@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/security/native_bridge.dart';
 
 class GitHubReleaseInfo {
@@ -39,7 +40,7 @@ class GitHubReleaseInfo {
 class GitHubUpdateService {
   /// Fallback version (used on non-Android platforms or tests); on Android,
   /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
-  static const String currentVersion = '1.9.1';
+  static const String currentVersion = '1.10.0';
   static const String repoOwner = String.fromEnvironment(
     'GITHUB_REPO_OWNER',
     defaultValue: 'ReynoldsEnzo',
@@ -193,7 +194,8 @@ class GitHubUpdateService {
       );
     }
 
-    onProgress(0.02, 'Récupération de l\'empreinte SHA-256...');
+    final l10n = currentAppL10n;
+    onProgress(0.02, l10n.dataUpdateFetchingSha);
     final sumRes = await _http
         .get(Uri.parse(sumsUrl))
         .timeout(const Duration(seconds: 15));
@@ -211,7 +213,7 @@ class GitHubUpdateService {
     }
 
     // 2. Stream APK download directly to disk while computing SHA-256 in O(1) RAM
-    onProgress(0.05, 'Téléchargement de $apkName...');
+    onProgress(0.05, l10n.dataUpdateDownloadingFile(apkName));
     final req = http.Request('GET', Uri.parse(apkUrl));
     final streamed = await _http.send(req).timeout(const Duration(seconds: 30));
     if (streamed.statusCode != 200) {
@@ -236,7 +238,10 @@ class GitHubUpdateService {
           final frac = (received / totalBytes).clamp(0.0, 1.0);
           onProgress(
             0.05 + frac * 0.88,
-            'Téléchargement ${(frac * 100).toStringAsFixed(0)} % (${(received / 1048576).toStringAsFixed(1)} Mo)...',
+            l10n.dataUpdateDownloadingProgress(
+              (frac * 100).toStringAsFixed(0),
+              (received / 1048576).toStringAsFixed(1),
+            ),
           );
         }
       }
@@ -247,7 +252,7 @@ class GitHubUpdateService {
     }
 
     // 3. Strict fail-closed SHA-256 comparison
-    onProgress(0.95, 'Vérification de l\'intégrité SHA-256...');
+    onProgress(0.95, l10n.dataUpdateVerifyingSha);
     final actualHash = digestCapture.digest?.toString().toLowerCase();
     if (actualHash == null || actualHash != expectedSha256) {
       if (await apkFile.exists()) await apkFile.delete();
@@ -257,7 +262,7 @@ class GitHubUpdateService {
     }
 
     // 4. Launch native Android installer
-    onProgress(1.0, 'Lancement de l\'installateur Android...');
+    onProgress(1.0, l10n.dataUpdateLaunchingInstaller);
     await NativeBridge.installApk(apkFile.path);
   }
 }

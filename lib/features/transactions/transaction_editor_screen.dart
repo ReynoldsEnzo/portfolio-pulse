@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../domain/models/portfolio_models.dart';
@@ -110,7 +110,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       if (p.totalAmount > 0) _amountCtrl.text = p.totalAmount.toStringAsFixed(2);
       _feesCtrl.text = p.fees.toStringAsFixed(2);
       _taxesCtrl.text = p.taxes.toStringAsFixed(2);
-      _noteCtrl.text = 'Import PDF (${p.brokerName})';
+      _noteCtrl.text = currentAppL10n.txPdfImportNote(p.brokerName);
     } else if (_securityUuid != null && client != null) {
       final sec = client.findSecurityByUuid(_securityUuid);
       if (sec != null && sec.latestPrice > 0) {
@@ -204,13 +204,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     }
 
     final isEdit = widget.existing != null;
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isEdit
-              ? (l10n?.editTransaction ?? 'Modifier l\'opération')
-              : (l10n?.addTransaction ?? 'Nouvelle opération'),
+          isEdit ? l10n.editTransaction : l10n.addTransaction,
         ),
         actions: [
           if (isEdit)
@@ -229,13 +227,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                   const Icon(Icons.info_outline_rounded, color: AppColors.warning, size: 32),
                   const SizedBox(height: 12),
                   Text(
-                    'Transfert apparié en lecture seule',
+                    l10n.txReadOnlyTransferTitle,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Les transferts de titres ou jambes entrantes de virements sont protégés en lecture seule pour éviter toute désynchronisation avec Portfolio Performance Desktop. Vous pouvez toutefois supprimer la paire complète via l\'icône corbeille.',
-                  ),
+                  Text(l10n.txReadOnlyTransferBody),
                 ],
               ),
             )
@@ -247,34 +243,58 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Transaction Type Selector
             DropdownButtonFormField<TransactionEditorMode>(
               initialValue: _mode,
-              decoration: const InputDecoration(labelText: 'Type d\'opération'),
-              items: const [
-                DropdownMenuItem(value: TransactionEditorMode.buy, child: Text('Achat (Buy)')),
-                DropdownMenuItem(value: TransactionEditorMode.sell, child: Text('Vente (Sell)')),
+              decoration: InputDecoration(labelText: l10n.txTypeLabel),
+              items: [
+                DropdownMenuItem(value: TransactionEditorMode.buy, child: Text(l10n.buyLabel)),
+                DropdownMenuItem(value: TransactionEditorMode.sell, child: Text(l10n.sellLabel)),
                 DropdownMenuItem(
-                    value: TransactionEditorMode.deliveryInbound,
-                    child: Text('Livraison entrante (sans compte)')),
+                  value: TransactionEditorMode.deliveryInbound,
+                  child: Text(l10n.txModeDeliveryInbound),
+                ),
                 DropdownMenuItem(
-                    value: TransactionEditorMode.deliveryOutbound,
-                    child: Text('Livraison sortante (sans compte)')),
-                DropdownMenuItem(value: TransactionEditorMode.dividend, child: Text('Dividende')),
-                DropdownMenuItem(value: TransactionEditorMode.deposit, child: Text('Dépôt espèces')),
-                DropdownMenuItem(value: TransactionEditorMode.removal, child: Text('Retrait espèces')),
-                DropdownMenuItem(value: TransactionEditorMode.interest, child: Text('Intérêts')),
+                  value: TransactionEditorMode.deliveryOutbound,
+                  child: Text(l10n.txModeDeliveryOutbound),
+                ),
                 DropdownMenuItem(
-                    value: TransactionEditorMode.interestCharge,
-                    child: Text('Intérêts débiteurs')),
-                DropdownMenuItem(value: TransactionEditorMode.fees, child: Text('Frais')),
+                  value: TransactionEditorMode.dividend,
+                  child: Text(l10n.txTypeDividend),
+                ),
                 DropdownMenuItem(
-                    value: TransactionEditorMode.feesRefund,
-                    child: Text('Remboursement de frais')),
-                DropdownMenuItem(value: TransactionEditorMode.taxes, child: Text('Taxes / Impôts')),
+                  value: TransactionEditorMode.deposit,
+                  child: Text(l10n.txModeDeposit),
+                ),
                 DropdownMenuItem(
-                    value: TransactionEditorMode.taxRefund,
-                    child: Text('Remboursement d\'impôts')),
+                  value: TransactionEditorMode.removal,
+                  child: Text(l10n.txModeRemoval),
+                ),
                 DropdownMenuItem(
-                    value: TransactionEditorMode.accountTransfer,
-                    child: Text('Transfert entre comptes')),
+                  value: TransactionEditorMode.interest,
+                  child: Text(l10n.perfInterest),
+                ),
+                DropdownMenuItem(
+                  value: TransactionEditorMode.interestCharge,
+                  child: Text(l10n.txModeInterestCharge),
+                ),
+                DropdownMenuItem(
+                  value: TransactionEditorMode.fees,
+                  child: Text(l10n.commonFees),
+                ),
+                DropdownMenuItem(
+                  value: TransactionEditorMode.feesRefund,
+                  child: Text(l10n.txModeFeesRefund),
+                ),
+                DropdownMenuItem(
+                  value: TransactionEditorMode.taxes,
+                  child: Text(l10n.txModeTaxes),
+                ),
+                DropdownMenuItem(
+                  value: TransactionEditorMode.taxRefund,
+                  child: Text(l10n.txModeTaxRefund),
+                ),
+                DropdownMenuItem(
+                  value: TransactionEditorMode.accountTransfer,
+                  child: Text(l10n.txModeAccountTransfer),
+                ),
               ],
               onChanged: (v) {
                 if (v != null) setState(() => _mode = v);
@@ -294,9 +314,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                 if (picked != null) setState(() => _date = picked);
               },
               child: InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: 'Date de l\'opération',
-                  suffixIcon: Icon(Icons.calendar_today_rounded, size: 18),
+                decoration: InputDecoration(
+                  labelText: l10n.txDateLabel,
+                  suffixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
                 ),
                 child: Text(AppFormatters.dateShort(_date)),
               ),
@@ -309,7 +329,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                 initialValue: client.securities.any((s) => s.uuid == _securityUuid)
                     ? _securityUuid
                     : null,
-                decoration: const InputDecoration(labelText: 'Titre'),
+                decoration: InputDecoration(labelText: l10n.commonSecurity),
                 isExpanded: true,
                 items: client.securities
                     .map(
@@ -332,7 +352,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     }
                   });
                 },
-                validator: (v) => v == null ? 'Sélectionnez un titre' : null,
+                validator: (v) => v == null ? l10n.txSelectSecurityError : null,
               ),
               const SizedBox(height: 14),
             ],
@@ -343,12 +363,12 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                 initialValue: client.portfolios.any((p) => p.uuid == _portfolioUuid)
                     ? _portfolioUuid
                     : null,
-                decoration: const InputDecoration(labelText: 'Portefeuille titres'),
+                decoration: InputDecoration(labelText: l10n.txPortfolioLabel),
                 items: client.portfolios
                     .map((p) => DropdownMenuItem(value: p.uuid, child: Text(p.name)))
                     .toList(),
                 onChanged: (v) => setState(() => _portfolioUuid = v),
-                validator: (v) => v == null ? 'Sélectionnez un portefeuille' : null,
+                validator: (v) => v == null ? l10n.txSelectPortfolioError : null,
               ),
               const SizedBox(height: 14),
             ],
@@ -360,15 +380,15 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     client.accounts.any((a) => a.uuid == _accountUuid) ? _accountUuid : null,
                 decoration: InputDecoration(
                   labelText: _mode == TransactionEditorMode.accountTransfer
-                      ? 'Compte source'
-                      : 'Compte espèces',
+                      ? l10n.txSourceAccountLabel
+                      : l10n.txCashAccountLabel,
                 ),
                 items: client.accounts
                     .map((a) =>
                         DropdownMenuItem(value: a.uuid, child: Text('${a.name} (${a.currencyCode})')))
                     .toList(),
                 onChanged: (v) => setState(() => _accountUuid = v),
-                validator: (v) => v == null ? 'Sélectionnez un compte' : null,
+                validator: (v) => v == null ? l10n.txSelectAccountError : null,
               ),
               const SizedBox(height: 14),
             ],
@@ -379,14 +399,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                 initialValue: client.accounts.any((a) => a.uuid == _targetAccountUuid)
                     ? _targetAccountUuid
                     : null,
-                decoration: const InputDecoration(labelText: 'Compte destination'),
+                decoration: InputDecoration(labelText: l10n.txTargetAccountLabel),
                 items: client.accounts
                     .where((a) => a.uuid != _accountUuid)
                     .map((a) =>
                         DropdownMenuItem(value: a.uuid, child: Text('${a.name} (${a.currencyCode})')))
                     .toList(),
                 onChanged: (v) => setState(() => _targetAccountUuid = v),
-                validator: (v) => v == null ? 'Sélectionnez le compte cible' : null,
+                validator: (v) => v == null ? l10n.txSelectTargetAccountError : null,
               ),
               const SizedBox(height: 14),
             ],
@@ -399,9 +419,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     child: TextFormField(
                       controller: _sharesCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'Quantité (parts)'),
+                      decoration: InputDecoration(labelText: l10n.txSharesLabel),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
-                      validator: (v) => _parseNum(v ?? '') <= 0 ? 'Requis' : null,
+                      validator: (v) => _parseNum(v ?? '') <= 0 ? l10n.txRequiredError : null,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -409,7 +429,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     child: TextFormField(
                       controller: _priceCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'Cours unitaire'),
+                      decoration: InputDecoration(labelText: l10n.txUnitPriceLabel),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
                     ),
                   ),
@@ -422,11 +442,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             TextFormField(
               controller: _amountCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Montant total',
-                helperText: 'Montant net débité/crédité (frais et taxes inclus)',
+              decoration: InputDecoration(
+                labelText: l10n.txTotalAmountLabel,
+                helperText: l10n.txTotalAmountHelper,
               ),
-              validator: (v) => _parseNum(v ?? '') <= 0 ? 'Montant invalide' : null,
+              validator: (v) => _parseNum(v ?? '') <= 0 ? l10n.txInvalidAmountError : null,
             ),
             const SizedBox(height: 14),
 
@@ -438,7 +458,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     child: TextFormField(
                       controller: _feesCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'Frais'),
+                      decoration: InputDecoration(labelText: l10n.commonFees),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
                     ),
                   ),
@@ -447,7 +467,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     child: TextFormField(
                       controller: _taxesCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'Taxes / Impôts'),
+                      decoration: InputDecoration(labelText: l10n.txModeTaxes),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
                     ),
                   ),
@@ -460,7 +480,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             TextFormField(
               controller: _noteCtrl,
               maxLines: 2,
-              decoration: const InputDecoration(labelText: 'Note (optionnelle)'),
+              decoration: InputDecoration(labelText: l10n.txNoteOptionalLabel),
             ),
             const SizedBox(height: 24),
 
@@ -472,7 +492,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
               ),
               icon: const Icon(Icons.check_rounded),
               label: Text(
-                isEdit ? 'Enregistrer les modifications' : 'Ajouter dans .portfolio',
+                isEdit ? l10n.txSaveChanges : l10n.txAddToPortfolio,
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               ),
             ),
@@ -567,17 +587,18 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   Future<void> _confirmDelete() async {
     final ex = widget.existing;
     if (ex == null) return;
+    final l10n = context.l10n;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Supprimer l\'opération ?'),
-        content: const Text('Cette opération sera supprimée du fichier .portfolio (un backup .bak est conservé).'),
+        title: Text(l10n.txDeleteTitle),
+        content: Text(l10n.txDeleteContent),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AppColors.loss),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Supprimer'),
+            child: Text(l10n.delete),
           ),
         ],
       ),

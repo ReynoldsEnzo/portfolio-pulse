@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/security/background_alerts_scheduler.dart';
 import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
@@ -89,6 +89,7 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
   /// Evaluates all enabled rules against latest prices and sends local Android notifications.
   Future<int> evaluateAndNotify(PortfolioClient client) async {
     await syncBackgroundSchedule(client);
+    final l10n = currentAppL10n;
     int triggered = 0;
     for (int i = 0; i < state.length; i++) {
       final r = state[i];
@@ -102,10 +103,12 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
         triggered++;
         await NativeBridge.showLocalNotification(
           id: 2000 + i,
-          title: 'Alerte cours : ${sec.name}',
-          body:
-              'Cours actuel ${AppFormatters.currency(sec.latestPrice, currencyCode: sec.currencyCode)} '
-              '(${r.triggerAbove ? '≥' : '≤'} ${AppFormatters.currency(r.targetPrice, currencyCode: sec.currencyCode)})',
+          title: l10n.alertNotifTitle(sec.name),
+          body: l10n.alertNotifBody(
+            AppFormatters.currency(sec.latestPrice, currencyCode: sec.currencyCode),
+            r.triggerAbove ? '≥' : '≤',
+            AppFormatters.currency(r.targetPrice, currencyCode: sec.currencyCode),
+          ),
         );
       }
     }
@@ -149,14 +152,14 @@ class AlertsScreen extends ConsumerWidget {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n?.alertsAppBar ?? 'Alertes & Rappels locaux'),
+        title: Text(l10n.alertsAppBar),
         actions: [
           IconButton(
-            tooltip: 'Vérifier les alertes maintenant',
+            tooltip: l10n.alertCheckNowTooltip,
             icon: const Icon(Icons.notifications_active_rounded),
             onPressed: () async {
               final count = await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(client);
@@ -164,9 +167,7 @@ class AlertsScreen extends ConsumerWidget {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
-                      count > 0
-                          ? '$count alerte(s) déclenchée(s) !'
-                          : 'Aucune alerte déclenchée pour le moment.',
+                      count > 0 ? l10n.alertTriggeredCount(count) : l10n.alertNoneTriggered,
                     ),
                   ),
                 );
@@ -178,19 +179,16 @@ class AlertsScreen extends ConsumerWidget {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _addAlertDialog(context, ref, client),
         icon: const Icon(Icons.add_alert_rounded),
-        label: const Text('Nouvelle alerte'),
+        label: Text(l10n.alertNewFab),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
         children: [
-          Text('Alertes de cours (${alerts.length})', style: theme.textTheme.titleLarge),
+          Text(l10n.alertPriceAlertsSection(alerts.length), style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           if (alerts.isEmpty)
-            const FintechCard(
-              child: Text(
-                'Créez une alerte de prix cible (à la hausse ou à la baisse) sur n\'importe quel titre. '
-                'Vérification 100 % locale sans serveur tiers.',
-              ),
+            FintechCard(
+              child: Text(l10n.alertEmptyPriceAlerts),
             )
           else
             ...alerts.map((r) {
@@ -215,18 +213,24 @@ class AlertsScreen extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(sec?.name ?? 'Titre supprimé', style: theme.textTheme.titleMedium),
+                            Text(sec?.name ?? l10n.alertDeletedSecurity, style: theme.textTheme.titleMedium),
                             Text(
-                              'Cible : ${r.triggerAbove ? '≥' : '≤'} ${AppFormatters.currency(r.targetPrice, currencyCode: sec?.currencyCode ?? 'EUR')} '
-                              '• Actuel : ${AppFormatters.currency(current, currencyCode: sec?.currencyCode ?? 'EUR')}',
+                              l10n.alertTargetCurrentRow(
+                                r.triggerAbove ? '≥' : '≤',
+                                AppFormatters.currency(r.targetPrice, currencyCode: sec?.currencyCode ?? 'EUR'),
+                                AppFormatters.currency(current, currencyCode: sec?.currencyCode ?? 'EUR'),
+                              ),
                               style: theme.textTheme.bodySmall,
                             ),
                           ],
                         ),
                       ),
                       if (hit)
-                        const Chip(
-                          label: Text('Atteint', style: TextStyle(fontSize: 11, color: AppColors.gain)),
+                        Chip(
+                          label: Text(
+                            l10n.alertTriggeredChip,
+                            style: const TextStyle(fontSize: 11, color: AppColors.gain),
+                          ),
                         ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline_rounded, size: 20),
@@ -240,10 +244,10 @@ class AlertsScreen extends ConsumerWidget {
             }),
 
           const SizedBox(height: 20),
-          Text('Rappels Plans DCA (${client.plans.length})', style: theme.textTheme.titleLarge),
+          Text(l10n.alertDcaRemindersSection(client.plans.length), style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           if (client.plans.isEmpty)
-            const FintechCard(child: Text('Aucun plan d\'épargne programmé.'))
+            FintechCard(child: Text(l10n.alertNoSavingsPlans))
           else
             ...client.plans.map((plan) {
               final sec = client.findSecurityByUuid(plan.securityUuid);
@@ -259,18 +263,18 @@ class AlertsScreen extends ConsumerWidget {
                     ),
                     title: Text(plan.name, style: theme.textTheme.titleMedium),
                     subtitle: Text(
-                      '${sec?.name ?? ''} • Prochaine échéance : ${AppFormatters.dateShort(nextDate)}',
+                      l10n.alertNextDcaDue(sec?.name ?? '', AppFormatters.dateShort(nextDate)),
                     ),
                     trailing: FilledButton(
                       onPressed: () async {
                         await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(plan);
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Plan "${plan.name}" exécuté.')),
+                            SnackBar(content: Text(l10n.alertPlanExecutedSnack(plan.name))),
                           );
                         }
                       },
-                      child: const Text('Exécuter'),
+                      child: Text(l10n.commonExecute),
                     ),
                   ),
                 ),
@@ -287,6 +291,7 @@ class AlertsScreen extends ConsumerWidget {
     PortfolioClient client,
   ) async {
     if (client.securities.isEmpty) return;
+    final l10n = context.l10n;
     String secUuid = client.securities.first.uuid;
     bool triggerAbove = true;
     final priceCtrl = TextEditingController(
@@ -298,14 +303,14 @@ class AlertsScreen extends ConsumerWidget {
         context: context,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setLocal) => AlertDialog(
-            title: const Text('Nouvelle alerte de cours'),
+            title: Text(l10n.alertCreateDialogTitle),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
                   initialValue: secUuid,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Titre'),
+                  decoration: InputDecoration(labelText: l10n.commonSecurity),
                   items: client.securities
                       .map((s) => DropdownMenuItem(
                             value: s.uuid,
@@ -323,9 +328,9 @@ class AlertsScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 10),
                 SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: true, label: Text('Hausse (≥)')),
-                    ButtonSegment(value: false, label: Text('Baisse (≤)')),
+                  segments: [
+                    ButtonSegment(value: true, label: Text(l10n.alertTriggerAbove)),
+                    ButtonSegment(value: false, label: Text(l10n.alertTriggerBelow)),
                   ],
                   selected: {triggerAbove},
                   onSelectionChanged: (v) => setLocal(() => triggerAbove = v.first),
@@ -334,13 +339,13 @@ class AlertsScreen extends ConsumerWidget {
                 TextField(
                   controller: priceCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Cours cible'),
+                  decoration: InputDecoration(labelText: l10n.alertTargetPriceLabel),
                 ),
               ],
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Créer')),
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonCreate)),
             ],
           ),
         ),

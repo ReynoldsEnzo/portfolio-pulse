@@ -3,7 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -25,11 +25,11 @@ class SecurityDetailScreen extends ConsumerWidget {
 
     final client = pState.client;
     final sec = client?.findSecurityByUuid(securityUuid);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     if (client == null || sec == null || stmt == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n?.securities ?? 'Titre')),
-        body: Center(child: Text(l10n?.securityNotFound ?? 'Titre introuvable')),
+        appBar: AppBar(title: Text(l10n.commonSecurity)),
+        body: Center(child: Text(l10n.securityNotFound)),
       );
     }
 
@@ -48,12 +48,12 @@ class SecurityDetailScreen extends ConsumerWidget {
         title: Text(sec.tickerSymbol ?? sec.name),
         actions: [
           IconButton(
-            tooltip: 'Saisir un cours',
+            tooltip: l10n.secEnterQuoteTooltip,
             icon: const Icon(Icons.price_change_rounded),
             onPressed: () => _showManualPriceDialog(context, ref, sec),
           ),
           IconButton(
-            tooltip: 'Modifier le titre',
+            tooltip: l10n.secEditTitle,
             icon: const Icon(Icons.edit_rounded),
             onPressed: () => showSecurityEditorDialog(context, ref, existing: sec),
           ),
@@ -66,7 +66,7 @@ class SecurityDetailScreen extends ConsumerWidget {
           ),
         ),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Opération'),
+        label: Text(l10n.secAddTransactionFab),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
@@ -80,9 +80,10 @@ class SecurityDetailScreen extends ConsumerWidget {
                 const SizedBox(height: 4),
                 Text(
                   [
-                    if (sec.isin != null) 'ISIN : ${sec.isin}',
-                    if (sec.tickerSymbol != null) 'Ticker : ${sec.tickerSymbol}',
-                    if (sec.feed != null) 'Source : ${sec.feed}',
+                    if (sec.isin != null) l10n.secIsinPrefix(sec.isin!),
+                    if (sec.tickerSymbol != null) l10n.secTickerPrefix(sec.tickerSymbol!),
+                    if (sec.feed != null)
+                      l10n.secFeedPrefix(sec.feed == 'MANUAL' ? l10n.secFeedManual : sec.feed!),
                   ].join(' • '),
                   style: theme.textTheme.bodySmall,
                 ),
@@ -98,7 +99,7 @@ class SecurityDetailScreen extends ConsumerWidget {
                     const SizedBox(width: 10),
                     if (sec.latestPriceDate != null)
                       Text(
-                        'au ${AppFormatters.dateShort(sec.latestPriceDate!)}',
+                        l10n.secPriceAsOfDate(AppFormatters.dateShort(sec.latestPriceDate!)),
                         style: theme.textTheme.bodySmall,
                       ),
                   ],
@@ -121,20 +122,22 @@ class SecurityDetailScreen extends ConsumerWidget {
               children: [
                 Expanded(
                   child: KpiMetricTile(
-                    label: 'Valorisation',
+                    label: l10n.secMarketValue,
                     value: AppFormatters.currency(
                       pos.marketValueBase,
                       currencyCode: curr,
                       discreet: discreet,
                     ),
-                    subtitle:
-                        '${AppFormatters.shares(pos.shares)} parts • ${(pos.weightInPortfolio * 100).toStringAsFixed(1)} % du portefeuille',
+                    subtitle: l10n.secSharesWeightSubtitle(
+                      AppFormatters.shares(pos.shares),
+                      (pos.weightInPortfolio * 100).toStringAsFixed(1),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: KpiMetricTile(
-                    label: 'Plus-value latente',
+                    label: l10n.unrealizedGain,
                     value: AppFormatters.currency(
                       pos.unrealizedGainBase,
                       currencyCode: curr,
@@ -152,19 +155,25 @@ class SecurityDetailScreen extends ConsumerWidget {
               children: [
                 Expanded(
                   child: KpiMetricTile(
-                    label: 'PRU FIFO / part',
+                    label: l10n.secFifoAvgCostPerShare,
                     value: AppFormatters.currency(
                       pos.averageCostBase,
                       currencyCode: curr,
                       discreet: discreet,
                     ),
-                    subtitle: 'Coût : ${AppFormatters.currency(pos.fifoCostBasisBase, currencyCode: curr, discreet: discreet)}',
+                    subtitle: l10n.secCostBasisPrefix(
+                      AppFormatters.currency(
+                        pos.fifoCostBasisBase,
+                        currencyCode: curr,
+                        discreet: discreet,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: KpiMetricTile(
-                    label: 'Dividendes & Réalisé',
+                    label: l10n.secDividendsAndRealized,
                     value: AppFormatters.currency(
                       pos.dividendsBase + pos.realizedGainBase,
                       currencyCode: curr,
@@ -175,8 +184,21 @@ class SecurityDetailScreen extends ConsumerWidget {
                         ? AppColors.gain
                         : AppColors.loss,
                     subtitle: yoc != null && yoc > 0
-                        ? 'YoC : ${AppFormatters.percent(yoc, signed: false)} • Div : ${AppFormatters.currency(pos.dividendsBase, currencyCode: curr, discreet: discreet)}'
-                        : 'Div : ${AppFormatters.currency(pos.dividendsBase, currencyCode: curr, discreet: discreet)}',
+                        ? l10n.secYocAndDivSubtitle(
+                            AppFormatters.percent(yoc, signed: false),
+                            AppFormatters.currency(
+                              pos.dividendsBase,
+                              currencyCode: curr,
+                              discreet: discreet,
+                            ),
+                          )
+                        : l10n.secDivOnlySubtitle(
+                            AppFormatters.currency(
+                              pos.dividendsBase,
+                              currencyCode: curr,
+                              discreet: discreet,
+                            ),
+                          ),
                   ),
                 ),
               ],
@@ -189,7 +211,7 @@ class SecurityDetailScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Notes', style: theme.textTheme.titleMedium),
+                  Text(l10n.secNotesTitle, style: theme.textTheme.titleMedium),
                   const SizedBox(height: 6),
                   Text(sec.note!, style: theme.textTheme.bodyMedium),
                 ],
@@ -198,10 +220,10 @@ class SecurityDetailScreen extends ConsumerWidget {
           ],
 
           const SizedBox(height: 18),
-          Text('Historique des opérations (${secTxs.length})', style: theme.textTheme.titleLarge),
+          Text(l10n.secTxHistoryHeader(secTxs.length), style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           if (secTxs.isEmpty)
-            const FintechCard(child: Text('Aucune opération enregistrée sur ce titre.'))
+            FintechCard(child: Text(l10n.secNoTransactions))
           else
             FintechCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -215,10 +237,13 @@ class SecurityDetailScreen extends ConsumerWidget {
                           builder: (_) => TransactionEditorScreen(existing: secTxs[i]),
                         ),
                       ),
-                      title: Text(secTxs[i].typeLabelKey, style: theme.textTheme.titleMedium),
+                      title: Text(
+                        localizedTxTypeLabel(l10n, secTxs[i].typeLabelKey),
+                        style: theme.textTheme.titleMedium,
+                      ),
                       subtitle: Text(
                         '${AppFormatters.dateShort(secTxs[i].date)}'
-                        '${secTxs[i].shares > 0 ? ' • ${AppFormatters.shares(secTxs[i].shares)} parts' : ''}',
+                        '${secTxs[i].shares > 0 ? ' • ${l10n.txSharesCount(AppFormatters.shares(secTxs[i].shares))}' : ''}',
                       ),
                       trailing: Text(
                         AppFormatters.currency(
@@ -239,6 +264,7 @@ class SecurityDetailScreen extends ConsumerWidget {
   }
 
   Future<void> _showManualPriceDialog(BuildContext context, WidgetRef ref, Security sec) async {
+    final l10n = context.l10n;
     final priceCtrl = TextEditingController(text: sec.latestPrice.toStringAsFixed(2));
     DateTime date = DateTime.now();
     try {
@@ -246,13 +272,13 @@ class SecurityDetailScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('Ajouter / Modifier un cours'),
+          title: Text(l10n.secManualPriceTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Date'),
+                title: Text(l10n.commonDate),
                 trailing: Text(AppFormatters.dateShort(date)),
                 onTap: () async {
                   final picked = await showDatePicker(
@@ -268,16 +294,16 @@ class SecurityDetailScreen extends ConsumerWidget {
                 controller: priceCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  labelText: 'Cours (${sec.currencyCode})',
+                  labelText: l10n.dashPriceWithCurrency(sec.currencyCode),
                 ),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Enregistrer'),
+              child: Text(l10n.save),
             ),
           ],
         ),
@@ -336,11 +362,12 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final prices = _filterPrices();
     if (prices.length < 2) {
-      return const SizedBox(
+      return SizedBox(
         height: 150,
-        child: Center(child: Text('Pas assez d\'historique de cours')),
+        child: Center(child: Text(l10n.secNotEnoughPriceHistory)),
       );
     }
 
@@ -412,7 +439,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
               fontWeight: FontWeight.w700,
               color: Colors.purpleAccent,
             ),
-            labelResolver: (_) => 'Split ${ev.details ?? ''}',
+            labelResolver: (_) => l10n.secSplitMarker(ev.details ?? ''),
           ),
         ),
       );
@@ -449,7 +476,9 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                       Container(width: 12, height: 2, color: AppColors.warning),
                       const SizedBox(width: 4),
                       Text(
-                        'PRU ${AppFormatters.currency(widget.pruPrice!, currencyCode: widget.currency)}',
+                        l10n.secAvgCostLegend(
+                          AppFormatters.currency(widget.pruPrice!, currencyCode: widget.currency),
+                        ),
                         style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
                       ),
                     ],
@@ -464,8 +493,10 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                         decoration: const BoxDecoration(color: AppColors.gain, shape: BoxShape.circle),
                       ),
                       const SizedBox(width: 4),
-                      Text('Achats (${buySpots.length})',
-                          style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5)),
+                      Text(
+                        l10n.secBuysLegend(buySpots.length),
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
+                      ),
                     ],
                   ),
                 if (sellSpots.isNotEmpty)
@@ -478,8 +509,10 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                         decoration: const BoxDecoration(color: AppColors.loss, shape: BoxShape.circle),
                       ),
                       const SizedBox(width: 4),
-                      Text('Ventes (${sellSpots.length})',
-                          style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5)),
+                      Text(
+                        l10n.secSellsLegend(sellSpots.length),
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
+                      ),
                     ],
                   ),
               ],
@@ -517,7 +550,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                           fontWeight: FontWeight.w700,
                           color: AppColors.warning,
                         ),
-                        labelResolver: (_) => 'PRU',
+                        labelResolver: (_) => l10n.secAvgCostShort,
                       ),
                     ),
                 ],
@@ -626,12 +659,12 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            for (final item in const [
-              (_SecRange.m3, '3M'),
-              (_SecRange.m6, '6M'),
-              (_SecRange.y1, '1A'),
-              (_SecRange.y3, '3A'),
-              (_SecRange.max, 'Max'),
+            for (final item in [
+              (_SecRange.m3, l10n.period3M),
+              (_SecRange.m6, l10n.period6M),
+              (_SecRange.y1, l10n.period1Y),
+              (_SecRange.y3, l10n.period3Y),
+              (_SecRange.max, l10n.periodMax),
             ])
               ChoiceChip(
                 label: Text(item.$2, style: const TextStyle(fontSize: 11.5)),
@@ -652,6 +685,7 @@ Future<void> showSecurityEditorDialog(
   WidgetRef ref, {
   Security? existing,
 }) async {
+  final l10n = context.l10n;
   final nameCtrl = TextEditingController(text: existing?.name ?? '');
   final tickerCtrl = TextEditingController(text: existing?.tickerSymbol ?? '');
   final isinCtrl = TextEditingController(text: existing?.isin ?? '');
@@ -666,21 +700,21 @@ Future<void> showSecurityEditorDialog(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setLocal) => AlertDialog(
-        title: Text(existing == null ? 'Nouveau titre' : 'Modifier le titre'),
+        title: Text(existing == null ? l10n.newSecurity : l10n.secEditTitle),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Nom du titre *'),
+                decoration: InputDecoration(labelText: l10n.secNameRequiredLabel),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: tickerCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Ticker Yahoo ou ID CoinGecko',
-                  hintText: 'ex: CW8.PA, AAPL, bitcoin',
+                decoration: InputDecoration(
+                  labelText: l10n.secTickerFieldLabel,
+                  hintText: l10n.secTickerFieldHint,
                 ),
               ),
               const SizedBox(height: 10),
@@ -697,7 +731,7 @@ Future<void> showSecurityEditorDialog(
                     width: 82,
                     child: TextField(
                       controller: currCtrl,
-                      decoration: const InputDecoration(labelText: 'Devise'),
+                      decoration: InputDecoration(labelText: l10n.commonCurrency),
                     ),
                   ),
                 ],
@@ -705,11 +739,11 @@ Future<void> showSecurityEditorDialog(
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: ['YAHOO', 'COINGECKO', 'MANUAL'].contains(feed) ? feed : 'YAHOO',
-                decoration: const InputDecoration(labelText: 'Source des cours'),
-                items: const [
-                  DropdownMenuItem(value: 'YAHOO', child: Text('Yahoo Finance')),
-                  DropdownMenuItem(value: 'COINGECKO', child: Text('CoinGecko (Crypto)')),
-                  DropdownMenuItem(value: 'MANUAL', child: Text('Manuel')),
+                decoration: InputDecoration(labelText: l10n.secQuoteFeedLabel),
+                items: [
+                  const DropdownMenuItem(value: 'YAHOO', child: Text('Yahoo Finance')),
+                  DropdownMenuItem(value: 'COINGECKO', child: Text(l10n.secFeedCoinGecko)),
+                  DropdownMenuItem(value: 'MANUAL', child: Text(l10n.secFeedManual)),
                 ],
                 onChanged: (v) => setLocal(() => feed = v ?? 'YAHOO'),
               ),
@@ -718,26 +752,26 @@ Future<void> showSecurityEditorDialog(
                 TextField(
                   controller: priceCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Cours initial (optionnel)'),
+                  decoration: InputDecoration(labelText: l10n.secInitialPriceLabel),
                 ),
               ],
               const SizedBox(height: 10),
               TextField(
                 controller: noteCtrl,
                 maxLines: 2,
-                decoration: const InputDecoration(labelText: 'Notes'),
+                decoration: InputDecoration(labelText: l10n.secNotesTitle),
               ),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
           FilledButton(
             onPressed: () {
               if (nameCtrl.text.trim().isEmpty) return;
               Navigator.pop(ctx, true);
             },
-            child: const Text('Enregistrer'),
+            child: Text(l10n.save),
           ),
         ],
       ),

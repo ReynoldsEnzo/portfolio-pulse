@@ -243,7 +243,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
             ? AppFormatters.percent(widgetData.ttwror)
             : AppFormatters.currency(widgetData.totalWealthBase, currencyCode: widgetData.baseCurrency),
         perf: widgetDiscreet
-            ? 'Mode discret • TTWROR'
+            ? currentAppL10n.ctrlWidgetDiscreetPerf
             : 'TTWROR ${AppFormatters.percent(widgetData.ttwror)}',
         daily: dailyStr,
         updated: AppFormatters.dateShort(now),
@@ -356,7 +356,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     } catch (e) {
       AppLogger.error('Storage', 'Save mutation failed', e);
       state = state.copyWith(
-        errorMessage: 'Échec d\'enregistrement : $e',
+        errorMessage: currentAppL10n.ctrlSaveFailedError('$e'),
         revision: state.revision + 1,
       );
       rethrow;
@@ -397,7 +397,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       unawaited(_syncHomeWidget(decoded.client, updated));
     } catch (e) {
       AppLogger.error('SAF', 'Reload external SAF document failed', e);
-      state = state.copyWith(isSyncing: false, errorMessage: 'Erreur SAF : $e');
+      state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlSafError('$e'));
       rethrow;
     }
   }
@@ -474,7 +474,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       unawaited(_syncHomeWidget(decoded.client, updated));
     } catch (e) {
       AppLogger.error('Storage', 'In-place portfolio replace failed', e);
-      state = state.copyWith(isSyncing: false, errorMessage: 'Erreur remplacement : $e');
+      state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlReplaceError('$e'));
       rethrow;
     }
   }

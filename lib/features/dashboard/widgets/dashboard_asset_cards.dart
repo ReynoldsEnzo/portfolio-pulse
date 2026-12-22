@@ -46,6 +46,7 @@ class _RiskAssetCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final rawCode = (position.security.tickerSymbol ?? position.security.name).trim();
     final badgeText = rawCode.length >= 2 ? rawCode.substring(0, 2).toUpperCase() : rawCode.toUpperCase();
 
@@ -91,7 +92,13 @@ class _RiskAssetCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${AppFormatters.shares(position.shares)} pièces • ${AppFormatters.currency(position.latestPriceNative, currencyCode: position.security.currencyCode)}',
+                      l10n.dashSharesAtPrice(
+                        AppFormatters.shares(position.shares),
+                        AppFormatters.currency(
+                          position.latestPriceNative,
+                          currencyCode: position.security.currencyCode,
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,
@@ -139,7 +146,7 @@ class _RiskAssetCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '24h',
+                        l10n.dashLabel24h,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
@@ -172,7 +179,7 @@ class _RiskAssetCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Gain total',
+                        l10n.totalReturn,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,

@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -23,7 +23,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     final fxExposure = PortfolioAnalyticsEngine.computeCurrencyExposure(client, statement: stmt);
     final fxEntries = fxExposure.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final corr = PortfolioAnalyticsEngine.computeCorrelationMatrix(client, statement: stmt);
@@ -32,7 +32,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
       ..sort((a, b) => b.compareTo(a));
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n?.riskAppBar ?? 'Risques, Devises & Frais')),
+      appBar: AppBar(title: Text(l10n.riskAppBar)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [
@@ -41,20 +41,20 @@ class RiskAndFeesScreen extends ConsumerWidget {
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Ratio de Sharpe',
+                  label: l10n.riskSharpeRatio,
                   value: perf.sharpeRatio.toStringAsFixed(2),
                   valueColor: perf.sharpeRatio >= 1.0 ? AppColors.gain : AppColors.primaryLight,
-                  subtitle: 'Taux sans risque : 3 %',
+                  subtitle: l10n.riskFreeRateSubtitle,
                   icon: Icons.analytics_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Ratio de Sortino',
+                  label: l10n.riskSortinoRatio,
                   value: perf.sortinoRatio.toStringAsFixed(2),
                   valueColor: perf.sortinoRatio >= 1.5 ? AppColors.gain : AppColors.secondary,
-                  subtitle: 'Risque baissier seul',
+                  subtitle: l10n.riskDownsideOnlySubtitle,
                   icon: Icons.shield_outlined,
                 ),
               ),
@@ -65,7 +65,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Volatilité (ann.)',
+                  label: l10n.perfVolatilityAnn,
                   value: AppFormatters.percent(perf.volatilityAnnualized, signed: false),
                   icon: Icons.waves_rounded,
                 ),
@@ -73,7 +73,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Max Drawdown',
+                  label: l10n.maxDrawdown,
                   value: AppFormatters.percent(perf.maxDrawdown),
                   valueColor: AppColors.loss,
                   icon: Icons.south_east_rounded,
@@ -85,7 +85,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
           const SizedBox(height: 18),
 
           // 2. Currency Exposure
-          Text('Exposition par devise', style: theme.textTheme.titleLarge),
+          Text(l10n.riskCurrencyExposureTitle, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: Column(
@@ -129,11 +129,11 @@ class RiskAndFeesScreen extends ConsumerWidget {
           const SizedBox(height: 18),
 
           // 3. Asset Correlation Matrix
-          Text('Corrélation entre principaux actifs (1A)', style: theme.textTheme.titleLarge),
+          Text(l10n.riskCorrelationTitle, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             child: corr.securities.length < 2
-                ? const Text('Au moins 2 titres avec historique requis.')
+                ? Text(l10n.riskCorrelationMinSecurities)
                 : SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Column(
@@ -215,13 +215,13 @@ class RiskAndFeesScreen extends ConsumerWidget {
           const SizedBox(height: 18),
 
           // 4. Cumulative Fees & Taxes
-          Text('Frais & Impôts cumulés', style: theme.textTheme.titleLarge),
+          Text(l10n.riskCumulativeFeesTaxesTitle, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Total Frais',
+                  label: l10n.riskTotalFees,
                   value: AppFormatters.currency(feesReport.totalFees, currencyCode: curr, discreet: discreet),
                   valueColor: AppColors.loss,
                   icon: Icons.receipt_long_rounded,
@@ -230,7 +230,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Total Impôts',
+                  label: l10n.riskTotalTaxes,
                   value: AppFormatters.currency(feesReport.totalTaxes, currencyCode: curr, discreet: discreet),
                   valueColor: AppColors.warning,
                   icon: Icons.account_balance_rounded,
@@ -241,7 +241,7 @@ class RiskAndFeesScreen extends ConsumerWidget {
           const SizedBox(height: 10),
           FintechCard(
             child: allYears.isEmpty
-                ? const Text('Aucun frais ou impôt enregistré.')
+                ? Text(l10n.riskNoFeesOrTaxes)
                 : Column(
                     children: [
                       for (int i = 0; i < allYears.length; i++) ...[
@@ -251,7 +251,18 @@ class RiskAndFeesScreen extends ConsumerWidget {
                           children: [
                             Text('${allYears[i]}', style: const TextStyle(fontWeight: FontWeight.w700)),
                             Text(
-                              'Frais : ${AppFormatters.currency(feesReport.feesByYear[allYears[i]] ?? 0, currencyCode: curr, discreet: discreet)}  •  Impôts : ${AppFormatters.currency(feesReport.taxesByYear[allYears[i]] ?? 0, currencyCode: curr, discreet: discreet)}',
+                              l10n.riskYearlyFeesTaxesRow(
+                                AppFormatters.currency(
+                                  feesReport.feesByYear[allYears[i]] ?? 0,
+                                  currencyCode: curr,
+                                  discreet: discreet,
+                                ),
+                                AppFormatters.currency(
+                                  feesReport.taxesByYear[allYears[i]] ?? 0,
+                                  currencyCode: curr,
+                                  discreet: discreet,
+                                ),
+                              ),
                               style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                             ),
                           ],

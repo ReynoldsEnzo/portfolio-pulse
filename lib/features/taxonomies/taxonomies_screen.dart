@@ -2,7 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
@@ -38,7 +38,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
     final taxonomies = client.taxonomies;
 
     if (_selectedIdx >= taxonomies.length) _selectedIdx = 0;
@@ -49,10 +49,10 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('${l10n?.taxonomies ?? 'Taxonomies'} & ${l10n?.rebalancing ?? 'Rééquilibrage'}'),
+        title: Text('${l10n.taxonomies} & ${l10n.rebalancing}'),
         actions: [
           IconButton(
-            tooltip: 'Nouvelle taxonomie',
+            tooltip: l10n.taxoNewTaxonomy,
             icon: const Icon(Icons.add_rounded),
             onPressed: () => _showCreateTaxonomyDialog(context, ref),
           ),
@@ -63,7 +63,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
               child: FilledButton.icon(
                 onPressed: () => _showCreateTaxonomyDialog(context, ref),
                 icon: const Icon(Icons.add_rounded),
-                label: const Text('Créer une taxonomie'),
+                label: Text(l10n.taxoCreateTaxonomyButton),
               ),
             )
           : ListView(
@@ -122,7 +122,9 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                       if (report.unassignedBase > 1.0) ...[
                         const SizedBox(height: 8),
                         Text(
-                          'Non classé : ${AppFormatters.currency(report.unassignedBase, currencyCode: curr, discreet: discreet)}',
+                          l10n.taxoUnassigned(
+                            AppFormatters.currency(report.unassignedBase, currencyCode: curr, discreet: discreet),
+                          ),
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
@@ -146,11 +148,11 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('Rééquilibrage (Réel vs Cible)', style: theme.textTheme.titleLarge),
+                    Text(l10n.taxoRebalanceSectionTitle, style: theme.textTheme.titleLarge),
                     TextButton.icon(
                       onPressed: () => _showAddCategoryDialog(context, ref, activeTax),
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Catégorie'),
+                      label: Text(l10n.taxoAddCategoryButton),
                     ),
                   ],
                 ),
@@ -200,11 +202,11 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                'Réel : ${(node.actualWeightRatio * 100).toStringAsFixed(1)} %',
+                                l10n.taxoActualWeight((node.actualWeightRatio * 100).toStringAsFixed(1)),
                                 style: theme.textTheme.bodySmall,
                               ),
                               Text(
-                                'Cible : ${(node.targetWeightRatio * 100).toStringAsFixed(1)} %',
+                                l10n.taxoTargetWeight((node.targetWeightRatio * 100).toStringAsFixed(1)),
                                 style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
                               ),
                               Container(
@@ -214,7 +216,13 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  '${isBuy ? 'Acheter ' : 'Vendre '}${AppFormatters.currency(delta.abs(), currencyCode: curr, discreet: discreet)}',
+                                  isBuy
+                                      ? l10n.taxoActionBuyAmount(
+                                          AppFormatters.currency(delta.abs(), currencyCode: curr, discreet: discreet),
+                                        )
+                                      : l10n.taxoActionSellAmount(
+                                          AppFormatters.currency(delta.abs(), currencyCode: curr, discreet: discreet),
+                                        ),
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,
@@ -255,22 +263,23 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
   }
 
   Future<void> _showCreateTaxonomyDialog(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
     final nameCtrl = TextEditingController();
     try {
       final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Nouvelle taxonomie'),
-        content: TextField(
-          controller: nameCtrl,
-          decoration: const InputDecoration(labelText: 'Nom (ex: Secteurs, Devises)'),
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.taxoNewTaxonomy),
+          content: TextField(
+            controller: nameCtrl,
+            decoration: InputDecoration(labelText: l10n.taxoNameHintLabel),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonCreate)),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Créer')),
-        ],
-      ),
-    );
+      );
       if (ok == true && nameCtrl.text.trim().isNotEmpty) {
         final name = nameCtrl.text.trim();
         await ref.read(portfolioProvider.notifier).saveTaxonomy(
@@ -287,34 +296,35 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
   }
 
   Future<void> _showAddCategoryDialog(BuildContext context, WidgetRef ref, Taxonomy tax) async {
+    final l10n = context.l10n;
     final nameCtrl = TextEditingController();
     final targetCtrl = TextEditingController(text: '20');
     try {
       final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Nouvelle catégorie'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Nom de la catégorie'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: targetCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Poids cible (%)'),
-            ),
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.taxoNewCategoryTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: InputDecoration(labelText: l10n.taxoCategoryNameLabel),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: targetCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(labelText: l10n.taxoTargetWeightLabel),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonAdd)),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ajouter')),
-        ],
-      ),
-    );
+      );
       if (ok == true && nameCtrl.text.trim().isNotEmpty) {
         final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
         tax.root.children.add(
@@ -339,66 +349,67 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
   ) async {
     final client = ref.read(portfolioProvider).client;
     if (client == null) return;
+    final l10n = context.l10n;
     final targetCtrl =
         TextEditingController(text: (cls.targetWeightRatio * 100).toStringAsFixed(1));
     try {
       await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.7,
-          builder: (_, scrollCtrl) => Padding(
-            padding: const EdgeInsets.all(16),
-            child: ListView(
-              controller: scrollCtrl,
-              children: [
-                Text(cls.name, style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: targetCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Allocation cible (%)'),
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.7,
+            builder: (_, scrollCtrl) => Padding(
+              padding: const EdgeInsets.all(16),
+              child: ListView(
+                controller: scrollCtrl,
+                children: [
+                  Text(cls.name, style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: targetCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(labelText: l10n.taxoTargetAllocationLabel),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    FilledButton(
-                      onPressed: () async {
-                        final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
-                        await ref
-                            .read(portfolioProvider.notifier)
-                            .updateClassificationTargetWeight(cls, (pct * 100).round());
-                        if (ctx.mounted) Navigator.pop(ctx);
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        onPressed: () async {
+                          final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
+                          await ref
+                              .read(portfolioProvider.notifier)
+                              .updateClassificationTargetWeight(cls, (pct * 100).round());
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: Text(l10n.taxoApplyPercentButton),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Text(l10n.taxoAssignedSecurities, style: Theme.of(context).textTheme.titleMedium),
+                  ...client.securities.map((s) {
+                    final assigned = cls.assignments.any(
+                      (a) => a.vehicleType == InvestmentVehicleType.security && a.vehicleUuid == s.uuid,
+                    );
+                    return CheckboxListTile(
+                      value: assigned,
+                      title: Text(s.name),
+                      onChanged: (_) async {
+                        await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
+                              cls,
+                              InvestmentVehicleType.security,
+                              s.uuid,
+                            );
+                        setLocal(() {});
                       },
-                      child: const Text('Valider %'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Text('Titres assignés', style: Theme.of(context).textTheme.titleMedium),
-                ...client.securities.map((s) {
-                  final assigned = cls.assignments.any(
-                    (a) => a.vehicleType == InvestmentVehicleType.security && a.vehicleUuid == s.uuid,
-                  );
-                  return CheckboxListTile(
-                    value: assigned,
-                    title: Text(s.name),
-                    onChanged: (_) async {
-                      await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
-                            cls,
-                            InvestmentVehicleType.security,
-                            s.uuid,
-                          );
-                      setLocal(() {});
-                    },
-                  );
-                }),
-                const SizedBox(height: 10),
-                Text('Comptes espèces assignés', style: Theme.of(context).textTheme.titleMedium),
+                    );
+                  }),
+                  const SizedBox(height: 10),
+                  Text(l10n.taxoAssignedAccounts, style: Theme.of(context).textTheme.titleMedium),
                 ...client.accounts.map((a) {
                   final assigned = cls.assignments.any(
                     (x) => x.vehicleType == InvestmentVehicleType.account && x.vehicleUuid == a.uuid,
@@ -448,6 +459,7 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final cash = double.tryParse(cashCtrl.text.replaceAll(',', '.').replaceAll(' ', '')) ?? 0.0;
     final plan = PortfolioAnalyticsEngine.computeCashFlowRebalance(report, cash);
 
@@ -461,7 +473,7 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Rééquilibrage sans vendre (DCA / PEA)',
+                  l10n.taxoBuyOnlyTitle,
                   style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
@@ -469,7 +481,7 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Indiquez un nouvel apport : l\'app calcule combien acheter sur chaque poche sans rien vendre.',
+            l10n.taxoBuyOnlyDescription,
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 10),
@@ -477,7 +489,7 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
             controller: cashCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              labelText: 'Montant à investir ($baseCurrency)',
+              labelText: l10n.taxoAmountToInvestLabel(baseCurrency),
               isDense: true,
             ),
             onChanged: (_) => onCashChanged(),
@@ -522,8 +534,11 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
                               style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             Text(
-                              '${(item.currentWeightRatio * 100).toStringAsFixed(1)} % → ${(item.postWeightRatio * 100).toStringAsFixed(1)} % (cible ${(item.targetWeightRatio * 100).toStringAsFixed(0)} %)'
-                              '${secNames.isNotEmpty ? '\n$secNames' : ''}',
+                              '${l10n.taxoWeightTransition(
+                                (item.currentWeightRatio * 100).toStringAsFixed(1),
+                                (item.postWeightRatio * 100).toStringAsFixed(1),
+                                (item.targetWeightRatio * 100).toStringAsFixed(0),
+                              )}${secNames.isNotEmpty ? '\n$secNames' : ''}',
                               style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
                             ),
                           ],

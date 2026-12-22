@@ -16,7 +16,7 @@ extension _DashboardDialogs on _DashboardScreenState {
 
     final picked = await showDatePicker(
       context: context,
-      helpText: 'Date de début du graphique TTWROR',
+      helpText: context.l10n.dashPickStartDateHelp,
       initialDate: initial,
       firstDate: DateTime(1990),
       lastDate: now,
@@ -27,6 +27,7 @@ extension _DashboardDialogs on _DashboardScreenState {
   }
 
   Future<void> _showPortfolioSwitcher(BuildContext context, PortfolioState pState) async {
+    final l10n = context.l10n;
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -39,7 +40,7 @@ extension _DashboardDialogs on _DashboardScreenState {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Mes portefeuilles (.portfolio)',
+                  Text(l10n.dashMyPortfoliosTitle,
                       style: Theme.of(context).textTheme.titleLarge),
                   TextButton.icon(
                     onPressed: () {
@@ -47,7 +48,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                       context.push('/settings');
                     },
                     icon: const Icon(Icons.tune_rounded, size: 17),
-                    label: const Text('Gérer'),
+                    label: Text(l10n.commonManage),
                   ),
                 ],
               ),
@@ -72,8 +73,8 @@ extension _DashboardDialogs on _DashboardScreenState {
                       ),
                       subtitle: Text(
                         '${entry.format.name.toUpperCase()}'
-                        '${entry.driveFileId != null ? ' • Google Drive' : ' • Local'}'
-                        '${entry.hasUnsyncedChanges ? ' • Modifié' : ''}',
+                        '${entry.driveFileId != null ? ' • Google Drive' : ' • ${l10n.statusLocal}'}'
+                        '${entry.hasUnsyncedChanges ? ' • ${l10n.dashStatusModifiedShort}' : ''}',
                       ),
                       onTap: () {
                         Navigator.pop(ctx);
@@ -98,6 +99,7 @@ extension _DashboardDialogs on _DashboardScreenState {
     bool discreet,
   ) async {
     if (client == null) return;
+    final l10n = context.l10n;
     final plans = client.plans;
     await showModalBottomSheet<void>(
       context: context,
@@ -115,7 +117,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                     children: [
                       const Icon(Icons.bolt_rounded, color: AppColors.warning, size: 22),
                       const SizedBox(width: 6),
-                      Text('DCA Express (2 taps)',
+                      Text(l10n.quickDcaTooltip,
                           style: Theme.of(context).textTheme.titleLarge),
                     ],
                   ),
@@ -124,7 +126,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                       Navigator.pop(ctx);
                       context.push('/accounts');
                     },
-                    child: const Text('Gérer plans'),
+                    child: Text(l10n.dashManagePlans),
                   ),
                 ],
               ),
@@ -134,9 +136,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Column(
                     children: [
-                      const Text(
-                        'Aucun modèle DCA configuré. Créez un plan dans Comptes & Plans pour exécuter vos achats récurrents en 2 taps.',
-                      ),
+                      Text(l10n.dashNoDcaPlansEmpty),
                       const SizedBox(height: 12),
                       FilledButton.icon(
                         onPressed: () {
@@ -144,7 +144,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                           context.push('/accounts');
                         },
                         icon: const Icon(Icons.add_rounded),
-                        label: const Text('Créer mon premier plan DCA'),
+                        label: Text(l10n.dashCreateFirstDcaPlan),
                       ),
                     ],
                   ),
@@ -166,7 +166,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                         ),
                         title: Text(plan.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                         subtitle: Text(
-                          '${sec?.name ?? 'Titre'} • ${AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency, discreet: discreet)}',
+                          '${sec?.name ?? l10n.commonSecurity} • ${AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency, discreet: discreet)}',
                         ),
                         trailing: const Icon(Icons.play_arrow_rounded, color: AppColors.gain),
                         onTap: () {
@@ -191,6 +191,7 @@ extension _DashboardDialogs on _DashboardScreenState {
   ) async {
     final sec = client.findSecurityByUuid(plan.securityUuid);
     if (sec == null) return;
+    final l10n = context.l10n;
     final amountCtrl = TextEditingController(text: plan.amount.toStringAsFixed(2));
     final priceCtrl = TextEditingController(
       text: sec.latestPrice > 0 ? sec.latestPrice.toStringAsFixed(2) : '',
@@ -198,82 +199,92 @@ extension _DashboardDialogs on _DashboardScreenState {
     final feesCtrl = TextEditingController(text: plan.fees.toStringAsFixed(2));
     try {
       final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final amt = double.tryParse(amountCtrl.text.replaceAll(',', '.')) ?? 0.0;
-          final price = double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0.0;
-          final fees = double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? 0.0;
-          final estShares = price > 0 ? ((amt - fees).clamp(0.0, double.infinity) / price) : 0.0;
-          return AlertDialog(
-            title: Text('Exécuter : ${plan.name}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(sec.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: amountCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(labelText: 'Montant (${client.baseCurrency})'),
-                  onChanged: (_) => setLocal(() {}),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: priceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(labelText: 'Cours (${sec.currencyCode})'),
-                        onChanged: (_) => setLocal(() {}),
-                      ),
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) {
+            final amt = double.tryParse(amountCtrl.text.replaceAll(',', '.')) ?? 0.0;
+            final price = double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0.0;
+            final fees = double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? 0.0;
+            final estShares = price > 0 ? ((amt - fees).clamp(0.0, double.infinity) / price) : 0.0;
+            return AlertDialog(
+              title: Text(l10n.dashExecutePlanTitle(plan.name)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(sec.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: l10n.dashAmountWithCurrency(client.baseCurrency),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: feesCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Frais'),
-                        onChanged: (_) => setLocal(() {}),
+                    onChanged: (_) => setLocal(() {}),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: priceCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(
+                            labelText: l10n.dashPriceWithCurrency(sec.currencyCode),
+                          ),
+                          onChanged: (_) => setLocal(() {}),
+                        ),
                       ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: feesCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(labelText: l10n.commonFees),
+                          onChanged: (_) => setLocal(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    l10n.dashEstimatedShares(AppFormatters.shares(estShares)),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryLight,
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.cancel),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  'Parts estimées : ${AppFormatters.shares(estShares)}',
-                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primaryLight),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  label: Text(l10n.dashConfirmBuy),
                 ),
               ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(ctx, true),
-                icon: const Icon(Icons.check_rounded, size: 18),
-                label: const Text('Valider l\'achat'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+            );
+          },
+        ),
+      );
 
-    if (confirmed == true) {
-      final amt = double.tryParse(amountCtrl.text.replaceAll(',', '.')) ?? plan.amount;
-      final price = double.tryParse(priceCtrl.text.replaceAll(',', '.'));
-      final fees = double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? plan.fees;
-      await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(
-            plan,
-            customAmount: amt,
-            customUnitPrice: price,
-            customFees: fees,
-          );
+      if (confirmed == true) {
+        final amt = double.tryParse(amountCtrl.text.replaceAll(',', '.')) ?? plan.amount;
+        final price = double.tryParse(priceCtrl.text.replaceAll(',', '.'));
+        final fees = double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? plan.fees;
+        await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(
+              plan,
+              customAmount: amt,
+              customUnitPrice: price,
+              customFees: fees,
+            );
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('DCA "${plan.name}" enregistré !')),
+            SnackBar(content: Text(context.l10n.dashDcaSavedSnack(plan.name))),
           );
         }
       }
@@ -290,114 +301,122 @@ extension _DashboardDialogs on _DashboardScreenState {
     bool discreet,
   ) async {
     if (client == null) return;
+    final l10n = context.l10n;
     final allTxs = ref.read(unifiedTransactionsProvider);
     final queryCtrl = TextEditingController();
     try {
       await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final q = queryCtrl.text.trim().toLowerCase();
-          final matchedSecs = q.isEmpty
-              ? client.securities.take(6).toList()
-              : client.securities
-                  .where((s) =>
-                      s.name.toLowerCase().contains(q) ||
-                      (s.isin?.toLowerCase().contains(q) ?? false) ||
-                      (s.tickerSymbol?.toLowerCase().contains(q) ?? false))
-                  .take(8)
-                  .toList();
-          final matchedTxs = q.isEmpty
-              ? const <UnifiedTransaction>[]
-              : allTxs
-                  .where((t) =>
-                      t.title.toLowerCase().contains(q) ||
-                      (t.note?.toLowerCase().contains(q) ?? false) ||
-                      t.amountNative.toStringAsFixed(2).contains(q))
-                  .take(6)
-                  .toList();
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) {
+            final q = queryCtrl.text.trim().toLowerCase();
+            final matchedSecs = q.isEmpty
+                ? client.securities.take(6).toList()
+                : client.securities
+                    .where((s) =>
+                        s.name.toLowerCase().contains(q) ||
+                        (s.isin?.toLowerCase().contains(q) ?? false) ||
+                        (s.tickerSymbol?.toLowerCase().contains(q) ?? false))
+                    .take(8)
+                    .toList();
+            final matchedTxs = q.isEmpty
+                ? const <UnifiedTransaction>[]
+                : allTxs
+                    .where((t) =>
+                        t.title.toLowerCase().contains(q) ||
+                        (t.note?.toLowerCase().contains(q) ?? false) ||
+                        t.amountNative.toStringAsFixed(2).contains(q))
+                    .take(6)
+                    .toList();
 
-          return DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.72,
-            builder: (_, scrollCtrl) => Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-              child: Column(
-                children: [
-                  TextField(
-                    controller: queryCtrl,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search_rounded),
-                      hintText: 'Chercher un ETF, ISIN, ticker, opération...',
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.72,
+              builder: (_, scrollCtrl) => Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: queryCtrl,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        hintText: l10n.globalSearchHint,
+                      ),
+                      onChanged: (_) => setLocal(() {}),
                     ),
-                    onChanged: (_) => setLocal(() {}),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: ListView(
-                      controller: scrollCtrl,
-                      children: [
-                        if (matchedSecs.isNotEmpty) ...[
-                          Text('Titres (${matchedSecs.length})',
-                              style: Theme.of(context).textTheme.titleSmall),
-                          for (final s in matchedSecs)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.candlestick_chart_rounded,
-                                  color: AppColors.primaryLight),
-                              title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: Text(
-                                [if (s.tickerSymbol != null) s.tickerSymbol!, if (s.isin != null) s.isin!]
-                                    .join(' • '),
-                              ),
-                              trailing: Text(
-                                AppFormatters.currency(s.latestPrice, currencyCode: s.currencyCode),
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                context.push('/security/${s.uuid}');
-                              },
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: ListView(
+                        controller: scrollCtrl,
+                        children: [
+                          if (matchedSecs.isNotEmpty) ...[
+                            Text(
+                              '${l10n.securities} (${matchedSecs.length})',
+                              style: Theme.of(context).textTheme.titleSmall,
                             ),
-                        ],
-                        if (matchedTxs.isNotEmpty) ...[
-                          const Divider(),
-                          Text('Opérations (${matchedTxs.length})',
-                              style: Theme.of(context).textTheme.titleSmall),
-                          for (final tx in matchedTxs)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.receipt_long_rounded, size: 19),
-                              title: Text(tx.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: Text('${AppFormatters.dateShort(tx.date)} • ${tx.typeLabelKey}'),
-                              trailing: Text(
-                                AppFormatters.currency(
-                                  tx.amountNative,
-                                  currencyCode: tx.currencyCode,
-                                  discreet: discreet,
+                            for (final s in matchedSecs)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.candlestick_chart_rounded,
+                                    color: AppColors.primaryLight),
+                                title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Text(
+                                  [if (s.tickerSymbol != null) s.tickerSymbol!, if (s.isin != null) s.isin!]
+                                      .join(' • '),
                                 ),
-                                style: const TextStyle(fontWeight: FontWeight.w700),
+                                trailing: Text(
+                                  AppFormatters.currency(s.latestPrice, currencyCode: s.currencyCode),
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  context.push('/security/${s.uuid}');
+                                },
                               ),
+                          ],
+                          if (matchedTxs.isNotEmpty) ...[
+                            const Divider(),
+                            Text(
+                              '${l10n.navTransactions} (${matchedTxs.length})',
+                              style: Theme.of(context).textTheme.titleSmall,
                             ),
+                            for (final tx in matchedTxs)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.receipt_long_rounded, size: 19),
+                                title: Text(tx.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Text(
+                                  '${AppFormatters.dateShort(tx.date)} • ${localizedTxTypeLabel(l10n, tx.typeLabelKey)}',
+                                ),
+                                trailing: Text(
+                                  AppFormatters.currency(
+                                    tx.amountNative,
+                                    currencyCode: tx.currencyCode,
+                                    discreet: discreet,
+                                  ),
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          );
-        },
-      ),
-    );
+            );
+          },
+        ),
+      );
     } finally {
       queryCtrl.dispose();
     }
   }
 
   Future<String?> _askPasswordPrompt(BuildContext context, String title) async {
+    final l10n = context.l10n;
     final pwdCtrl = TextEditingController();
     try {
       return await showDialog<String>(
@@ -407,13 +426,13 @@ extension _DashboardDialogs on _DashboardScreenState {
           content: TextField(
             controller: pwdCtrl,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'Mot de passe AES-256'),
+            decoration: InputDecoration(labelText: l10n.dashAesPasswordLabel),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, pwdCtrl.text),
-              child: const Text('Déchiffrer'),
+              child: Text(l10n.dashDecrypt),
             ),
           ],
         ),
@@ -441,7 +460,7 @@ extension _DashboardDialogs on _DashboardScreenState {
           out = await notifier.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
         } on IncorrectPortfolioPasswordException {
           if (!context.mounted) return;
-          final pwd = await _askPasswordPrompt(context, 'Fichier Drive chiffré');
+          final pwd = await _askPasswordPrompt(context, context.l10n.dashEncryptedDriveFileTitle);
           if (pwd == null || pwd.isEmpty) return;
           out = await notifier.resolveDriveConflictKeepRemote(
             res.remoteInfo!.id,
@@ -461,7 +480,7 @@ extension _DashboardDialogs on _DashboardScreenState {
           notifier.clearPendingConflict();
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Copie enregistrée sur Google Drive.')),
+              SnackBar(content: Text(context.l10n.dashDriveCopySavedSnack)),
             );
           }
         }
@@ -469,7 +488,7 @@ extension _DashboardDialogs on _DashboardScreenState {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erreur résolution conflit : $e')),
+          SnackBar(content: Text(context.l10n.dashConflictResolveError(e.toString()))),
         );
       }
     }

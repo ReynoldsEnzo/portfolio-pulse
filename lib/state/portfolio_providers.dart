@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/formatting/formatters.dart';
+import '../core/l10n/l10n_ext.dart';
 import '../core/logging/app_logger.dart';
 import '../core/security/background_alerts_scheduler.dart';
 import '../core/security/biometric_lock_service.dart';

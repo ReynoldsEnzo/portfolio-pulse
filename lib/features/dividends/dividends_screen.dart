@@ -3,7 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
-import '../../core/l10n/generated/app_localizations.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../state/portfolio_providers.dart';
@@ -33,7 +33,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
+    final l10n = context.l10n;
 
     // Prepare bar chart data
     final bars = <(String, double)>[];
@@ -68,7 +68,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
       ..sort((a, b) => b.value.compareTo(a.value));
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n?.dividendsIncomeTitle ?? 'Dividendes & Revenus')),
+      appBar: AppBar(title: Text(l10n.dividendsIncomeTitle)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 60),
         children: [
@@ -76,7 +76,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
             children: [
               Expanded(
                 child: KpiMetricTile(
-                  label: _view == _DivView.forecast ? 'Prévisionnel 12M' : '12 derniers mois',
+                  label: _view == _DivView.forecast ? l10n.divForecast12m : l10n.divTrailing12m,
                   value: AppFormatters.currency(
                     _view == _DivView.forecast
                         ? (forecast?.totalNext12Months ?? 0.0)
@@ -85,18 +85,27 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                     discreet: discreet,
                   ),
                   valueColor: AppColors.gain,
-                  subtitle:
-                      'Moy. : ${AppFormatters.currency(_view == _DivView.forecast ? (forecast?.averageMonthlyNext12 ?? 0.0) : div.averageMonthlyTtm, currencyCode: curr, discreet: discreet)}/mois',
+                  subtitle: l10n.divAvgMonthly(
+                    AppFormatters.currency(
+                      _view == _DivView.forecast
+                          ? (forecast?.averageMonthlyNext12 ?? 0.0)
+                          : div.averageMonthlyTtm,
+                      currencyCode: curr,
+                      discreet: discreet,
+                    ),
+                  ),
                   icon: Icons.payments_rounded,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: KpiMetricTile(
-                  label: 'Yield on Cost (YoC)',
+                  label: l10n.divYieldOnCostLabel,
                   value: AppFormatters.percent(div.yieldOnCost, signed: false),
                   valueColor: AppColors.secondary,
-                  subtitle: 'Cumul : ${AppFormatters.currency(div.totalAllTime, currencyCode: curr, discreet: discreet)}',
+                  subtitle: l10n.divTotalAllTime(
+                    AppFormatters.currency(div.totalAllTime, currencyCode: curr, discreet: discreet),
+                  ),
                   icon: Icons.percent_rounded,
                 ),
               ),
@@ -110,9 +119,9 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
               children: [
                 Text(
                   switch (_view) {
-                    _DivView.monthly => 'Revenus perçus (12 derniers mois)',
-                    _DivView.yearly => 'Revenus annuels',
-                    _DivView.forecast => 'Calendrier prévisionnel (12 prochains mois)',
+                    _DivView.monthly => l10n.divChartMonthlyTitle,
+                    _DivView.yearly => l10n.divChartYearlyTitle,
+                    _DivView.forecast => l10n.divChartForecastTitle,
                   },
                   style: theme.textTheme.titleMedium,
                 ),
@@ -125,10 +134,10 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    segments: const [
-                      ButtonSegment(value: _DivView.monthly, label: Text('Mois')),
-                      ButtonSegment(value: _DivView.yearly, label: Text('Années')),
-                      ButtonSegment(value: _DivView.forecast, label: Text('Prévision')),
+                    segments: [
+                      ButtonSegment(value: _DivView.monthly, label: Text(l10n.divViewMonthly)),
+                      ButtonSegment(value: _DivView.yearly, label: Text(l10n.divViewYearly)),
+                      ButtonSegment(value: _DivView.forecast, label: Text(l10n.divViewForecast)),
                     ],
                     selected: {_view},
                     onSelectionChanged: (v) => setState(() => _view = v.first),
@@ -137,7 +146,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                 if (_view == _DivView.forecast) ...[
                   const SizedBox(height: 8),
                   Text(
-                    'Estimation basée sur les versements des 12 derniers mois ajustés au nombre actuel de parts détenues.',
+                    l10n.divForecastDisclaimer,
                     style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
                   ),
                 ],
@@ -145,7 +154,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                 SizedBox(
                   height: 210,
                   child: bars.isEmpty
-                      ? const Center(child: Text('Aucun dividende ou intérêt enregistré'))
+                      ? Center(child: Text(l10n.divNoDataChart))
                       : BarChart(
                           BarChartData(
                             maxY: maxVal,
@@ -212,14 +221,14 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
           ),
 
           const SizedBox(height: 18),
-          Text('Répartition par source & Yield on Cost', style: theme.textTheme.titleLarge),
+          Text(l10n.divBreakdownSection, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: breakdown.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('Aucun revenu perçu.'),
+                ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(l10n.divNoIncomeReceived),
                   )
                 : Column(
                     children: [
@@ -230,12 +239,12 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                           final val = breakdown[i].value;
                           final ratio = div.totalAllTime > 0 ? val / div.totalAllTime : 0.0;
                           final yoc = forecast?.yieldOnCostBySecurityUuid[key];
-                          String name = 'Source inconnue';
+                          String name = l10n.divUnknownSource;
                           if (key.startsWith('account:')) {
                             final acc = client.findAccountByUuid(key.substring(8));
-                            name = '${acc?.name ?? 'Compte'} (Intérêts)';
+                            name = l10n.divAccountInterest(acc?.name ?? l10n.accAccountSingular);
                           } else {
-                            name = client.findSecurityByUuid(key)?.name ?? 'Titre';
+                            name = client.findSecurityByUuid(key)?.name ?? l10n.commonSecurity;
                           }
                           return ListTile(
                             title: Row(
@@ -257,7 +266,7 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
-                                      'YoC ${(yoc * 100).toStringAsFixed(1)} %',
+                                      l10n.divYocBadge((yoc * 100).toStringAsFixed(1)),
                                       style: const TextStyle(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.w700,
