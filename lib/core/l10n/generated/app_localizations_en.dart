@@ -2085,4 +2085,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dataUpdateLaunchingInstaller => 'Launching Android installer...';
+
+  @override
+  String get dashChartModeIrr => 'IRR %';
+
+  @override
+  String get perfIrrChartTitle => 'IRR Evolution (%)';
 }

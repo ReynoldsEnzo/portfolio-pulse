@@ -2098,4 +2098,10 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get dataUpdateLaunchingInstaller =>
       'Lancement de l\'installateur Android...';
+
+  @override
+  String get dashChartModeIrr => 'TRI %';
+
+  @override
+  String get perfIrrChartTitle => 'Évolution du TRI / IRR (%)';
 }

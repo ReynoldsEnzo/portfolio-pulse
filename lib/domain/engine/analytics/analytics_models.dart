@@ -129,6 +129,7 @@ class DailyValuationPoint {
   final double investedCapital;
   final double externalFlow;
   final double cumulativeTtwror;
+  final double cumulativeIrr;
 
   DailyValuationPoint({
     required this.date,
@@ -138,7 +139,19 @@ class DailyValuationPoint {
     required this.investedCapital,
     required this.externalFlow,
     required this.cumulativeTtwror,
+    this.cumulativeIrr = 0.0,
   });
+
+  DailyValuationPoint copyWith({double? cumulativeIrr}) => DailyValuationPoint(
+        date: date,
+        totalWealth: totalWealth,
+        securitiesValue: securitiesValue,
+        cashValue: cashValue,
+        investedCapital: investedCapital,
+        externalFlow: externalFlow,
+        cumulativeTtwror: cumulativeTtwror,
+        cumulativeIrr: cumulativeIrr ?? this.cumulativeIrr,
+      );
 }
 
 class PerformanceReport {

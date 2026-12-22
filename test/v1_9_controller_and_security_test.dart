@@ -286,6 +286,21 @@ void main() {
       expect(ctrl2.currentTestState.period, ReportingPeriod.custom);
       expect(ctrl2.currentTestState.customStartDate, DateTime(2024, 3, 15));
     });
+
+    test('PerformanceReport populates smooth cumulativeIrr series matching final IRR', () {
+      final demo = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      final perf = PortfolioAnalyticsEngine.computePerformance(
+        demo,
+        startDate: DateTime(2025, 6, 15),
+        endDate: DateTime(2026, 6, 15),
+      );
+      expect(perf.series.length, greaterThan(100));
+      expect(perf.series.last.cumulativeIrr, closeTo(perf.irr, 1e-6));
+      for (final pt in perf.series) {
+        expect(pt.cumulativeIrr.isFinite, isTrue);
+        expect(pt.cumulativeIrr, inInclusiveRange(-0.99, 10.0));
+      }
+    });
   });
 }
 

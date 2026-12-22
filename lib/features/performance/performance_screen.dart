@@ -16,7 +16,7 @@ class PerformanceScreen extends ConsumerStatefulWidget {
 }
 
 class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
-  bool _percentageChartMode = true;
+  PortfolioChartMode _chartMode = PortfolioChartMode.ttwror;
   String _selectedBenchmark = 'none'; // 'none', 'livret_a', 'inflation', or 'sec:<uuid>'
 
   @override
@@ -39,7 +39,9 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
     // Compute optional benchmark overlay series
     List<double>? benchReturns;
     String? benchLabel;
-    if (_percentageChartMode && _selectedBenchmark != 'none' && perf.series.isNotEmpty) {
+    if (_chartMode == PortfolioChartMode.ttwror &&
+        _selectedBenchmark != 'none' &&
+        perf.series.isNotEmpty) {
       final dates = perf.series.map((e) => e.date).toList();
       if (_selectedBenchmark == 'livret_a') {
         benchLabel = l10n.perfBenchmarkLivretAShort;
@@ -153,37 +155,48 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
 
           const SizedBox(height: 16),
 
-          // Comparative Chart Card (TTWROR % vs Wealth/Invested)
+          // Comparative Chart Card (TTWROR % vs IRR % vs Wealth/Invested)
           FintechCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _percentageChartMode ? l10n.perfCumulativeChartTitle : l10n.perfWealthVsInvestedTitle,
+                  switch (_chartMode) {
+                    PortfolioChartMode.ttwror => l10n.perfCumulativeChartTitle,
+                    PortfolioChartMode.irr => l10n.perfIrrChartTitle,
+                    PortfolioChartMode.value => l10n.perfWealthVsInvestedTitle,
+                  },
                   style: theme.textTheme.titleMedium,
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
-                  child: SegmentedButton<bool>(
+                  child: SegmentedButton<PortfolioChartMode>(
                     showSelectedIcon: false,
                     style: const ButtonStyle(
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     segments: [
-                      ButtonSegment(value: true, label: Text(l10n.dashChartModeTtwror)),
                       ButtonSegment(
-                        value: false,
+                        value: PortfolioChartMode.ttwror,
+                        label: Text(l10n.dashChartModeTtwror),
+                      ),
+                      ButtonSegment(
+                        value: PortfolioChartMode.irr,
+                        label: Text(l10n.dashChartModeIrr),
+                      ),
+                      ButtonSegment(
+                        value: PortfolioChartMode.value,
                         label: Text(l10n.dashChartModeValue(AppFormatters.currencySymbol(curr))),
                       ),
                     ],
-                    selected: {_percentageChartMode},
-                    onSelectionChanged: (v) => setState(() => _percentageChartMode = v.first),
+                    selected: {_chartMode},
+                    onSelectionChanged: (v) => setState(() => _chartMode = v.first),
                   ),
                 ),
                 const SizedBox(height: 16),
-                if (_percentageChartMode) ...[
+                if (_chartMode == PortfolioChartMode.ttwror) ...[
                   Row(
                     children: [
                       Expanded(
@@ -228,8 +241,8 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                   series: perf.series,
                   baseCurrency: curr,
                   discreet: discreet,
-                  percentageMode: _percentageChartMode,
-                  showInvestedLine: !_percentageChartMode,
+                  chartMode: _chartMode,
+                  showInvestedLine: _chartMode == PortfolioChartMode.value,
                   benchmarkCumulativeReturns: benchReturns,
                   benchmarkLabel: benchLabel,
                   height: 230,

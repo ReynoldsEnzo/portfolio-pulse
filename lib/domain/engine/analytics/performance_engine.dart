@@ -232,6 +232,7 @@ class _PerformanceEngine {
       cur = DateTime(cur.year, cur.month, cur.day + 1);
     }
 
+    final baseIrrCashFlows = List<(DateTime, double)>.of(irrCashFlows);
     final endWealth = periodSeries.isNotEmpty ? periodSeries.last.totalWealth : 0.0;
     if (endWealth > 1e-4) {
       irrCashFlows.add((end, endWealth));
@@ -247,6 +248,12 @@ class _PerformanceEngine {
             : -1.0);
 
     final irr = PortfolioAnalyticsEngine._solveIrr(irrCashFlows);
+    final enrichedSeries = _populateIrrSeries(
+      periodSeries,
+      baseIrrCashFlows,
+      finalIrr: irr,
+      totalDays: totalDays,
+    );
     final totalDaysForAnnual = max(1, end.difference(start).inDays);
     // Estimate effective trading periods/year from observed active days (~252 for equities, ~365 for 24/7 crypto)
     final observedPerYear = (dailyReturnsInPeriod.length * 365.25 / totalDaysForAnnual)
@@ -291,10 +298,99 @@ class _PerformanceEngine {
       volatilityAnnualized: volatility,
       sharpeRatio: sharpe,
       sortinoRatio: sortino,
-      series: periodSeries,
+      series: enrichedSeries,
       monthlyHeatmap: heatmap,
       yearlyReturns: yearlyReturns,
     );
+  }
+
+  /// Populates `cumulativeIrr` along [series] by solving exact XIRR at up to 90 evenly-spaced
+  /// sample points (always including first and last, matching [finalIrr] on the final point) and
+  /// linearly interpolating between sample points. Early points (< 14 days) are continuously damped
+  /// so day-1 annualization noise never distorts the chart Y-axis.
+  static List<DailyValuationPoint> _populateIrrSeries(
+    List<DailyValuationPoint> series,
+    List<(DateTime, double)> baseCashFlows, {
+    required double finalIrr,
+    required int totalDays,
+  }) {
+    final n = series.length;
+    if (n == 0) return series;
+    if (n == 1) return [series.first.copyWith(cumulativeIrr: finalIrr)];
+
+    const maxSamples = 90;
+    final sampleIndices = <int>[];
+    if (n <= maxSamples) {
+      for (int i = 0; i < n; i++) {
+        sampleIndices.add(i);
+      }
+    } else {
+      final step = (n - 1) / (maxSamples - 1);
+      for (int k = 0; k < maxSamples; k++) {
+        final idx = (k * step).round().clamp(0, n - 1);
+        if (sampleIndices.isEmpty || sampleIndices.last != idx) {
+          sampleIndices.add(idx);
+        }
+      }
+      if (sampleIndices.last != n - 1) {
+        sampleIndices.add(n - 1);
+      }
+    }
+
+    final prefixFlows = <(DateTime, double)>[];
+    int cfCursor = 0;
+    final sampleValues = List<double>.filled(sampleIndices.length, 0.0);
+
+    for (int s = 0; s < sampleIndices.length; s++) {
+      final idx = sampleIndices[s];
+      final pt = series[idx];
+      while (cfCursor < baseCashFlows.length && !baseCashFlows[cfCursor].$1.isAfter(pt.date)) {
+        prefixFlows.add(baseCashFlows[cfCursor]);
+        cfCursor++;
+      }
+
+      if (idx == n - 1) {
+        sampleValues[s] = finalIrr.isFinite ? finalIrr : 0.0;
+        continue;
+      }
+      if (idx == 0 || prefixFlows.isEmpty || pt.totalWealth <= 1e-4) {
+        sampleValues[s] = 0.0;
+        continue;
+      }
+
+      final flows = List<(DateTime, double)>.of(prefixFlows)..add((pt.date, pt.totalWealth));
+      final rawIrr = PortfolioAnalyticsEngine._solveIrr(flows);
+      if (!rawIrr.isFinite) {
+        sampleValues[s] = 0.0;
+        continue;
+      }
+
+      final elapsedDays = pt.date.difference(prefixFlows.first.$1).inDays;
+      if (elapsedDays > 0 && elapsedDays < 14 && totalDays >= 14) {
+        final base = 1.0 + rawIrr;
+        final damped = base > 0 ? pow(base, elapsedDays / 14.0).toDouble() - 1.0 : rawIrr;
+        sampleValues[s] = damped.clamp(-0.99, 5.0);
+      } else {
+        sampleValues[s] = rawIrr.clamp(-0.99, 10.0);
+      }
+    }
+
+    final result = List<DailyValuationPoint>.of(series, growable: false);
+    for (int s = 0; s < sampleIndices.length; s++) {
+      final startIdx = sampleIndices[s];
+      final startVal = sampleValues[s];
+      result[startIdx] = result[startIdx].copyWith(cumulativeIrr: startVal);
+      if (s + 1 < sampleIndices.length) {
+        final endIdx = sampleIndices[s + 1];
+        final endVal = sampleValues[s + 1];
+        final span = endIdx - startIdx;
+        for (int i = startIdx + 1; i < endIdx; i++) {
+          final t = (i - startIdx) / span;
+          result[i] = result[i].copyWith(cumulativeIrr: startVal + (endVal - startVal) * t);
+        }
+      }
+    }
+    return result;
   }
 
 }

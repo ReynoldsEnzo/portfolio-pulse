@@ -26,7 +26,7 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
-  bool _ttwrorChartMode = true; // Default: TTWROR % curve like original PP mobile
+  PortfolioChartMode _chartMode = PortfolioChartMode.ttwror; // Default: TTWROR % curve like original PP mobile
   _AssetSort _sort = _AssetSort.valueDesc;
 
   @override
@@ -460,10 +460,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          GainPill(ratio: perf.ttwror),
+                          GainPill(
+                            ratio: _chartMode == PortfolioChartMode.irr ? perf.irr : perf.ttwror,
+                          ),
                           const SizedBox(height: 5),
                           Text(
-                            l10n.ttwror,
+                            _chartMode == PortfolioChartMode.irr ? l10n.dashIrrShort : l10n.ttwror,
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
@@ -475,52 +477,58 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ),
                   const SizedBox(height: 8),
 
-                  // 24h & Period Gain compact summary + chart mode toggle
-                  Row(
+                  // 24h & Period Gain compact summary
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
                     children: [
-                      Expanded(
-                        child: Wrap(
-                          spacing: 10,
-                          runSpacing: 4,
-                          children: [
-                            _InlineStat(
-                              label: l10n.dashLabel24h,
-                              value:
-                                  '${AppFormatters.currency(total24h, currencyCode: curr, discreet: discreet, signed: true)} (${AppFormatters.percent(total24hRatio)})',
-                              color: total24h >= 0 ? AppColors.gain : AppColors.loss,
-                            ),
-                            _InlineStat(
-                              label: l10n.dashIrrShort,
-                              value: AppFormatters.percent(perf.irr),
-                              color: perf.irr >= 0 ? AppColors.gain : AppColors.loss,
-                            ),
-                          ],
-                        ),
+                      _InlineStat(
+                        label: l10n.dashLabel24h,
+                        value:
+                            '${AppFormatters.currency(total24h, currencyCode: curr, discreet: discreet, signed: true)} (${AppFormatters.percent(total24hRatio)})',
+                        color: total24h >= 0 ? AppColors.gain : AppColors.loss,
                       ),
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: () => setState(() => _ttwrorChartMode = !_ttwrorChartMode),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.surface,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: theme.colorScheme.outline),
-                          ),
-                          child: Text(
-                            _ttwrorChartMode
-                                ? l10n.dashChartModeTtwror
-                                : l10n.dashChartModeValue(AppFormatters.currencySymbol(curr)),
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primaryLight,
-                            ),
-                          ),
+                      _InlineStat(
+                        label: _chartMode == PortfolioChartMode.irr
+                            ? l10n.ttwror
+                            : l10n.dashIrrShort,
+                        value: AppFormatters.percent(
+                          _chartMode == PortfolioChartMode.irr ? perf.ttwror : perf.irr,
                         ),
+                        color: (_chartMode == PortfolioChartMode.irr ? perf.ttwror : perf.irr) >= 0
+                            ? AppColors.gain
+                            : AppColors.loss,
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  // 3-mode chart switcher: TTWROR % / IRR (TRI) % / Value
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<PortfolioChartMode>(
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      segments: [
+                        ButtonSegment(
+                          value: PortfolioChartMode.ttwror,
+                          label: Text(l10n.dashChartModeTtwror),
+                        ),
+                        ButtonSegment(
+                          value: PortfolioChartMode.irr,
+                          label: Text(l10n.dashChartModeIrr),
+                        ),
+                        ButtonSegment(
+                          value: PortfolioChartMode.value,
+                          label: Text(l10n.dashChartModeValue(AppFormatters.currencySymbol(curr))),
+                        ),
+                      ],
+                      selected: {_chartMode},
+                      onSelectionChanged: (v) => setState(() => _chartMode = v.first),
+                    ),
                   ),
                   const SizedBox(height: 10),
 
@@ -559,13 +567,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
                   const SizedBox(height: 12),
 
-                  // Main TTWROR (%) Graph
+                  // Main TTWROR / IRR / Value Graph
                   InteractivePortfolioChart(
                     series: perf.series,
                     baseCurrency: curr,
                     discreet: discreet,
-                    percentageMode: _ttwrorChartMode,
-                    showInvestedLine: !_ttwrorChartMode,
+                    chartMode: _chartMode,
+                    showInvestedLine: _chartMode == PortfolioChartMode.value,
                     height: 210,
                   ),
                   const SizedBox(height: 14),

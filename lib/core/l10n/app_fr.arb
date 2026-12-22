@@ -1494,5 +1494,7 @@
     }
   },
   "dataUpdateVerifyingSha": "Vérification de l'intégrité SHA-256...",
-  "dataUpdateLaunchingInstaller": "Lancement de l'installateur Android..."
+  "dataUpdateLaunchingInstaller": "Lancement de l'installateur Android...",
+  "dashChartModeIrr": "TRI %",
+  "perfIrrChartTitle": "Évolution du TRI / IRR (%)"
 }

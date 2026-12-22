@@ -3648,6 +3648,18 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Lancement de l\'installateur Android...'**
   String get dataUpdateLaunchingInstaller;
+
+  /// No description provided for @dashChartModeIrr.
+  ///
+  /// In fr, this message translates to:
+  /// **'TRI %'**
+  String get dashChartModeIrr;
+
+  /// No description provided for @perfIrrChartTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Évolution du TRI / IRR (%)'**
+  String get perfIrrChartTitle;
 }
 
 class _AppLocalizationsDelegate

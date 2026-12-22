@@ -591,5 +591,7 @@
   "dataUpdateDownloadingFile": "{fileName} wird heruntergeladen...",
   "dataUpdateDownloadingProgress": "Download {percent} % ({mb} MB)...",
   "dataUpdateVerifyingSha": "SHA-256-Integrität wird geprüft...",
-  "dataUpdateLaunchingInstaller": "Android-Installer wird gestartet..."
+  "dataUpdateLaunchingInstaller": "Android-Installer wird gestartet...",
+  "dashChartModeIrr": "IZF %",
+  "perfIrrChartTitle": "IZF-Verlauf (%)"
 }

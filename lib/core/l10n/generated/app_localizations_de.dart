@@ -2097,4 +2097,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get dataUpdateLaunchingInstaller =>
       'Android-Installer wird gestartet...';
+
+  @override
+  String get dashChartModeIrr => 'IZF %';
+
+  @override
+  String get perfIrrChartTitle => 'IZF-Verlauf (%)';
 }

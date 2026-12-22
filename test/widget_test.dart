@@ -77,6 +77,11 @@ void main() {
     expect(find.textContaining('Depuis le '), findsOneWidget);
     expect(find.textContaining('Actifs à risque'), findsOneWidget);
     expect(find.text('TTWROR'), findsOneWidget);
+    expect(find.text('TRI %'), findsOneWidget);
+    // Switch dashboard chart to IRR/TRI mode
+    await tester.tap(find.text('TRI %'));
+    await tester.pump();
+    expect(find.text('TRI'), findsOneWidget);
 
     await tester.pumpWidget(wrap(const HoldingsScreen()));
     await tester.pump();
@@ -85,6 +90,10 @@ void main() {
     await tester.pumpWidget(wrap(const PerformanceScreen()));
     await tester.pump();
     expect(find.text('Performance'), findsOneWidget);
+    expect(find.text('TRI %'), findsOneWidget);
+    await tester.tap(find.text('TRI %'));
+    await tester.pump();
+    expect(find.text('Évolution du TRI / IRR (%)'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Heatmap des rendements mensuels (%)'),
       250,

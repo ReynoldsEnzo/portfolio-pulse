@@ -280,14 +280,20 @@ class KpiMetricTile extends StatelessWidget {
   }
 }
 
-/// Interactive Fintech line chart for Wealth vs Invested Capital or Cumulative TTWROR %.
+enum PortfolioChartMode {
+  ttwror,
+  irr,
+  value,
+}
+
+/// Interactive Fintech line chart for Cumulative TTWROR %, Annualized IRR / TRI %, or Wealth vs Invested Capital.
 /// Supports 1-finger scrubbing tooltip AND 2-finger date-range comparison!
 class InteractivePortfolioChart extends StatefulWidget {
   final List<DailyValuationPoint> series;
   final String baseCurrency;
   final bool discreet;
   final bool showInvestedLine;
-  final bool percentageMode;
+  final PortfolioChartMode chartMode;
   final List<double>? benchmarkCumulativeReturns;
   final String? benchmarkLabel;
   final double height;
@@ -298,7 +304,7 @@ class InteractivePortfolioChart extends StatefulWidget {
     required this.baseCurrency,
     this.discreet = false,
     this.showInvestedLine = true,
-    this.percentageMode = false,
+    this.chartMode = PortfolioChartMode.value,
     this.benchmarkCumulativeReturns,
     this.benchmarkLabel,
     this.height = 220,
@@ -328,9 +334,13 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
     }
 
     final pts = _downsample(widget.series, 90);
-    final isPositive = widget.percentageMode
-        ? pts.last.cumulativeTtwror >= 0
-        : (pts.last.totalWealth - pts.first.totalWealth) >= 0;
+    final isPctMode = widget.chartMode != PortfolioChartMode.value;
+    final isIrrMode = widget.chartMode == PortfolioChartMode.irr;
+    final isPositive = switch (widget.chartMode) {
+      PortfolioChartMode.ttwror => pts.last.cumulativeTtwror >= 0,
+      PortfolioChartMode.irr => pts.last.cumulativeIrr >= 0,
+      PortfolioChartMode.value => (pts.last.totalWealth - pts.first.totalWealth) >= 0,
+    };
     final lineColor = isPositive ? AppColors.gain : AppColors.loss;
 
     final primarySpots = <FlSpot>[];
@@ -339,17 +349,21 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
     double minY = double.infinity;
     double maxY = double.negativeInfinity;
 
-    final hasBench = widget.percentageMode &&
+    final hasBench = widget.chartMode == PortfolioChartMode.ttwror &&
         widget.benchmarkCumulativeReturns != null &&
         widget.benchmarkCumulativeReturns!.length == widget.series.length;
 
     for (int i = 0; i < pts.length; i++) {
-      final y = widget.percentageMode ? pts[i].cumulativeTtwror * 100.0 : pts[i].totalWealth;
+      final y = switch (widget.chartMode) {
+        PortfolioChartMode.ttwror => pts[i].cumulativeTtwror * 100.0,
+        PortfolioChartMode.irr => pts[i].cumulativeIrr * 100.0,
+        PortfolioChartMode.value => pts[i].totalWealth,
+      };
       primarySpots.add(FlSpot(i.toDouble(), y));
       minY = min(minY, y);
       maxY = max(maxY, y);
 
-      if (!widget.percentageMode && widget.showInvestedLine) {
+      if (!isPctMode && widget.showInvestedLine) {
         final inv = pts[i].investedCapital;
         investedSpots.add(FlSpot(i.toDouble(), inv));
         minY = min(minY, inv);
@@ -404,12 +418,20 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
             final ttwrorRel = (1.0 + p1.cumulativeTtwror).abs() > 1e-6
                 ? ((1.0 + p2.cumulativeTtwror) / (1.0 + p1.cumulativeTtwror)) - 1.0
                 : (p2.cumulativeTtwror - p1.cumulativeTtwror);
-            final deltaPositive = widget.percentageMode ? ttwrorRel >= 0 : wealthDelta >= 0;
+            final deltaPositive = switch (widget.chartMode) {
+              PortfolioChartMode.ttwror => ttwrorRel >= 0,
+              PortfolioChartMode.irr => p2.cumulativeIrr >= p1.cumulativeIrr,
+              PortfolioChartMode.value => wealthDelta >= 0,
+            };
             final deltaColor = deltaPositive ? AppColors.gain : AppColors.loss;
 
-            final metricText = widget.percentageMode
-                ? '${l10n.ttwror} ${AppFormatters.percent(ttwrorRel)}'
-                : '${AppFormatters.currency(wealthDelta, currencyCode: widget.baseCurrency, discreet: widget.discreet, signed: true)} (${AppFormatters.percent(ttwrorRel)})';
+            final metricText = switch (widget.chartMode) {
+              PortfolioChartMode.ttwror => '${l10n.ttwror} ${AppFormatters.percent(ttwrorRel)}',
+              PortfolioChartMode.irr =>
+                '${l10n.dashIrrShort} ${AppFormatters.percent(p1.cumulativeIrr)} → ${AppFormatters.percent(p2.cumulativeIrr)}',
+              PortfolioChartMode.value =>
+                '${AppFormatters.currency(wealthDelta, currencyCode: widget.baseCurrency, discreet: widget.discreet, signed: true)} (${AppFormatters.percent(ttwrorRel)})',
+            };
 
             compareBanner = Positioned(
               top: 0,
@@ -498,7 +520,7 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                           reservedSize: leftAxisWidth,
                           getTitlesWidget: (val, meta) {
                             if (val == meta.min || val == meta.max) return const SizedBox.shrink();
-                            final text = widget.percentageMode
+                            final text = isPctMode
                                 ? '${val.toStringAsFixed(0)}%'
                                 : AppFormatters.compactCurrency(
                                     val,
@@ -556,13 +578,16 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                             final idx = spot.x.round().clamp(0, pts.length - 1);
                             final pt = pts[idx];
                             if (spot.barIndex == 0) {
-                              final valStr = widget.percentageMode
-                                  ? AppFormatters.percent(pt.cumulativeTtwror)
-                                  : AppFormatters.currency(
-                                      pt.totalWealth,
-                                      currencyCode: widget.baseCurrency,
-                                      discreet: widget.discreet,
-                                    );
+                              final valStr = switch (widget.chartMode) {
+                                PortfolioChartMode.ttwror => AppFormatters.percent(pt.cumulativeTtwror),
+                                PortfolioChartMode.irr =>
+                                  '${l10n.dashIrrShort} ${AppFormatters.percent(pt.cumulativeIrr)}',
+                                PortfolioChartMode.value => AppFormatters.currency(
+                                    pt.totalWealth,
+                                    currencyCode: widget.baseCurrency,
+                                    discreet: widget.discreet,
+                                  ),
+                              };
                               return LineTooltipItem(
                                 '${AppFormatters.dateShort(pt.date)}\n$valStr',
                                 TextStyle(
@@ -620,7 +645,8 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                           ),
                         ),
                       ),
-                      if (!widget.percentageMode &&
+                      if (!isPctMode &&
+                          !isIrrMode &&
                           widget.showInvestedLine &&
                           investedSpots.isNotEmpty)
                         LineChartBarData(

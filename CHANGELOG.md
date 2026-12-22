@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.10.1 — Courbe TRI / IRR (%) dans les graphiques (Accueil & Performance)
+
+- **Mode TRI / IRR (%) sur les graphiques** : sélecteur 3 modes (**`TTWROR %`** | **`TRI %` / `IRR %` / `IZF %`** | **`Valeur (€)`**) disponible directement sur **Accueil** et **Performance**.
+- **Calcul exact du XIRR dans le temps** : résolution XIRR sur les points échantillonnés de la période (correspondance exacte avec le TRI final, amortissement continu sur les 14 premiers jours pour éviter les pics d'annualisation au jour 1), tooltip au doigt et comparaison 2 doigts dédiés.
+- **Badge dynamique sur Accueil** : basculer le graphique sur `TRI %` met automatiquement en avant le badge TRI en haut à droite de la carte principale.
+
+---
+
 ## v1.10.0 — Traduction complète 100 % FR / EN / DE (592 clés ARB)
 
 - **Internationalisation intégrale** : les 26 écrans, widgets, dialogues, barres de périodes, graphiques, messages de synchronisation, alertes locales, contrôleurs et l'auto-updater sont désormais intégralement traduits en **Français**, **Anglais** et **Allemand** via `AppLocalizations` (`app_fr.arb`, `app_en.arb`, `app_de.arb` — 592 clés synchronisées).
