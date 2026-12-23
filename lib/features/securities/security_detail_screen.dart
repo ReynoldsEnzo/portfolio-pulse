@@ -92,9 +92,15 @@ class SecurityDetailScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.baseline,
                   textBaseline: TextBaseline.alphabetic,
                   children: [
-                    Text(
-                      AppFormatters.currency(sec.latestPrice, currencyCode: sec.currencyCode),
-                      style: theme.textTheme.headlineLarge,
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          AppFormatters.currency(sec.latestPrice, currencyCode: sec.currencyCode),
+                          style: theme.textTheme.headlineLarge,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 10),
                     if (sec.latestPriceDate != null)

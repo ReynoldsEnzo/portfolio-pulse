@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.10.2 — International English Fallback, Narrow-Screen Layout Fixes & Store Metadata
+
+- **English as default international fallback**: Devices set to any language other than French or German now automatically fall back to **English (`en_US`)** via `localeResolutionCallback` in `main.dart` and formatter/l10n defaults.
+- **Narrow-screen overflow fixes**: Wrapped the Home total wealth header and Security Detail price header in `Expanded` / `Flexible` + `FittedBox` so large balances never overflow on compact screens.
+- **GitHub & F-Droid / Obtainium showcase**: Added high-DPI English dark-mode screenshots, Shields.io badges, 1-click **Obtainium** install link, full `fastlane/metadata/android` (EN / DE / FR) for F-Droid / IzzyOnDroid, and automated R8 `WorkDatabase_Impl` verification in `.github/workflows/release.yml`.
+
+---
+
 ## v1.10.1 — IRR / TRI Curve in Charts (Home & Performance)
 
 - **3-mode chart switcher on Home & Performance**: Switch in 1 tap between **`TTWROR %`**, **`IRR %`** (`TRI %` in French, `IZF %` in German), and **`Value (€)`**.

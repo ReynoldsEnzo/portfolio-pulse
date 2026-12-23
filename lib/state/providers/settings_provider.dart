@@ -118,9 +118,9 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
   static String _resolveFormatterLocale(Locale? explicitLocale) {
     final lang = (explicitLocale ?? PlatformDispatcher.instance.locale).languageCode.toLowerCase();
     return switch (lang) {
-      'en' => 'en_US',
+      'fr' => 'fr_FR',
       'de' => 'de_DE',
-      _ => 'fr_FR',
+      _ => 'en_US',
     };
   }
 

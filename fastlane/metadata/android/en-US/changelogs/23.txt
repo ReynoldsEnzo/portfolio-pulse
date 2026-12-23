@@ -1,0 +1,4 @@
+• English is now the default international fallback locale when device language is not French or German.
+• Fixed narrow-screen layout overflow on Home wealth header and Security Detail price header.
+• Added automated R8 WorkDatabase_Impl verification to CI release builds.
+• Added Fastlane metadata & screenshots for F-Droid / IzzyOnDroid and 1-click Obtainium support.

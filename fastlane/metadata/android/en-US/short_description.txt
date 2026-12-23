@@ -1,0 +1,1 @@
+Local-first mobile companion for Portfolio Performance (.portfolio) files

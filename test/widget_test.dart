@@ -49,6 +49,7 @@ void main() {
     );
 
     Widget wrap(Widget child) {
+      AppFormatters.defaultLocale = 'fr_FR';
       return ProviderScope(
         overrides: [
           useIsolateAnalyticsProvider.overrideWithValue(false),
@@ -66,6 +67,14 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.darkTheme,
+          locale: const Locale('fr'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           home: child,
         ),
       );
@@ -137,6 +146,14 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.darkTheme,
+          locale: const Locale('fr'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           home: const BiometricLockGate(
             child: Scaffold(body: Center(child: Text('SECRET_PORTFOLIO_DATA'))),
           ),
@@ -243,7 +260,8 @@ void main() {
     expect(find.text('Nach Updates suchen'), findsOneWidget);
     expect(find.text('AES-256 + Protobuf verschlüsseln'), findsOneWidget);
 
-    AppFormatters.defaultLocale = 'fr_FR';
+    // Restore default international English fallback
+    AppFormatters.defaultLocale = 'en_US';
   });
 }
 

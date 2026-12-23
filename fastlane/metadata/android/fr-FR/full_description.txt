@@ -1,0 +1,8 @@
+Portfolio Pulse est un compagnon mobile open-source et local-first pour lire, analyser et modifier vos fichiers Portfolio Performance (.portfolio).
+
+Fonctionnalités :
+• Compatibilité bidirectionnelle sans perte avec Portfolio Performance Desktop : XML, ZIP, binaire Protobuf (PPPBV1) et fichiers chiffrés AES-256.
+• Analytique complète : courbes TTWROR, TRI/IRR et Patrimoine vs Investi, Heatmap mensuelle, PRU FIFO, Sharpe & Sortino, corrélation, exposition devises, prévisionnel dividendes, simulateur FIRE et rééquilibrage DCA sans vendre.
+• Édition complète sur mobile, import PDF courtiers 100 % open-source (Apache PDFBox) et DCA Express en 2 taps.
+• Synchronisation respectueuse de la vie privée : Android SAF en direct (Syncthing, Nextcloud, Proton Drive, OneDrive sans OAuth), WebDAV HTTPS et Google Drive optionnel.
+• Sécurité : chiffrement AES-256 natif, biométrie, protection captures FLAG_SECURE, mode discret, snapshots locaux rotatifs et alertes locales en arrière-plan.

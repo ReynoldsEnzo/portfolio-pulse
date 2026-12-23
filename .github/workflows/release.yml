@@ -70,6 +70,10 @@ jobs:
       - name: Build split-per-ABI release APKs (obfuscated)
         run: flutter build apk --release --split-per-abi --dart-define=GITHUB_REPO_OWNER=${{ github.repository_owner }} --obfuscate --split-debug-info=build/app/outputs/symbols
 
+      - name: Verify R8 preserved WorkDatabase_Impl constructor
+        run: |
+          grep -A 25 "^androidx\.work\.impl\.WorkDatabase_Impl " build/app/outputs/mapping/release/mapping.txt | grep "<init>"
+
       - name: Prepare release artifacts
         run: |
           mkdir -p release-assets

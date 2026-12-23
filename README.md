@@ -1,4 +1,22 @@
-# Portfolio Pulse — Mobile Companion for Portfolio Performance
+<div align="center">
+
+# Portfolio Pulse
+
+**Open-source, local-first mobile companion for [Portfolio Performance](https://www.portfolio-performance.info/) (`.portfolio`)**
+
+[![Latest Release](https://img.shields.io/github/v/release/ReynoldsEnzo/portfolio-pulse?style=for-the-badge&color=6366F1)](https://github.com/ReynoldsEnzo/portfolio-pulse/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/ReynoldsEnzo/portfolio-pulse/ci.yml?style=for-the-badge&label=CI)](https://github.com/ReynoldsEnzo/portfolio-pulse/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/ReynoldsEnzo/portfolio-pulse?style=for-the-badge&color=10B981)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/ReynoldsEnzo/portfolio-pulse/total?style=for-the-badge&color=06B6D4)](https://github.com/ReynoldsEnzo/portfolio-pulse/releases)
+
+<br/>
+
+[![Get it on Obtainium](https://img.shields.io/badge/Get_it_on-Obtainium-8B5CF6?style=for-the-badge&logo=android&logoColor=white)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/ReynoldsEnzo/portfolio-pulse)
+[![Download Latest APK](https://img.shields.io/badge/Download-Latest_APK-10B981?style=for-the-badge&logo=github&logoColor=white)](https://github.com/ReynoldsEnzo/portfolio-pulse/releases/latest)
+
+</div>
+
+---
 
 > [!WARNING]
 > **Disclaimer — AI "Vibe-Coded" Software**
@@ -6,6 +24,17 @@
 > This application was **entirely vibe-coded with AI assistance**. Even though it is designed to run **100% locally on your device** (no third-party backend servers), **no guarantees are made** regarding security, privacy, or financial calculation accuracy — you can never be 100% certain with AI-generated code.
 >
 > **Use at your own risk**, always keep an independent backup of your original `.portfolio` file, and feel free to audit the source code before loading sensitive financial data.
+
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/01_home.png" width="23%" alt="Home Dashboard — TTWROR, IRR, Value & Risk Assets" />
+  <img src="docs/screenshots/02_performance.png" width="23%" alt="Performance Analytics & Monthly Returns Heatmap" />
+  <img src="docs/screenshots/03_security_detail.png" width="23%" alt="Security Detail — FIFO Avg Cost & Buy Markers" />
+  <img src="docs/screenshots/04_taxonomies.png" width="23%" alt="Taxonomies & Buy-Only DCA Rebalancing" />
+</p>
 
 An open-source (MIT / Apache-2.0) **Flutter** mobile companion (Android-first; Linux / iOS UI compatible without Android-specific native integrations) to **read, analyze, and edit** native `.portfolio` files (plain XML, ZIP, binary Protobuf `PPPBV1`, and **AES-256** encrypted) from [Portfolio Performance](https://www.portfolio-performance.info/), featuring **Android SAF**, **WebDAV / Nextcloud**, and **Google Drive** sync, biometric lock, full **English / German / French** localization, and a modern Fintech UI.
 
@@ -38,17 +67,24 @@ An open-source (MIT / Apache-2.0) **Flutter** mobile companion (Android-first; L
   - **Android Storage Access Framework (SAF)** *(no OAuth required)*: open and edit your `.portfolio` file directly in-place through Syncthing, Nextcloud Files, Proton Drive, OneDrive, or Google Drive with SHA-256 conflict detection.
   - **WebDAV / Nextcloud / kDrive**: HTTPS-only sync with HTTP `412` ETag conflict detection and anti-SSRF redirect blocking.
   - **Google Drive**: offline cache, auto-sync on launch, MD5 conflict detection, and multi-portfolio support.
-- **Multilingual**: Complete **English**, **German**, and **French** UI (`Auto` follows your device language).
+- **Multilingual**: Complete **English**, **German**, and **French** UI (`Auto` follows your device language, defaulting to English for other locales).
 
 ---
 
 ## Install on Android
 
+### Option 1 — Obtainium (Automatic Updates, Recommended)
+Tap the [**Get it on Obtainium**](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/ReynoldsEnzo/portfolio-pulse) button above (or paste `https://github.com/ReynoldsEnzo/portfolio-pulse` in [Obtainium](https://github.com/ImranR98/Obtainium)) to install and track GitHub Releases automatically.
+
+### Option 2 — Direct APK Download
 Download the latest APK from [**GitHub Releases**](https://github.com/ReynoldsEnzo/portfolio-pulse/releases/latest):
 - **`portfolio-pulse-vX.Y.Z-arm64-v8a.apk`** — recommended for almost all modern Android phones (smallest download).
 - **`portfolio-pulse-vX.Y.Z-universal.apk`** — works on any Android ABI.
 
 All release APKs include `SHA256SUMS.txt`, verified automatically (fail-closed) by the built-in GitHub updater in **Settings → Updates (GitHub)**.
+
+### F-Droid / IzzyOnDroid Readiness
+Portfolio Pulse includes full [`fastlane/metadata/android`](fastlane/metadata/android) store metadata (EN/DE/FR + screenshots) and a dedicated **FOSS build flag** (`-Pfoss=true --dart-define=FOSS_BUILD=true`) that strips Google Drive, the self-updater, and `REQUEST_INSTALL_PACKAGES`.
 
 ---
 
@@ -80,11 +116,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, [SECURITY.md
 
 ## Automated GitHub Releases
 
-The [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow automatically runs `flutter analyze`, `flutter test`, builds obfuscated universal + split-per-ABI APKs with `SHA256SUMS.txt`, and publishes a GitHub Release whenever a `v*` tag is pushed:
+The [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow automatically runs `flutter analyze`, `flutter test`, builds obfuscated universal + split-per-ABI APKs with `SHA256SUMS.txt`, verifies R8 WorkManager rules, and publishes a GitHub Release whenever a `v*` tag is pushed:
 
 ```bash
 git push origin main
-git push origin v1.10.1
+git push origin v1.10.2
 ```
 
 > **Release Signing Keystore (Required for CI tags)**: Configure the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, and `ANDROID_KEY_ALIAS` (you can generate a keystore with [`scripts/generate_release_keystore.sh`](scripts/generate_release_keystore.sh)). CI intentionally fails on `v*` tags if the release keystore is missing to avoid shipping debug-signed updates.

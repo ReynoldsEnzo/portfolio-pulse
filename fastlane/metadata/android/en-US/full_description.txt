@@ -1,0 +1,11 @@
+Portfolio Pulse is an open-source, local-first mobile companion for Portfolio Performance (.portfolio) files.
+
+Key features:
+• Lossless bidirectional compatibility with Portfolio Performance Desktop: plain XML, ZIP, binary Protobuf (PPPBV1), and AES-256 encrypted .portfolio files.
+• Full financial analytics: TTWROR, IRR (XIRR) evolution charts, Wealth vs. Invested Capital, Monthly Returns Heatmap, FIFO cost basis, unrealized & realized gains, Sharpe & Sortino ratios, asset correlation, FX exposure, dividends & 12-month forecast, FIRE simulator, and buy-only DCA rebalancing.
+• Full editing on mobile: add or edit trades, dividends, deposits, withdrawals, transfers, securities, accounts, watchlists, taxonomies, and 2-tap Quick DCA plans, plus open-source broker PDF statement import (Apache PDFBox).
+• Flexible privacy-first sync: Android Storage Access Framework (SAF) in-place sync for Syncthing / Nextcloud / Proton Drive / OneDrive without OAuth, HTTPS-only WebDAV with HTTP 412 conflict detection, and optional Google Drive sync.
+• Security & privacy: native AES-256 encryption, biometric lock, FLAG_SECURE screenshot protection, discreet mode (tap or shake), rotating local .bak snapshots, and 100% local background price & DCA alerts via WorkManager.
+• Full English, German, and French localization.
+
+Disclaimer: This application was vibe-coded with AI assistance and is provided as-is under the MIT license. Always keep an independent backup of your .portfolio file.

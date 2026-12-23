@@ -11,9 +11,9 @@ extension L10nContext on BuildContext {
 AppLocalizations get currentAppL10n {
   final lang = AppFormatters.defaultLocale.split(RegExp('[_-]')).first.toLowerCase();
   final locale = switch (lang) {
-    'en' => const Locale('en'),
+    'fr' => const Locale('fr'),
     'de' => const Locale('de'),
-    _ => const Locale('fr'),
+    _ => const Locale('en'),
   };
   return lookupAppLocalizations(locale);
 }

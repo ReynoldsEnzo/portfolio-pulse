@@ -1,8 +1,8 @@
 import 'package:intl/intl.dart';
 
 class AppFormatters {
-  /// Global active locale synchronized with `appSettingsProvider` (`'fr_FR'` or `'en_US'`).
-  static String defaultLocale = 'fr_FR';
+  /// Global active locale synchronized with `appSettingsProvider` (`'en_US'`, `'de_DE'`, or `'fr_FR'`).
+  static String defaultLocale = 'en_US';
 
   static String currency(
     double value, {

@@ -442,21 +442,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(l10n.totalWealth, style: theme.textTheme.bodySmall),
-                          const SizedBox(height: 3),
-                          Text(
-                            AppFormatters.currency(
-                              stmt.totalWealthBase,
-                              currencyCode: curr,
-                              discreet: discreet,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(l10n.totalWealth, style: theme.textTheme.bodySmall),
+                            const SizedBox(height: 3),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                AppFormatters.currency(
+                                  stmt.totalWealthBase,
+                                  currencyCode: curr,
+                                  discreet: discreet,
+                                ),
+                                style: theme.textTheme.headlineLarge,
+                              ),
                             ),
-                            style: theme.textTheme.headlineLarge,
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 10),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [

@@ -1,0 +1,8 @@
+Portfolio Pulse ist ein quelloffener, lokal arbeitender mobiler Begleiter für Portfolio Performance (.portfolio) Dateien.
+
+Funktionen:
+• Verlustfreie Kompatibilität mit Portfolio Performance Desktop: XML, ZIP, Protobuf (PPPBV1) und AES-256-verschlüsselte .portfolio-Dateien.
+• Vollständige Finanzanalysen: TTWROR, IZF/IRR-Verlauf, Vermögen vs. Investiert, Monats-Heatmap, FIFO-Einstandskurse, Sharpe & Sortino, Korrelation, Währungsallokation, Dividendenprognose, FIRE-Simulator und Sparplan-Rebalancing ohne Verkauf.
+• Bearbeitung unterwegs: Buchungen, Wertpapiere, Konten, Depots, Watchlists, Sparpläne (2-Tap) sowie Open-Source Broker-PDF-Import.
+• Datenschutzfreundliche Synchronisierung: Android SAF direkt vor Ort (Syncthing, Nextcloud, Proton Drive, OneDrive ohne OAuth) sowie HTTPS-WebDAV.
+• Sicherheit: AES-256-Verschlüsselung, Biometrie-Sperre, FLAG_SECURE, diskreter Modus, automatische .bak-Snapshots und lokale Hintergrund-Kursalarme.
