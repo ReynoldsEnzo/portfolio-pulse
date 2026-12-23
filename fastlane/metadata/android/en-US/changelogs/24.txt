@@ -1,0 +1,5 @@
+• Startup recovery UI (password unlock, switch portfolio, .bak restore) replaces infinite spinner.
+• BiometricLockGate preserves routes & unsaved form input across app switches, SAF/PDF pickers & Settings.
+• Fixed Desktop XML <dashboards>/<settings> XStream refs, root order & Security.events.
+• Atomic format conversion (post-save Keystore sync, .xml/.portfolio rename, lossy guard).
+• Protected unsynced SAF edits; fixed WebDAV %20, bank transfers & negative Protobuf decimals.

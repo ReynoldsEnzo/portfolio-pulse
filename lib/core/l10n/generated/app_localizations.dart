@@ -3660,6 +3660,90 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Évolution du TRI / IRR (%)'**
   String get perfIrrChartTitle;
+
+  /// No description provided for @dashRecoveryPasswordTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Mot de passe requis'**
+  String get dashRecoveryPasswordTitle;
+
+  /// No description provided for @dashRecoveryPasswordSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Le mot de passe de ce portefeuille chiffré est manquant, invalide ou a été modifié (ex. sur PC / SAF).'**
+  String get dashRecoveryPasswordSubtitle;
+
+  /// No description provided for @dashRecoveryErrorTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Impossible d\'ouvrir le portefeuille'**
+  String get dashRecoveryErrorTitle;
+
+  /// No description provided for @dashRecoveryErrorSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Le fichier est peut-être corrompu, incomplet ou illisible. Vous pouvez réessayer, restaurer une sauvegarde locale ou changer de portefeuille.'**
+  String get dashRecoveryErrorSubtitle;
+
+  /// No description provided for @dashRecoveryErrorDetailsLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Détail de l\'erreur'**
+  String get dashRecoveryErrorDetailsLabel;
+
+  /// No description provided for @dashRecoveryRetryButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'Réessayer'**
+  String get dashRecoveryRetryButton;
+
+  /// No description provided for @dashRecoverySwitchPortfolioButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'Changer de portefeuille'**
+  String get dashRecoverySwitchPortfolioButton;
+
+  /// No description provided for @dashRecoveryRestoreBackupButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'Sauvegardes locales (.bak)'**
+  String get dashRecoveryRestoreBackupButton;
+
+  /// No description provided for @dashRecoveryNoBackupsAvailable.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucune sauvegarde locale (.bak) disponible pour ce portefeuille.'**
+  String get dashRecoveryNoBackupsAvailable;
+
+  /// No description provided for @dashRecoveryOpenSettingsButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'Ouvrir les paramètres'**
+  String get dashRecoveryOpenSettingsButton;
+
+  /// No description provided for @setCrossFormatWarningTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Conversion XML ↔ Protobuf'**
+  String get setCrossFormatWarningTitle;
+
+  /// No description provided for @setCrossFormatWarningBody.
+  ///
+  /// In fr, this message translates to:
+  /// **'Changer de format entre XML et Protobuf ne peut pas transférer certains éléments propres à Portfolio Performance PC ({fields}). Une sauvegarde (.bak) du fichier original sera créée automatiquement.\n\nPour tout conserver sans perte, choisissez le chiffrement dans le même format.'**
+  String setCrossFormatWarningBody(String fields);
+
+  /// No description provided for @setCrossFormatConvertAnywayButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'Convertir quand même'**
+  String get setCrossFormatConvertAnywayButton;
+
+  /// No description provided for @setFormatConvertErrorSnack.
+  ///
+  /// In fr, this message translates to:
+  /// **'Échec de la conversion : {error}'**
+  String setFormatConvertErrorSnack(String error);
 }
 
 class _AppLocalizationsDelegate

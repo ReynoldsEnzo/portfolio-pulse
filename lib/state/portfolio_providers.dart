@@ -21,6 +21,7 @@ import '../data/update/github_update_service.dart';
 import '../domain/engine/portfolio_analytics.dart';
 import '../domain/models/portfolio_models.dart';
 import '../domain/parser/portfolio_crypto.dart';
+import '../domain/parser/portfolio_xml_codec.dart';
 
 part 'providers/settings_provider.dart';
 part 'providers/portfolio_controller.dart';

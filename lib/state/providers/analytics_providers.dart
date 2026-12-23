@@ -13,12 +13,14 @@ class AnalyticsComputeState {
   final StatementOfAssets? statement;
   final PerformanceReport? performance;
   final bool isComputing;
+  final String? errorMessage;
 
   const AnalyticsComputeState({
     this.entryId,
     this.statement,
     this.performance,
     this.isComputing = false,
+    this.errorMessage,
   });
 
   AnalyticsComputeState copyWith({
@@ -26,12 +28,15 @@ class AnalyticsComputeState {
     StatementOfAssets? statement,
     PerformanceReport? performance,
     bool? isComputing,
+    String? errorMessage,
+    bool clearError = false,
   }) {
     return AnalyticsComputeState(
       entryId: entryId ?? this.entryId,
       statement: statement ?? this.statement,
       performance: performance ?? this.performance,
       isComputing: isComputing ?? this.isComputing,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
 }
@@ -94,7 +99,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
     // Never leak Portfolio A's numbers while switching to Portfolio B:
     // retain previous statement/performance ONLY when staying on the same portfolio entry!
     if (isSamePortfolio) {
-      state = state.copyWith(isComputing: true);
+      state = state.copyWith(isComputing: true, clearError: true);
     } else {
       _lastStatementKey = null;
       state = AnalyticsComputeState(entryId: entryId, isComputing: true);
@@ -157,7 +162,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
     } catch (e) {
       AppLogger.error('Analytics', 'Background isolate analytics failed', e);
       if (!mounted || reqId != _requestId) return;
-      state = state.copyWith(isComputing: false);
+      state = state.copyWith(isComputing: false, errorMessage: e.toString());
     }
   }
 }
@@ -276,6 +281,10 @@ final analyticsBundleProvider =
 
 final isComputingAnalyticsProvider = Provider<bool>(
   (ref) => ref.watch(analyticsBundleProvider.select((s) => s.isComputing)),
+);
+
+final analyticsErrorProvider = Provider<String?>(
+  (ref) => ref.watch(analyticsBundleProvider.select((s) => s.errorMessage)),
 );
 
 final statementOfAssetsProvider = Provider<StatementOfAssets?>(

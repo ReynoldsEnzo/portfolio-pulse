@@ -114,8 +114,13 @@ class WebDavSyncService {
     for (final resp in doc.findAllElements('response', namespace: '*')) {
       final href = resp.findAllElements('href', namespace: '*').firstOrNull?.innerText.trim();
       if (href == null || href.isEmpty) continue;
-      final decodedHref = Uri.decodeFull(href);
-      final name = decodedHref.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
+      final rawSegment = href.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
+      String name;
+      try {
+        name = Uri.decodeComponent(rawSegment);
+      } catch (_) {
+        name = Uri.decodeFull(rawSegment);
+      }
       final lower = name.toLowerCase();
       if (!lower.endsWith('.portfolio') && !lower.endsWith('.xml')) continue;
 
@@ -252,14 +257,11 @@ class WebDavSyncService {
 
   Uri _resolveFileUri(String baseUrl, String hrefOrName) {
     final base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
-    late final Uri resolved;
-    if (hrefOrName.startsWith('http://') || hrefOrName.startsWith('https://')) {
-      resolved = Uri.parse(hrefOrName);
-    } else if (hrefOrName.startsWith('/')) {
-      resolved = base.replace(path: hrefOrName);
-    } else {
-      resolved = base.resolve(hrefOrName);
-    }
+    // RFC 3986 resolution via Uri.resolve preserves percent-encoding on leading-slash
+    // PROPFIND <D:href> values (e.g., `/dav/My%20Portfolio.portfolio` stays `%20`,
+    // never double-encoded to `%2520` as Uri.replace(path: ...) would do), while still
+    // safely encoding unencoded spaces/UTF-8 accents and supporting full & relative URLs.
+    final resolved = base.resolve(hrefOrName);
 
     // Strict SSRF & HTTP-downgrade protection: never send Basic Auth credentials
     // over cleartext HTTP or to a different host/port than the configured WebDAV server!

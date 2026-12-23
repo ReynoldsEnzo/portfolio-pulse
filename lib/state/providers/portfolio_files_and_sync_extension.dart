@@ -10,14 +10,26 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
     try {
       final pwd = password ??
           (entry.format.isEncrypted ? await _vault.readPortfolioPassword(entry.id) : null);
-      final decoded = await _storage.loadFromEntry(entry, password: pwd);
+      DecodedPortfolio decoded;
+      String? safConflictMessage;
+      try {
+        decoded = await _storage.loadFromEntry(entry, password: pwd);
+      } on SafConflictException catch (e) {
+        AppLogger.warn('SAF', 'Unsynced local edits diverge from external SAF file on switch', e);
+        safConflictMessage = e.message;
+        decoded = await _storage.loadFromEntry(
+          entry,
+          password: pwd,
+          skipSafRead: true,
+        );
+      }
       final refreshedEntries = await _storage.listEntries();
       final refreshedEntry = refreshedEntries.firstWhere(
         (e) => e.id == entry.id,
         orElse: () => entry,
       );
-      _activePassword = pwd;
-      if (pwd != null && refreshedEntry.format.isEncrypted) {
+      _activePassword = decoded.format.isEncrypted ? pwd : null;
+      if (pwd != null && decoded.format.isEncrypted) {
         await _vault.savePortfolioPassword(refreshedEntry.id, pwd);
       }
       await _storage.setActivePortfolioId(refreshedEntry.id);
@@ -28,13 +40,28 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
         entries: refreshedEntries,
         clearScopeFilter: true,
         clearPendingConflict: true,
-        clearSafConflict: true,
+        pendingSafConflict: safConflictMessage,
+        clearSafConflict: safConflictMessage == null,
+        clearError: true,
         revision: _s.revision + 1,
       );
       unawaited(_syncHomeWidget(decoded.client, refreshedEntry));
       unawaited(BackgroundAlertsScheduler.syncForClient(decoded.client));
     } catch (e) {
-      _s = _s.copyWith(isLoading: false, errorMessage: e.toString());
+      AppLogger.error('PortfolioController', 'switchPortfolio failed', e);
+      List<PortfolioFileEntry> refreshedEntries = _s.entries;
+      try {
+        final listed = await _storage.listEntries();
+        if (listed.isNotEmpty) refreshedEntries = listed;
+      } catch (_) {}
+      _s = _s.copyWith(
+        isLoading: false,
+        clearClient: true,
+        activeEntry: entry,
+        entries: refreshedEntries,
+        errorMessage: e.toString(),
+        requiresPassword: e is IncorrectPortfolioPasswordException,
+      );
     }
   }
 
@@ -72,6 +99,10 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
         client: client,
         activeEntry: entry,
         entries: entries,
+        clearScopeFilter: true,
+        clearPendingConflict: true,
+        clearSafConflict: true,
+        clearError: true,
         revision: _s.revision + 1,
       );
       unawaited(_syncHomeWidget(client, entry));
@@ -85,10 +116,16 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
   Future<void> createBlankPortfolio(String name, String baseCurrency) async {
     final (entry, client) = await _storage.createBlankPortfolio(name, baseCurrency: baseCurrency);
     final entries = await _storage.listEntries();
+    _activePassword = null;
     _s = _s.copyWith(
+      isLoading: false,
       client: client,
       activeEntry: entry,
       entries: entries,
+      clearScopeFilter: true,
+      clearPendingConflict: true,
+      clearSafConflict: true,
+      clearError: true,
       revision: _s.revision + 1,
     );
   }
@@ -96,10 +133,16 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
   Future<void> loadNewDemoPortfolio() async {
     final (entry, client) = await _storage.createDemoPortfolio();
     final entries = await _storage.listEntries();
+    _activePassword = null;
     _s = _s.copyWith(
+      isLoading: false,
       client: client,
       activeEntry: entry,
       entries: entries,
+      clearScopeFilter: true,
+      clearPendingConflict: true,
+      clearSafConflict: true,
+      clearError: true,
       revision: _s.revision + 1,
     );
   }
@@ -127,8 +170,9 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
     }
     if (_s.activeEntry?.id == entry.id) {
       await switchPortfolio(remaining.first);
+    } else {
+      _s = _s.copyWith(entries: remaining);
     }
-    _s = _s.copyWith(entries: remaining);
   }
 
 

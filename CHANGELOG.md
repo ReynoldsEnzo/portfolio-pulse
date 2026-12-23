@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.10.3 — Reliability & Data Integrity Hardening (Startup Recovery, Biometric Gate, XStream XML, SAF, WebDAV & Protobuf)
+
+- **Startup recovery UI (no more infinite spinner)**: If opening a portfolio fails at launch (missing/changed AES-256 password, invalidated Keystore, or corrupted XML), the Home screen now renders a full recovery screen displaying error details, inline AES-256 unlock, portfolio switching, `.bak` snapshot restoration, and Settings access.
+- **`BiometricLockGate` preserves navigation & form state**: Keeps the app / `Navigator` subtree permanently mounted under `Offstage` + `ExcludeSemantics` + `AbsorbPointer` + `ExcludeFocus` beneath opaque overlays so switching apps, opening Android SAF/PDF pickers, or enabling biometric lock in Settings never destroys active routes, wipes unsaved form input, or triggers a second biometric prompt.
+- **Lossless Portfolio Performance Desktop XML round-trip**: Resolves and rewrites XStream `ID_REFERENCES` (`reference="42"`) and relative XPaths inside preserved `<dashboards>`, `<settings>`, and `<security>` children into valid backward relative XPaths, strips stale numeric IDs, preserves root section order (`<dashboards>` → `<properties>` → `<settings>`), and adds full `<events>` (`Security.events`) XML ↔ Protobuf parity.
+- **Atomic encryption & format conversion**: `convertActivePortfolioFormat` now stages, validates/writes SAF, creates a `.bak` backup, renames `.xml` ↔ `.portfolio` extensions, and updates the Keystore password **only after** persistence succeeds, while warning before lossy XML ↔ Protobuf conversions (`LossyFormatConversionException`).
+- **SAF offline-edit conflict protection**: `loadFromEntry` detects divergence when `hasUnsyncedChanges` is true and surfaces a `SafConflictException` + Dashboard conflict banner instead of silently overwriting unsynced local edits on relaunch.
+- **WebDAV percent-encoding fix**: Switched `_resolveFileUri` to RFC 3986 `Uri.resolve(...)` so Nextcloud/WebDAV folders and filenames containing spaces or accents never double-encode (`%20` → `%2520`).
+- **Bank transfer editor fix**: Properly initializes `_targetAccountUuid` from `crossEntry.accountToUuid` when editing an existing transfer (`Account A → C`) and safely swaps target if source is changed.
+- **Protobuf negative decimal fix**: Fixed `_bigIntToBigEndianSigned` to emit minimal big-endian two's-complement bytes matching Java `BigInteger.toByteArray()` for negative decimals instead of throwing `StateError`.
+
+---
+
 ## v1.10.2 — International English Fallback, Narrow-Screen Layout Fixes & Store Metadata
 
 - **English as default international fallback**: Devices set to any language other than French or German now automatically fall back to **English (`en_US`)** via `localeResolutionCallback` in `main.dart` and formatter/l10n defaults.

@@ -1,5 +1,7 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import '../../state/portfolio_providers.dart';
 import '../l10n/l10n_ext.dart';
 import '../../features/accounts/accounts_and_plans_screen.dart';
 import '../../features/alerts/alerts_screen.dart';
@@ -114,17 +116,18 @@ final appRouter = GoRouter(
   ],
 );
 
-class _MainShellScaffold extends StatelessWidget {
+class _MainShellScaffold extends ConsumerWidget {
   final StatefulNavigationShell navigationShell;
 
   const _MainShellScaffold({required this.navigationShell});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final hasLoadedClient = ref.watch(portfolioProvider.select((s) => s.client != null));
     return Scaffold(
       body: navigationShell,
-      floatingActionButton: navigationShell.currentIndex <= 2
+      floatingActionButton: (navigationShell.currentIndex <= 2 && hasLoadedClient)
           ? FloatingActionButton(
               tooltip: l10n.addTransaction,
               onPressed: () => Navigator.of(context).push(

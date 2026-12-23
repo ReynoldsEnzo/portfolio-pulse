@@ -33,6 +33,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   Timer? _inactivityTimer;
   bool? _lastFlagSecure;
   bool? _lastShakeEnabled;
+  AppLifecycleState? _lastLifecycleState;
 
   @override
   void initState() {
@@ -56,6 +57,9 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     super.dispose();
   }
 
+  bool get _isAuthInProgress =>
+      _isAuthenticating || ref.read(biometricLockServiceProvider).isAuthenticating;
+
   void _resetInactivityTimer() {
     _inactivityTimer?.cancel();
     final settings = ref.read(appSettingsProvider);
@@ -69,7 +73,8 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     _inactivityTimer = Timer(
       Duration(minutes: settings.inactivityTimeoutMinutes),
       () {
-        if (mounted && _unlocked && !_isAuthenticating) {
+        if (mounted && _unlocked && !_isAuthInProgress) {
+          FocusManager.instance.primaryFocus?.unfocus();
           setState(() {
             _unlocked = false;
             _statusReason = _LockStatusReason.inactivity;
@@ -81,22 +86,34 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final prevLifecycle = _lastLifecycleState;
+    _lastLifecycleState = state;
     final settings = ref.read(appSettingsProvider);
 
     if (state == AppLifecycleState.inactive) {
-      if ((settings.biometricLockEnabled || settings.screenshotProtectionEnabled) &&
-          !_isAuthenticating &&
+      final isLeavingForeground =
+          prevLifecycle == null || prevLifecycle == AppLifecycleState.resumed;
+      if (isLeavingForeground &&
+          (settings.biometricLockEnabled || settings.screenshotProtectionEnabled) &&
+          !_isAuthInProgress &&
           mounted) {
         setState(() => _privacyVeilVisible = true);
       }
       return;
     }
 
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+    // In Flutter's lifecycle state machine, returning from background transitions
+    // paused -> hidden -> inactive -> resumed. Never treat paused -> hidden as a
+    // new backgrounding event (which would re-lock right after a biometric prompt).
+    final isEnteringBackground = state == AppLifecycleState.paused ||
+        (state == AppLifecycleState.hidden && prevLifecycle != AppLifecycleState.paused);
+
+    if (isEnteringBackground) {
       _inactivityTimer?.cancel();
-      if (settings.biometricLockEnabled && !_isAuthenticating) {
+      if (settings.biometricLockEnabled && !_isAuthInProgress) {
         _wasBackgrounded = true;
-        if (mounted && _unlocked) {
+        if (mounted && (_unlocked || !_privacyVeilVisible)) {
+          FocusManager.instance.primaryFocus?.unfocus();
           setState(() {
             _unlocked = false;
             _privacyVeilVisible = true;
@@ -110,7 +127,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       }
       if (settings.biometricLockEnabled && _wasBackgrounded) {
         _wasBackgrounded = false;
-        if (!_unlocked && !_isAuthenticating) {
+        if (!_unlocked && !_isAuthInProgress) {
           _triggerUnlock();
         }
       } else if (_unlocked) {
@@ -150,7 +167,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
   @override
   Widget build(BuildContext context) {
-    // Sync native Android flags via ref.listen (clean side-effect handling outside build body)
+    // Sync native Android flags and runtime biometric toggle transitions via ref.listen
     ref.listen<AppSettingsState>(appSettingsProvider, (prev, next) {
       if (!next.isLoaded) return;
       if (_lastFlagSecure != next.screenshotProtectionEnabled) {
@@ -160,6 +177,31 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       if (_lastShakeEnabled != next.shakeToToggleDiscreet) {
         _lastShakeEnabled = next.shakeToToggleDiscreet;
         NativeBridge.setShakeDetectorEnabled(next.shakeToToggleDiscreet);
+      }
+
+      // Enabling biometric lock from Settings already required biometric verification;
+      // mark the active session unlocked immediately to prevent a second prompt or lock flash.
+      final enabledAtRuntime =
+          prev != null && prev.isLoaded && !prev.biometricLockEnabled && next.biometricLockEnabled;
+      final disabledAtRuntime =
+          prev != null && prev.biometricLockEnabled && !next.biometricLockEnabled;
+
+      if (enabledAtRuntime) {
+        _unlocked = true;
+        _hasTriggeredInitialAuth = true;
+        _wasBackgrounded = false;
+        _privacyVeilVisible = false;
+        _statusReason = null;
+        _resetInactivityTimer();
+      } else if (disabledAtRuntime) {
+        _inactivityTimer?.cancel();
+        _wasBackgrounded = false;
+        _statusReason = null;
+      } else if (prev != null &&
+          prev.inactivityTimeoutMinutes != next.inactivityTimeoutMinutes &&
+          _unlocked &&
+          next.biometricLockEnabled) {
+        _resetInactivityTimer();
       }
     });
 
@@ -175,42 +217,62 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       });
     }
 
-    if (!settings.isLoaded) {
-      return const Scaffold(
-        backgroundColor: AppColors.darkBg,
-        body: Center(child: CircularProgressIndicator()),
-      );
-    }
+    final isProtected =
+        settings.isLoaded && settings.biometricLockEnabled && bioService.isPlatformSupported;
+    final isLocked = isProtected && !_unlocked;
+    final showLoading = !settings.isLoaded;
+    final hideChild = showLoading || isLocked || _privacyVeilVisible;
 
-    if (!settings.biometricLockEnabled || !bioService.isPlatformSupported) {
-      return Stack(
-        children: [
-          widget.child,
-          if (_privacyVeilVisible) const _PrivacyVeilOverlay(),
-        ],
-      );
-    }
-
-    if (!_unlocked && !_hasTriggeredInitialAuth) {
+    if (isLocked && !_hasTriggeredInitialAuth) {
       _hasTriggeredInitialAuth = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_unlocked) _triggerUnlock();
       });
     }
 
-    if (_unlocked) {
-      return Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => _resetInactivityTimer(),
-        child: Stack(
-          children: [
-            widget.child,
-            if (_privacyVeilVisible) const _PrivacyVeilOverlay(),
-          ],
-        ),
-      );
-    }
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: isProtected && _unlocked ? (_) => _resetInactivityTimer() : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Keep widget.child permanently mounted in a fixed Element slot so locking,
+          // app switches, system SAF/PDF pickers, or toggling biometric lock NEVER
+          // destroy the Navigator route stack or discard unsaved form input.
+          Offstage(
+            offstage: hideChild,
+            child: ExcludeSemantics(
+              excluding: hideChild,
+              child: AbsorbPointer(
+                absorbing: hideChild,
+                child: ExcludeFocus(
+                  excluding: hideChild,
+                  child: widget.child,
+                ),
+              ),
+            ),
+          ),
+          if (showLoading)
+            const Positioned.fill(
+              child: Scaffold(
+                backgroundColor: AppColors.darkBg,
+                body: Center(child: CircularProgressIndicator()),
+              ),
+            )
+          else if (isLocked)
+            Positioned.fill(
+              child: _buildLockOverlay(context),
+            )
+          else if (_privacyVeilVisible)
+            const Positioned.fill(
+              child: _PrivacyVeilOverlay(),
+            ),
+        ],
+      ),
+    );
+  }
 
+  Widget _buildLockOverlay(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final statusMessage = switch (_statusReason) {

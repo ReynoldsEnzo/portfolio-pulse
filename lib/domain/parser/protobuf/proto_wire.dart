@@ -36,10 +36,24 @@ class _ProtoWireHelpers {
 
   static Uint8List _bigIntToBigEndianSigned(BigInt n) {
     if (n == BigInt.zero) return Uint8List.fromList([0]);
+    final mask = BigInt.from(0xFF);
     final out = <int>[];
+    if (n.isNegative) {
+      // Minimal big-endian two's-complement matching Java BigInteger.toByteArray()
+      final minusOne = BigInt.from(-1);
+      var v = n;
+      while (v != minusOne) {
+        out.add((v & mask).toInt());
+        v = v >> 8;
+      }
+      if (out.isEmpty || (out.last & 0x80) == 0) {
+        out.add(0xFF);
+      }
+      return Uint8List.fromList(out.reversed.toList());
+    }
     var v = n;
     while (v > BigInt.zero) {
-      out.add((v & BigInt.from(0xFF)).toInt());
+      out.add((v & mask).toInt());
       v = v >> 8;
     }
     if ((out.last & 0x80) != 0) out.add(0);

@@ -362,9 +362,10 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   Future<void> _exportActiveFile() async {
     final entry = ref.read(portfolioProvider).activeEntry;
     if (entry == null) return;
+    final ext = entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
     await Share.shareXFiles(
       [XFile(entry.localPath)],
-      subject: '${entry.name}.portfolio',
+      subject: '${entry.name}$ext',
     );
   }
 

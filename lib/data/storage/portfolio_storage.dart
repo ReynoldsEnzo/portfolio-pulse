@@ -160,7 +160,23 @@ class PortfolioStorageRepository {
   /// Optional directory override for hermetic disk integration tests.
   final Directory? baseDirOverride;
 
-  PortfolioStorageRepository({this.baseDirOverride});
+  /// Optional SAF read/write overrides for hermetic SAF conflict tests.
+  final Future<Uint8List?> Function(String uri)? safReaderOverride;
+  final Future<bool> Function(String uri, Uint8List bytes)? safWriterOverride;
+
+  PortfolioStorageRepository({
+    this.baseDirOverride,
+    this.safReaderOverride,
+    this.safWriterOverride,
+  });
+
+  Future<Uint8List?> _readSafUri(String uri) =>
+      safReaderOverride != null ? safReaderOverride!(uri) : NativeBridge.readSafUri(uri);
+
+  Future<bool> _writeSafUri(String uri, Uint8List bytes) =>
+      safWriterOverride != null
+          ? safWriterOverride!(uri, bytes)
+          : NativeBridge.writeSafUri(uri, bytes);
 
   /// Per-portfolio write serialization queue to prevent concurrent `.tmp` races.
   final Map<String, Future<void>> _writeQueues = {};
@@ -441,27 +457,60 @@ class PortfolioStorageRepository {
     String? password,
     bool createBackupBeforeSafOverwrite = false,
     bool resetUnsyncedOnSafReload = false,
+    bool skipSafRead = false,
   }) async {
     Uint8List bytes;
     // If linked to an Android SAF document URI (Syncthing, Nextcloud, Drive app, etc.),
     // read the latest bytes directly from the SAF URI and keep local cache + baseline hash in sync.
+    // When `entry.hasUnsyncedChanges` is true (e.g., after an offline edit) and the external SAF
+    // document diverges from the local cache, NEVER silently overwrite local edits — raise a
+    // SafConflictException unless the caller explicitly requested a reload (`resetUnsyncedOnSafReload`).
     String? updatedSafHash;
-    if (entry.safUri != null) {
+    bool clearUnsyncedBecauseIdentical = false;
+    if (entry.safUri != null && !skipSafRead) {
       Uint8List? safBytes;
       try {
-        safBytes = await NativeBridge.readSafUri(entry.safUri!);
+        safBytes = await _readSafUri(entry.safUri!);
       } catch (e) {
         AppLogger.warn('Storage', 'SAF read failed on load; falling back to local cache', e);
       }
       if (safBytes != null && safBytes.isNotEmpty) {
+        final safHash = sha256.convert(safBytes).toString();
+        if (entry.hasUnsyncedChanges && !resetUnsyncedOnSafReload) {
+          final localFile = File(entry.localPath);
+          if (await localFile.exists()) {
+            final localBytes = await localFile.readAsBytes();
+            final localHash = sha256.convert(localBytes).toString();
+            if (safHash != localHash) {
+              throw SafConflictException(
+                entry: entry,
+                message: currentAppL10n.dataSafConflictMessage,
+              );
+            }
+            clearUnsyncedBecauseIdentical = true;
+          }
+        }
         bytes = safBytes;
-        final safHash = sha256.convert(bytes).toString();
         updatedSafHash = safHash;
-        // Serialize local cache overwrite through _enqueueWrite so loadFromEntry
-        // can never race with a concurrent saveClient on entry.localPath!
+      } else {
+        bytes = await File(entry.localPath).readAsBytes();
+      }
+    } else {
+      bytes = await File(entry.localPath).readAsBytes();
+    }
+    // Decode & validate off the UI thread BEFORE overwriting localPath or rotating
+    // `.bak` snapshots, so a corrupted SAF file or wrong password never clobbers
+    // the local cache or rotates out the last known-good backup!
+    final decoded = await decodePortfolioInIsolate(bytes, password: password);
+    await hydrateFxRatesCache(decoded.client);
+
+    if (updatedSafHash != null) {
+      // Serialize local cache overwrite through _enqueueWrite so loadFromEntry
+      // can never race with a concurrent saveClient on entry.localPath.
+      if (!clearUnsyncedBecauseIdentical) {
         await _enqueueWrite(entry.id, () async {
           final localFile = File(entry.localPath);
-          if ((createBackupBeforeSafOverwrite || safHash != entry.lastKnownSafSha256) &&
+          if ((createBackupBeforeSafOverwrite || updatedSafHash != entry.lastKnownSafSha256) &&
               await localFile.exists()) {
             await _createBackup(entry.id, localFile);
           }
@@ -474,26 +523,28 @@ class PortfolioStorageRepository {
             if (await tmp.exists()) await tmp.delete();
           }
         });
-      } else {
-        bytes = await File(entry.localPath).readAsBytes();
       }
-    } else {
-      bytes = await File(entry.localPath).readAsBytes();
-    }
-    final decoded = await decodePortfolioInIsolate(bytes, password: password);
-    await hydrateFxRatesCache(decoded.client);
-    if (updatedSafHash != null &&
-        (updatedSafHash != entry.lastKnownSafSha256 ||
-            resetUnsyncedOnSafReload ||
-            decoded.format != entry.format)) {
+
+      if (updatedSafHash != entry.lastKnownSafSha256 ||
+          resetUnsyncedOnSafReload ||
+          clearUnsyncedBecauseIdentical ||
+          decoded.format != entry.format) {
+        await updateEntryMetadata(
+          entry.id,
+          (curr) => curr.copyWith(
+            format: decoded.format,
+            lastKnownSafSha256: updatedSafHash,
+            hasUnsyncedChanges: (resetUnsyncedOnSafReload || clearUnsyncedBecauseIdentical)
+                ? false
+                : curr.hasUnsyncedChanges,
+            lastModifiedLocal: resetUnsyncedOnSafReload ? DateTime.now() : curr.lastModifiedLocal,
+          ),
+        );
+      }
+    } else if (decoded.format != entry.format) {
       await updateEntryMetadata(
         entry.id,
-        (curr) => curr.copyWith(
-          format: decoded.format,
-          lastKnownSafSha256: updatedSafHash,
-          hasUnsyncedChanges: resetUnsyncedOnSafReload ? false : curr.hasUnsyncedChanges,
-          lastModifiedLocal: resetUnsyncedOnSafReload ? DateTime.now() : curr.lastModifiedLocal,
-        ),
+        (curr) => curr.copyWith(format: decoded.format),
       );
     }
     return decoded;
@@ -529,7 +580,7 @@ class PortfolioStorageRepository {
 
       String? newSafHash = entry.lastKnownSafSha256;
       if (entry.safUri != null) {
-        await NativeBridge.writeSafUri(entry.safUri!, bytes);
+        await _writeSafUri(entry.safUri!, bytes);
         newSafHash = sha256.convert(bytes).toString();
       }
 
@@ -599,7 +650,7 @@ class PortfolioStorageRepository {
       if (entry.safUri != null) {
         try {
           if (!forceOverwriteSaf && entry.lastKnownSafSha256 != null) {
-            final currentExternal = await NativeBridge.readSafUri(entry.safUri!);
+            final currentExternal = await _readSafUri(entry.safUri!);
             if (currentExternal != null && currentExternal.isNotEmpty) {
               final currentHash = sha256.convert(currentExternal).toString();
               if (currentHash != entry.lastKnownSafSha256) {
@@ -620,7 +671,7 @@ class PortfolioStorageRepository {
               }
             }
           }
-          syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, bytes);
+          syncedViaSaf = await _writeSafUri(entry.safUri!, bytes);
           if (syncedViaSaf) {
             newSafHash = sha256.convert(bytes).toString();
           }
@@ -648,6 +699,106 @@ class PortfolioStorageRepository {
         hasUnsyncedChanges: syncedViaSaf
             ? false
             : (markUnsynced ? true : entry.hasUnsyncedChanges),
+      );
+
+      await _mutateRegistry((entries) {
+        final idx = entries.indexWhere((e) => e.id == entry.id);
+        if (idx >= 0) {
+          entries[idx] = updated;
+        } else {
+          entries.add(updated);
+        }
+        return entries;
+      });
+      return updated;
+    });
+  }
+
+  /// Atomically converts [entry] to [targetFormat], updating the local filename
+  /// extension (`.xml` vs `.portfolio`) to match the payload format.
+  ///
+  /// Stages the encoded bytes and validates/writes any linked SAF document BEFORE
+  /// replacing the active local file or mutating the registry, so any failure
+  /// (SAF conflict, I/O error, or encoding failure) leaves disk & registry untouched.
+  Future<PortfolioFileEntry> convertEntryFormat(
+    PortfolioFileEntry entry,
+    PortfolioClient client, {
+    required PortfolioFileFormat targetFormat,
+    String? password,
+    bool forceOverwriteSaf = false,
+  }) {
+    return _enqueueWrite(entry.id, () async {
+      final bytes = await encodePortfolioInIsolate(
+        client,
+        targetFormat,
+        password: password,
+      );
+
+      final desiredExt = targetFormat == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+      final newLocalPath = p.extension(entry.localPath).toLowerCase() == desiredExt
+          ? entry.localPath
+          : p.setExtension(entry.localPath, desiredExt);
+
+      final tmpFile = File('$newLocalPath.${_uuid.v4()}.tmp');
+      bool syncedViaSaf = false;
+      String? newSafHash = entry.lastKnownSafSha256;
+
+      try {
+        await tmpFile.writeAsBytes(bytes, flush: true);
+
+        if (entry.safUri != null) {
+          if (!forceOverwriteSaf && entry.lastKnownSafSha256 != null) {
+            final currentExternal = await _readSafUri(entry.safUri!);
+            if (currentExternal != null && currentExternal.isNotEmpty) {
+              final currentHash = sha256.convert(currentExternal).toString();
+              if (currentHash != entry.lastKnownSafSha256) {
+                throw SafConflictException(
+                  entry: entry,
+                  message: currentAppL10n.dataSafConflictMessage,
+                );
+              }
+            }
+          }
+          syncedViaSaf = await _writeSafUri(entry.safUri!, bytes);
+          if (!syncedViaSaf) {
+            throw FileSystemException(
+              'Failed to write converted portfolio to SAF URI',
+              entry.safUri,
+            );
+          }
+          newSafHash = sha256.convert(bytes).toString();
+        }
+
+        final oldFile = File(entry.localPath);
+        if (await oldFile.exists()) {
+          await _createBackup(entry.id, oldFile);
+        }
+
+        await saveFxRatesCache(client);
+        await tmpFile.rename(newLocalPath);
+
+        if (newLocalPath != entry.localPath && await oldFile.exists()) {
+          try {
+            await oldFile.delete();
+          } catch (e) {
+            AppLogger.warn('Storage', 'Failed to remove old file after extension rename', e);
+          }
+        }
+      } catch (_) {
+        if (await tmpFile.exists()) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
+        }
+        rethrow;
+      }
+
+      final updated = entry.copyWith(
+        format: targetFormat,
+        localPath: newLocalPath,
+        lastKnownSafSha256: newSafHash,
+        lastModifiedLocal: DateTime.now(),
+        hasUnsyncedChanges: syncedViaSaf ? false : true,
       );
 
       await _mutateRegistry((entries) {
@@ -744,9 +895,13 @@ class PortfolioStorageRepository {
       String? newSafHash = entry.lastKnownSafSha256;
       bool syncedViaSaf = false;
       if (entry.safUri != null) {
-        syncedViaSaf = await NativeBridge.writeSafUri(entry.safUri!, backupBytes);
-        if (syncedViaSaf) {
-          newSafHash = sha256.convert(backupBytes).toString();
+        try {
+          syncedViaSaf = await _writeSafUri(entry.safUri!, backupBytes);
+          if (syncedViaSaf) {
+            newSafHash = sha256.convert(backupBytes).toString();
+          }
+        } catch (e) {
+          AppLogger.warn('Storage', 'SAF write failed during backup restore; local file restored', e);
         }
       }
 

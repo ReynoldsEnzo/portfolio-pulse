@@ -21,6 +21,23 @@ class PortfolioProtobufCodec {
     return true;
   }
 
+  /// Encodes a signed [BigInt] to minimal big-endian two's-complement bytes
+  /// matching Java's `BigInteger.toByteArray()` used in `PDecimalValue.value`.
+  static Uint8List encodeSignedBigInt(BigInt n) =>
+      _ProtoWireHelpers._bigIntToBigEndianSigned(n);
+
+  /// Decodes minimal big-endian two's-complement bytes back into a signed [BigInt].
+  static BigInt decodeSignedBigInt(Uint8List bytes) =>
+      _ProtoWireHelpers._bigEndianSignedToBigInt(bytes);
+
+  /// Encodes a decimal number (positive, zero, or negative) to `PDecimalValue` bytes.
+  static Uint8List encodeDecimalValue(double value) =>
+      _ProtoWireHelpers._encodeDecimalValue(value);
+
+  /// Decodes a `PDecimalValue` wire message back into a [double].
+  static double? decodeDecimalValue(Uint8List bytes) =>
+      _ProtoWireHelpers._decodeDecimalValue(bytes);
+
   /// Encodes a [PortfolioClient] into `PPPBV1` + serialized `PClient` protobuf bytes.
   static Uint8List encode(PortfolioClient client) {
     final w = _ProtoWriter();

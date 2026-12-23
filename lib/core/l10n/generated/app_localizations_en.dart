@@ -2091,4 +2091,53 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get perfIrrChartTitle => 'IRR Evolution (%)';
+
+  @override
+  String get dashRecoveryPasswordTitle => 'Password Required';
+
+  @override
+  String get dashRecoveryPasswordSubtitle =>
+      'The password for this encrypted portfolio is missing, invalid, or was changed (e.g., on Desktop / SAF).';
+
+  @override
+  String get dashRecoveryErrorTitle => 'Unable to Open Portfolio';
+
+  @override
+  String get dashRecoveryErrorSubtitle =>
+      'The file may be corrupted, incomplete, or unreadable. You can retry, restore a local backup snapshot, or switch portfolios.';
+
+  @override
+  String get dashRecoveryErrorDetailsLabel => 'Error details';
+
+  @override
+  String get dashRecoveryRetryButton => 'Retry';
+
+  @override
+  String get dashRecoverySwitchPortfolioButton => 'Switch Portfolio';
+
+  @override
+  String get dashRecoveryRestoreBackupButton => 'Local backups (.bak)';
+
+  @override
+  String get dashRecoveryNoBackupsAvailable =>
+      'No local backup snapshots (.bak) available for this portfolio.';
+
+  @override
+  String get dashRecoveryOpenSettingsButton => 'Open Settings';
+
+  @override
+  String get setCrossFormatWarningTitle => 'XML ↔ Protobuf Conversion';
+
+  @override
+  String setCrossFormatWarningBody(String fields) {
+    return 'Converting between XML and Protobuf cannot preserve format-specific Portfolio Performance Desktop data ($fields). A local backup (.bak) of the original file will be created automatically.\n\nTo keep all desktop metadata losslessly, encrypt using the same format family.';
+  }
+
+  @override
+  String get setCrossFormatConvertAnywayButton => 'Convert Anyway';
+
+  @override
+  String setFormatConvertErrorSnack(String error) {
+    return 'Format conversion failed: $error';
+  }
 }

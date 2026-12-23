@@ -5,10 +5,14 @@ import 'package:local_auth/local_auth.dart';
 /// Wraps [LocalAuthentication] safely across Android, iOS, and desktop platforms.
 class BiometricLockService {
   final LocalAuthentication _auth;
+  bool _isAuthenticating = false;
 
   BiometricLockService({LocalAuthentication? auth}) : _auth = auth ?? LocalAuthentication();
 
   bool get isPlatformSupported => Platform.isAndroid || Platform.isIOS;
+
+  /// True while a platform biometric prompt initiated through this service is open.
+  bool get isAuthenticating => _isAuthenticating;
 
   Future<bool> isBiometricAvailable() async {
     if (!isPlatformSupported) return false;
@@ -28,6 +32,7 @@ class BiometricLockService {
     bool biometricOnly = false,
   }) async {
     if (!isPlatformSupported) return false; // Fail-closed on unsupported platforms
+    _isAuthenticating = true;
     try {
       final available = await isBiometricAvailable();
       // Fail-closed: never grant access automatically if biometric hardware/enrollment disappeared
@@ -43,6 +48,8 @@ class BiometricLockService {
       return false;
     } catch (_) {
       return false;
+    } finally {
+      _isAuthenticating = false;
     }
   }
 }

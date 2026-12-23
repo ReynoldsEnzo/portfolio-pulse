@@ -593,5 +593,19 @@
   "dataUpdateVerifyingSha": "SHA-256-Integrität wird geprüft...",
   "dataUpdateLaunchingInstaller": "Android-Installer wird gestartet...",
   "dashChartModeIrr": "IZF %",
-  "perfIrrChartTitle": "IZF-Verlauf (%)"
+  "perfIrrChartTitle": "IZF-Verlauf (%)",
+  "dashRecoveryPasswordTitle": "Passwort erforderlich",
+  "dashRecoveryPasswordSubtitle": "Das Passwort für dieses verschlüsselte Portfolio fehlt, ist ungültig oder wurde geändert (z. B. am PC / SAF).",
+  "dashRecoveryErrorTitle": "Portfolio konnte nicht geöffnet werden",
+  "dashRecoveryErrorSubtitle": "Die Datei ist möglicherweise beschädigt, unvollständig oder unlesbar. Du kannst es erneut versuchen, eine lokale Sicherung wiederherstellen oder das Portfolio wechseln.",
+  "dashRecoveryErrorDetailsLabel": "Fehlerdetails",
+  "dashRecoveryRetryButton": "Erneut versuchen",
+  "dashRecoverySwitchPortfolioButton": "Portfolio wechseln",
+  "dashRecoveryRestoreBackupButton": "Lokale Sicherungen (.bak)",
+  "dashRecoveryNoBackupsAvailable": "Keine lokalen Sicherungen (.bak) für dieses Portfolio verfügbar.",
+  "dashRecoveryOpenSettingsButton": "Einstellungen öffnen",
+  "setCrossFormatWarningTitle": "XML ↔ Protobuf Konvertierung",
+  "setCrossFormatWarningBody": "Beim Wechsel zwischen XML und Protobuf können formatspezifische Portfolio Performance Desktop-Daten ({fields}) nicht übernommen werden. Eine lokale Sicherung (.bak) der Originaldatei wird automatisch erstellt.\n\nUm alle Desktop-Metadaten verlustfrei zu behalten, wähle die Verschlüsselung im selben Format.",
+  "setCrossFormatConvertAnywayButton": "Trotzdem konvertieren",
+  "setFormatConvertErrorSnack": "Formatkonvertierung fehlgeschlagen: {error}"
 }

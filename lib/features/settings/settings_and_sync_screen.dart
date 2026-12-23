@@ -314,10 +314,19 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                               }
                             }
                           }
-                          await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
-                                targetFormat: PortfolioFileFormat.zip,
-                              );
-                          _snack(l10n.setConvertedToZipSnack);
+                          final targetFormat =
+                              activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
+                                  ? PortfolioFileFormat.protobuf
+                                  : PortfolioFileFormat.zip;
+                          try {
+                            await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
+                                  targetFormat: targetFormat,
+                                );
+                            await _loadSnapshots();
+                            _snack(l10n.setConvertedToZipSnack);
+                          } catch (e) {
+                            _snack(l10n.setFormatConvertErrorSnack('$e'));
+                          }
                         },
                         child: Text(l10n.setDecryptToZipButton),
                       ),

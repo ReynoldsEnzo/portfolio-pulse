@@ -15,6 +15,7 @@ import '../alerts/alerts_screen.dart';
 
 part 'widgets/dashboard_dialogs.dart';
 part 'widgets/dashboard_asset_cards.dart';
+part 'widgets/dashboard_recovery_view.dart';
 
 enum _AssetSort { valueDesc, dailyDesc, totalGainDesc, nameAsc }
 
@@ -35,8 +36,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final settings = ref.watch(appSettingsProvider);
     final stmt = ref.watch(statementOfAssetsProvider);
     final perf = ref.watch(performanceReportProvider);
+    final isComputingAnalytics = ref.watch(isComputingAnalyticsProvider);
+    final analyticsError = ref.watch(analyticsErrorProvider);
 
-    if (pState.isLoading || stmt == null || perf == null) {
+    if (pState.isLoading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    if (pState.client == null ||
+        ((stmt == null || perf == null) && !isComputingAnalytics)) {
+      return _DashboardRecoveryView(
+        pState: pState,
+        analyticsError: analyticsError,
+        onShowPortfolioSwitcher: () => _showPortfolioSwitcher(context, pState),
+        onAskPassword: _askPasswordPrompt,
+      );
+    }
+
+    if (stmt == null || perf == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 

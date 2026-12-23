@@ -52,6 +52,39 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
 
   Future<void> _configureEncryption({required bool useProtobuf}) async {
     final l10n = context.l10n;
+    final pState = ref.read(portfolioProvider);
+    final activeEntry = pState.activeEntry;
+    final client = pState.client;
+    if (activeEntry == null || client == null) return;
+
+    final targetFormat = useProtobuf
+        ? PortfolioFileFormat.encryptedProtobuf
+        : PortfolioFileFormat.encryptedXml;
+
+    final lostFields = client.getCrossFormatLossyFields(
+      fromFormat: activeEntry.format,
+      targetFormat: targetFormat,
+    );
+    bool allowLossy = false;
+    if (lostFields.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.setCrossFormatWarningTitle),
+          content: Text(l10n.setCrossFormatWarningBody(lostFields.join(', '))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.setCrossFormatConvertAnywayButton),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      allowLossy = true;
+    }
+
     final pwd = await _askPasswordDialog(
       title: useProtobuf
           ? l10n.setEncryptProtobufDialogTitle
@@ -60,13 +93,17 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
     );
     if (pwd == null || pwd.isEmpty) return;
 
-    await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
-          targetFormat: useProtobuf
-              ? PortfolioFileFormat.encryptedProtobuf
-              : PortfolioFileFormat.encryptedXml,
-          password: pwd,
-        );
-    _snack(l10n.setEncryptedKeystoreSnack);
+    try {
+      await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
+            targetFormat: targetFormat,
+            password: pwd,
+            allowLossyCrossFormatConversion: allowLossy,
+          );
+      await _loadSnapshots();
+      _snack(l10n.setEncryptedKeystoreSnack);
+    } catch (e) {
+      _snack(l10n.setFormatConvertErrorSnack('$e'));
+    }
   }
 
   Future<String?> _askPasswordDialog({
@@ -218,7 +255,15 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
     );
     if (ok == true) {
       try {
-        await ref.read(portfolioProvider.notifier).restoreSnapshot(snap);
+        final notifier = ref.read(portfolioProvider.notifier);
+        try {
+          await notifier.restoreSnapshot(snap);
+        } on IncorrectPortfolioPasswordException {
+          if (!mounted) return;
+          final pwd = await _askPasswordDialog(title: l10n.setEncryptedPortfolioTitle);
+          if (pwd == null || pwd.isEmpty || !mounted) return;
+          await notifier.restoreSnapshot(snap, password: pwd);
+        }
         await _loadSnapshots();
         _snack(l10n.setSnapshotRestoredSnack(label));
       } catch (e) {

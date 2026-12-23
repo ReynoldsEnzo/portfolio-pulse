@@ -2104,4 +2104,53 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get perfIrrChartTitle => 'Évolution du TRI / IRR (%)';
+
+  @override
+  String get dashRecoveryPasswordTitle => 'Mot de passe requis';
+
+  @override
+  String get dashRecoveryPasswordSubtitle =>
+      'Le mot de passe de ce portefeuille chiffré est manquant, invalide ou a été modifié (ex. sur PC / SAF).';
+
+  @override
+  String get dashRecoveryErrorTitle => 'Impossible d\'ouvrir le portefeuille';
+
+  @override
+  String get dashRecoveryErrorSubtitle =>
+      'Le fichier est peut-être corrompu, incomplet ou illisible. Vous pouvez réessayer, restaurer une sauvegarde locale ou changer de portefeuille.';
+
+  @override
+  String get dashRecoveryErrorDetailsLabel => 'Détail de l\'erreur';
+
+  @override
+  String get dashRecoveryRetryButton => 'Réessayer';
+
+  @override
+  String get dashRecoverySwitchPortfolioButton => 'Changer de portefeuille';
+
+  @override
+  String get dashRecoveryRestoreBackupButton => 'Sauvegardes locales (.bak)';
+
+  @override
+  String get dashRecoveryNoBackupsAvailable =>
+      'Aucune sauvegarde locale (.bak) disponible pour ce portefeuille.';
+
+  @override
+  String get dashRecoveryOpenSettingsButton => 'Ouvrir les paramètres';
+
+  @override
+  String get setCrossFormatWarningTitle => 'Conversion XML ↔ Protobuf';
+
+  @override
+  String setCrossFormatWarningBody(String fields) {
+    return 'Changer de format entre XML et Protobuf ne peut pas transférer certains éléments propres à Portfolio Performance PC ($fields). Une sauvegarde (.bak) du fichier original sera créée automatiquement.\n\nPour tout conserver sans perte, choisissez le chiffrement dans le même format.';
+  }
+
+  @override
+  String get setCrossFormatConvertAnywayButton => 'Convertir quand même';
+
+  @override
+  String setFormatConvertErrorSnack(String error) {
+    return 'Échec de la conversion : $error';
+  }
 }

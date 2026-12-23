@@ -2103,4 +2103,53 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get perfIrrChartTitle => 'IZF-Verlauf (%)';
+
+  @override
+  String get dashRecoveryPasswordTitle => 'Passwort erforderlich';
+
+  @override
+  String get dashRecoveryPasswordSubtitle =>
+      'Das Passwort für dieses verschlüsselte Portfolio fehlt, ist ungültig oder wurde geändert (z. B. am PC / SAF).';
+
+  @override
+  String get dashRecoveryErrorTitle => 'Portfolio konnte nicht geöffnet werden';
+
+  @override
+  String get dashRecoveryErrorSubtitle =>
+      'Die Datei ist möglicherweise beschädigt, unvollständig oder unlesbar. Du kannst es erneut versuchen, eine lokale Sicherung wiederherstellen oder das Portfolio wechseln.';
+
+  @override
+  String get dashRecoveryErrorDetailsLabel => 'Fehlerdetails';
+
+  @override
+  String get dashRecoveryRetryButton => 'Erneut versuchen';
+
+  @override
+  String get dashRecoverySwitchPortfolioButton => 'Portfolio wechseln';
+
+  @override
+  String get dashRecoveryRestoreBackupButton => 'Lokale Sicherungen (.bak)';
+
+  @override
+  String get dashRecoveryNoBackupsAvailable =>
+      'Keine lokalen Sicherungen (.bak) für dieses Portfolio verfügbar.';
+
+  @override
+  String get dashRecoveryOpenSettingsButton => 'Einstellungen öffnen';
+
+  @override
+  String get setCrossFormatWarningTitle => 'XML ↔ Protobuf Konvertierung';
+
+  @override
+  String setCrossFormatWarningBody(String fields) {
+    return 'Beim Wechsel zwischen XML und Protobuf können formatspezifische Portfolio Performance Desktop-Daten ($fields) nicht übernommen werden. Eine lokale Sicherung (.bak) der Originaldatei wird automatisch erstellt.\n\nUm alle Desktop-Metadaten verlustfrei zu behalten, wähle die Verschlüsselung im selben Format.';
+  }
+
+  @override
+  String get setCrossFormatConvertAnywayButton => 'Trotzdem konvertieren';
+
+  @override
+  String setFormatConvertErrorSnack(String error) {
+    return 'Formatkonvertierung fehlgeschlagen: $error';
+  }
 }

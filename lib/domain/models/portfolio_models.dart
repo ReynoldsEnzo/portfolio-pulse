@@ -39,8 +39,41 @@ extension PortfolioFileFormatExt on PortfolioFileFormat {
       this == PortfolioFileFormat.encryptedProtobuf;
 }
 
+/// Thrown when converting between XML and Protobuf would discard format-specific
+/// desktop-only metadata unless the caller explicitly confirms the lossy conversion.
+class LossyFormatConversionException implements Exception {
+  final PortfolioFileFormat fromFormat;
+  final PortfolioFileFormat targetFormat;
+  final List<String> lostFields;
+
+  const LossyFormatConversionException({
+    required this.fromFormat,
+    required this.targetFormat,
+    required this.lostFields,
+  });
+
+  @override
+  String toString() =>
+      'Converting ${fromFormat.name} to ${targetFormat.name} would discard '
+      'format-specific desktop metadata: ${lostFields.join(', ')}.';
+}
+
 /// Root document corresponding to `<client>` in Portfolio Performance XML.
 class PortfolioClient {
+  static const List<String> defaultXmlSectionOrder = [
+    'version',
+    'baseCurrency',
+    'securities',
+    'watchlists',
+    'accounts',
+    'portfolios',
+    'plans',
+    'taxonomies',
+    'dashboards',
+    'properties',
+    'settings',
+  ];
+
   int version;
   String baseCurrency;
   final List<Security> securities;
@@ -51,6 +84,10 @@ class PortfolioClient {
   final List<Taxonomy> taxonomies;
   final Map<String, String> properties;
   final Map<String, Map<DateTime, double>> exchangeRates; // "USD/EUR" -> date -> rate
+
+  /// Original root child element order captured from XML decode so re-encoding
+  /// preserves Portfolio Performance Desktop's exact section layout.
+  final List<String> xmlSectionOrder;
 
   /// Preserved raw XML snippets for desktop-only sections (dashboards, settings, etc.)
   /// to guarantee lossless round-trip compatibility with Portfolio Performance Desktop.
@@ -90,6 +127,7 @@ class PortfolioClient {
     List<Taxonomy>? taxonomies,
     Map<String, String>? properties,
     Map<String, Map<DateTime, double>>? exchangeRates,
+    List<String>? xmlSectionOrder,
     Map<String, String>? preservedSections,
     List<Uint8List>? preservedProtobufFields,
   })  : securities = securities ?? [],
@@ -100,8 +138,83 @@ class PortfolioClient {
         taxonomies = taxonomies ?? [],
         properties = properties ?? {},
         exchangeRates = exchangeRates ?? {},
+        xmlSectionOrder = xmlSectionOrder ?? [],
         preservedSections = preservedSections ?? {},
         preservedProtobufFields = preservedProtobufFields ?? [];
+
+  /// Returns format-specific desktop-only metadata categories that cannot be
+  /// represented natively when converting between XML and Protobuf formats.
+  List<String> getCrossFormatLossyFields({
+    required PortfolioFileFormat fromFormat,
+    required PortfolioFileFormat targetFormat,
+  }) {
+    if (fromFormat.isProtobuf == targetFormat.isProtobuf) {
+      return const [];
+    }
+    final lost = <String>[];
+    if (!fromFormat.isProtobuf && targetFormat.isProtobuf) {
+      // XML -> Protobuf: raw XML desktop sections & security/event XML children
+      for (final section in preservedSections.keys) {
+        lost.add('<$section>');
+      }
+      if (securities.any((s) => s.preservedChildrenXml.isNotEmpty)) {
+        lost.add('security XML metadata');
+      }
+      if (securities.any(
+        (s) => s.events.any((e) => e.preservedChildrenXml.isNotEmpty || e.xmlClass != null),
+      )) {
+        lost.add('security event XML metadata');
+      }
+    } else {
+      // Protobuf -> XML: opaque Protobuf desktop fields on client and child models
+      if (preservedProtobufFields.isNotEmpty) {
+        lost.add('Protobuf desktop sections');
+      }
+      final hasEntityProtoFields = securities.any(
+            (s) =>
+                s.preservedProtobufFields.isNotEmpty ||
+                (s.latest?.preservedProtobufFields.isNotEmpty ?? false) ||
+                s.events.any((e) => e.preservedProtobufFields.isNotEmpty),
+          ) ||
+          accounts.any(
+            (a) =>
+                a.preservedProtobufFields.isNotEmpty ||
+                a.transactions.any(
+                  (t) =>
+                      t.preservedProtobufFields.isNotEmpty ||
+                      t.units.any((u) => u.preservedProtobufFields.isNotEmpty),
+                ),
+          ) ||
+          portfolios.any(
+            (p) =>
+                p.preservedProtobufFields.isNotEmpty ||
+                p.transactions.any(
+                  (t) =>
+                      t.preservedProtobufFields.isNotEmpty ||
+                      t.units.any((u) => u.preservedProtobufFields.isNotEmpty),
+                ),
+          ) ||
+          watchlists.any((w) => w.preservedProtobufFields.isNotEmpty) ||
+          plans.any((p) => p.preservedProtobufFields.isNotEmpty) ||
+          taxonomies.any((t) => t.preservedProtobufFields.isNotEmpty || _hasProtoFieldsInCls(t.root));
+      if (hasEntityProtoFields) {
+        lost.add('Protobuf entity metadata');
+      }
+    }
+    return lost;
+  }
+
+  bool hasCrossFormatLossyFields({
+    required PortfolioFileFormat fromFormat,
+    required PortfolioFileFormat targetFormat,
+  }) =>
+      getCrossFormatLossyFields(fromFormat: fromFormat, targetFormat: targetFormat).isNotEmpty;
+
+  static bool _hasProtoFieldsInCls(Classification cls) {
+    if (cls.preservedProtobufFields.isNotEmpty) return true;
+    if (cls.assignments.any((a) => a.preservedProtobufFields.isNotEmpty)) return true;
+    return cls.children.any(_hasProtoFieldsInCls);
+  }
 
   Security? findSecurityByUuid(String? uuid) {
     if (uuid == null) return null;
@@ -229,6 +342,8 @@ class SecurityEvent {
   final DateTime date;
   final String? details;
   final String? source;
+  final String? xmlClass;
+  final List<String> preservedChildrenXml;
   final List<Uint8List> preservedProtobufFields;
 
   SecurityEvent({
@@ -236,8 +351,11 @@ class SecurityEvent {
     required this.date,
     this.details,
     this.source,
+    this.xmlClass,
+    List<String>? preservedChildrenXml,
     List<Uint8List>? preservedProtobufFields,
-  }) : preservedProtobufFields = preservedProtobufFields ?? [];
+  })  : preservedChildrenXml = preservedChildrenXml ?? [],
+        preservedProtobufFields = preservedProtobufFields ?? [];
 
   /// Parses split ratio string such as `"10:1"` -> `10.0` (newShares / oldShares).
   double? get splitRatio {

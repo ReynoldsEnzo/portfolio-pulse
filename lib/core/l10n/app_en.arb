@@ -593,5 +593,19 @@
   "dataUpdateVerifyingSha": "Verifying SHA-256 integrity...",
   "dataUpdateLaunchingInstaller": "Launching Android installer...",
   "dashChartModeIrr": "IRR %",
-  "perfIrrChartTitle": "IRR Evolution (%)"
+  "perfIrrChartTitle": "IRR Evolution (%)",
+  "dashRecoveryPasswordTitle": "Password Required",
+  "dashRecoveryPasswordSubtitle": "The password for this encrypted portfolio is missing, invalid, or was changed (e.g., on Desktop / SAF).",
+  "dashRecoveryErrorTitle": "Unable to Open Portfolio",
+  "dashRecoveryErrorSubtitle": "The file may be corrupted, incomplete, or unreadable. You can retry, restore a local backup snapshot, or switch portfolios.",
+  "dashRecoveryErrorDetailsLabel": "Error details",
+  "dashRecoveryRetryButton": "Retry",
+  "dashRecoverySwitchPortfolioButton": "Switch Portfolio",
+  "dashRecoveryRestoreBackupButton": "Local backups (.bak)",
+  "dashRecoveryNoBackupsAvailable": "No local backup snapshots (.bak) available for this portfolio.",
+  "dashRecoveryOpenSettingsButton": "Open Settings",
+  "setCrossFormatWarningTitle": "XML ↔ Protobuf Conversion",
+  "setCrossFormatWarningBody": "Converting between XML and Protobuf cannot preserve format-specific Portfolio Performance Desktop data ({fields}). A local backup (.bak) of the original file will be created automatically.\n\nTo keep all desktop metadata losslessly, encrypt using the same format family.",
+  "setCrossFormatConvertAnywayButton": "Convert Anyway",
+  "setFormatConvertErrorSnack": "Format conversion failed: {error}"
 }

@@ -78,7 +78,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                       ),
                       onTap: () {
                         Navigator.pop(ctx);
-                        if (!isActive) {
+                        if (!isActive || pState.client == null) {
                           ref.read(portfolioProvider.notifier).switchPortfolio(entry);
                         }
                       },

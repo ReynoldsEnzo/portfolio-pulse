@@ -85,6 +85,18 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       _securityUuid = ex.security?.uuid ?? _securityUuid;
       _portfolioUuid = ex.portfolio?.uuid ?? _portfolioUuid;
       _accountUuid = ex.account?.uuid ?? _accountUuid;
+      final existingTargetUuid =
+          ex.accountTx?.crossEntry?.type == CrossEntryType.accountTransfer
+              ? ex.accountTx?.crossEntry?.accountToUuid
+              : null;
+      if (existingTargetUuid != null &&
+          client != null &&
+          client.accounts.any((a) => a.uuid == existingTargetUuid)) {
+        _targetAccountUuid = existingTargetUuid;
+      } else if (_targetAccountUuid == _accountUuid && client != null) {
+        _targetAccountUuid =
+            client.accounts.where((a) => a.uuid != _accountUuid).firstOrNull?.uuid;
+      }
       _amountCtrl.text = ex.amountNative.toStringAsFixed(2);
       _feesCtrl.text = ex.fees.toStringAsFixed(2);
       _taxesCtrl.text = ex.taxes.toStringAsFixed(2);
@@ -387,7 +399,17 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     .map((a) =>
                         DropdownMenuItem(value: a.uuid, child: Text('${a.name} (${a.currencyCode})')))
                     .toList(),
-                onChanged: (v) => setState(() => _accountUuid = v),
+                onChanged: (v) => setState(() {
+                  final prevSource = _accountUuid;
+                  _accountUuid = v;
+                  if (_targetAccountUuid == v) {
+                    _targetAccountUuid = (prevSource != null &&
+                            prevSource != v &&
+                            client.accounts.any((a) => a.uuid == prevSource))
+                        ? prevSource
+                        : client.accounts.where((a) => a.uuid != v).firstOrNull?.uuid;
+                  }
+                }),
                 validator: (v) => v == null ? l10n.txSelectAccountError : null,
               ),
               const SizedBox(height: 14),
@@ -396,7 +418,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Transfer Destination Account
             if (_mode == TransactionEditorMode.accountTransfer) ...[
               DropdownButtonFormField<String>(
-                initialValue: client.accounts.any((a) => a.uuid == _targetAccountUuid)
+                key: ValueKey('target_${_accountUuid ?? ''}_${_targetAccountUuid ?? ''}'),
+                initialValue: client.accounts
+                        .any((a) => a.uuid == _targetAccountUuid && a.uuid != _accountUuid)
                     ? _targetAccountUuid
                     : null,
                 decoration: InputDecoration(labelText: l10n.txTargetAccountLabel),
