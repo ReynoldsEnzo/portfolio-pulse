@@ -191,6 +191,7 @@ extension _DashboardDialogs on _DashboardScreenState {
     PortfolioClient client,
     InvestmentPlan plan,
   ) async {
+    if (_isExecutingQuickDca) return;
     final sec = client.findSecurityByUuid(plan.securityUuid);
     if (sec == null) return;
     final result = await showDialog<({double amount, double? price, double fees})>(
@@ -201,17 +202,28 @@ extension _DashboardDialogs on _DashboardScreenState {
         security: sec,
       ),
     );
-    if (result == null || !mounted) return;
-    await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(
-          plan,
-          customAmount: result.amount,
-          customUnitPrice: result.price,
-          customFees: result.fees,
+    if (result == null || !mounted || _isExecutingQuickDca) return;
+    _isExecutingQuickDca = true;
+    try {
+      await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(
+            plan,
+            customAmount: result.amount,
+            customUnitPrice: result.price,
+            customFees: result.fees,
+          );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.dashDcaSavedSnack(plan.name))),
         );
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.dashDcaSavedSnack(plan.name))),
-      );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      _isExecutingQuickDca = false;
     }
   }
 

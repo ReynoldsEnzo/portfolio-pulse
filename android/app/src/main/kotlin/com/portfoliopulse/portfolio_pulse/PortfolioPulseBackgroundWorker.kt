@@ -91,6 +91,105 @@ class PortfolioPulseBackgroundWorker(
             return sDiv / yDiv
         }
 
+        /**
+         * Steps forward from [startDateIso] in multiples of [intervalMonths] and returns today's
+         * ISO date string if a scheduled occurrence falls on [today], else null.
+         */
+        internal fun computeDueDcaDateOnOrBeforeToday(
+            startDateIso: String,
+            intervalMonths: Int,
+            today: Calendar
+        ): String? {
+            if (startDateIso.length < 10) return null
+            val stepMonths = intervalMonths.coerceAtLeast(1)
+            val parts = startDateIso.substring(0, 10).split("-")
+            if (parts.size != 3) return null
+            val sy = parts[0].toIntOrNull() ?: return null
+            val sm = (parts[1].toIntOrNull() ?: return null) - 1
+            if (sm !in 0..11) return null
+            val rawDay = parts[2].toIntOrNull() ?: return null
+            if (rawDay !in 1..31) return null
+            val sd = rawDay.coerceIn(1, 28)
+
+            val candidate = Calendar.getInstance(today.timeZone).apply {
+                set(sy, sm, sd, 0, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val normalizedToday = (today.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (candidate.after(normalizedToday)) return null
+
+            val ty = normalizedToday.get(Calendar.YEAR)
+            val tm = normalizedToday.get(Calendar.MONTH)
+            val monthsDiff = (ty - sy) * 12 + (tm - sm)
+            val steps = (monthsDiff / stepMonths) * stepMonths
+            candidate.add(Calendar.MONTH, steps)
+            while (candidate.before(normalizedToday)) {
+                candidate.add(Calendar.MONTH, stepMonths)
+            }
+            return if (formatIsoDate(candidate) == formatIsoDate(normalizedToday)) {
+                formatIsoDate(normalizedToday)
+            } else {
+                null
+            }
+        }
+
+        internal fun formatIsoDate(cal: Calendar): String = String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+
+        internal fun shouldTriggerAlert(
+            price: Double?,
+            targetPrice: Double,
+            triggerAbove: Boolean
+        ): Boolean {
+            if (price == null || price.isNaN() || price <= 0.0 || targetPrice <= 0.0) return false
+            return if (triggerAbove) price >= targetPrice else price <= targetPrice
+        }
+
+        internal fun parseYahooPriceJson(body: String, securityCurrency: String): Double? {
+            return try {
+                val json = JSONObject(body)
+                val results = json.optJSONObject("chart")?.optJSONArray("result") ?: return null
+                if (results.length() == 0) return null
+                val meta = results.optJSONObject(0)?.optJSONObject("meta") ?: return null
+                val yahooCurrency = meta.optString("currency", "").ifEmpty { null }
+                val scale = resolveYahooCurrencyScale(yahooCurrency, securityCurrency) ?: return null
+                val price = meta.optDouble("regularMarketPrice", Double.NaN)
+                if (price.isNaN() || price <= 0.0) null else price * scale
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        internal fun parseCoinGeckoBatchJson(
+            body: String,
+            coinIds: List<String>,
+            vsCurrency: String
+        ): Map<String, Double> {
+            if (coinIds.isEmpty()) return emptyMap()
+            return try {
+                val json = JSONObject(body)
+                val out = mutableMapOf<String, Double>()
+                for (coinId in coinIds) {
+                    val coinObj = json.optJSONObject(coinId) ?: continue
+                    val p = coinObj.optDouble(vsCurrency, Double.NaN)
+                    if (!p.isNaN() && p > 0.0) out[coinId] = p
+                }
+                out
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+
         fun scheduleOrCancel(
             context: Context,
             alertsJson: String,
@@ -248,30 +347,28 @@ class PortfolioPulseBackgroundWorker(
                     }
                 }
 
-                if (price != null && price > 0.0) {
-                    val hit = if (triggerAbove) price >= targetPrice else price <= targetPrice
-                    if (hit) {
-                        val op = if (triggerAbove) "≥" else "≤"
-                        val (title, body) = when (lang) {
-                            "en" -> "Price Alert: $name" to String.format(
-                                Locale.US,
-                                "Price %.2f %s (%s %.2f %s)",
-                                price, currency, op, targetPrice, currency
-                            )
-                            "de" -> "Kursalarm: $name" to String.format(
-                                Locale.GERMANY,
-                                "Kurs %.2f %s (%s %.2f %s)",
-                                price, currency, op, targetPrice, currency
-                            )
-                            else -> "Alerte cours : $name" to String.format(
-                                Locale.FRANCE,
-                                "Cours %.2f %s (%s %.2f %s)",
-                                price, currency, op, targetPrice, currency
-                            )
-                        }
-                        postNotification(id = 2500 + (idx % 500), title = title, body = body)
-                        prefs.edit().putLong("notified_alert_$id", nowMs).apply()
+                if (shouldTriggerAlert(price, targetPrice, triggerAbove)) {
+                    val actualPrice = price!!
+                    val op = if (triggerAbove) "≥" else "≤"
+                    val (title, body) = when (lang) {
+                        "en" -> "Price Alert: $name" to String.format(
+                            Locale.US,
+                            "Price %.2f %s (%s %.2f %s)",
+                            actualPrice, currency, op, targetPrice, currency
+                        )
+                        "de" -> "Kursalarm: $name" to String.format(
+                            Locale.GERMANY,
+                            "Kurs %.2f %s (%s %.2f %s)",
+                            actualPrice, currency, op, targetPrice, currency
+                        )
+                        else -> "Alerte cours : $name" to String.format(
+                            Locale.FRANCE,
+                            "Cours %.2f %s (%s %.2f %s)",
+                            actualPrice, currency, op, targetPrice, currency
+                        )
                     }
+                    postNotification(id = 2500 + (idx % 500), title = title, body = body)
+                    prefs.edit().putLong("notified_alert_$id", nowMs).apply()
                 }
             }
         } catch (_: IOException) {
@@ -282,50 +379,6 @@ class PortfolioPulseBackgroundWorker(
 
         return if (hadTransientNetworkError) Result.retry() else Result.success()
     }
-
-    /**
-     * Steps forward from [startDateIso] in multiples of [intervalMonths] and returns today's
-     * ISO date string if a scheduled occurrence falls on [today], else null.
-     */
-    private fun computeDueDcaDateOnOrBeforeToday(
-        startDateIso: String,
-        intervalMonths: Int,
-        today: Calendar
-    ): String? {
-        val parts = startDateIso.substring(0, 10).split("-")
-        if (parts.size != 3) return null
-        val sy = parts[0].toIntOrNull() ?: return null
-        val sm = (parts[1].toIntOrNull() ?: return null) - 1
-        val sd = (parts[2].toIntOrNull() ?: return null).coerceIn(1, 28)
-
-        val candidate = Calendar.getInstance().apply {
-            set(sy, sm, sd, 0, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        if (candidate.after(today)) return null
-
-        val ty = today.get(Calendar.YEAR)
-        val tm = today.get(Calendar.MONTH)
-        val monthsDiff = (ty - sy) * 12 + (tm - sm)
-        val steps = (monthsDiff / intervalMonths) * intervalMonths
-        candidate.add(Calendar.MONTH, steps)
-        while (candidate.before(today)) {
-            candidate.add(Calendar.MONTH, intervalMonths)
-        }
-        return if (formatIsoDate(candidate) == formatIsoDate(today)) {
-            formatIsoDate(today)
-        } else {
-            null
-        }
-    }
-
-    private fun formatIsoDate(cal: Calendar): String = String.format(
-        Locale.US,
-        "%04d-%02d-%02d",
-        cal.get(Calendar.YEAR),
-        cal.get(Calendar.MONTH) + 1,
-        cal.get(Calendar.DAY_OF_MONTH)
-    )
 
     @Throws(IOException::class)
     private fun fetchYahooPrice(ticker: String, securityCurrency: String): Double? {
@@ -345,15 +398,7 @@ class PortfolioPulseBackgroundWorker(
             }
             if (code != 200) return null
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val meta = json.getJSONObject("chart")
-                .getJSONArray("result")
-                .getJSONObject(0)
-                .getJSONObject("meta")
-            val yahooCurrency = meta.optString("currency", "").ifEmpty { null }
-            val scale = resolveYahooCurrencyScale(yahooCurrency, securityCurrency) ?: return null
-            val price = meta.optDouble("regularMarketPrice", Double.NaN)
-            if (price.isNaN() || price <= 0.0) null else price * scale
+            parseYahooPriceJson(body, securityCurrency)
         } finally {
             conn.disconnect()
         }
@@ -378,14 +423,7 @@ class PortfolioPulseBackgroundWorker(
             }
             if (code != 200) return emptyMap()
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val out = mutableMapOf<String, Double>()
-            for (coinId in coinIds) {
-                val coinObj = json.optJSONObject(coinId) ?: continue
-                val p = coinObj.optDouble(vsCurrency, Double.NaN)
-                if (!p.isNaN() && p > 0.0) out[coinId] = p
-            }
-            out
+            parseCoinGeckoBatchJson(body, coinIds, vsCurrency)
         } finally {
             conn.disconnect()
         }

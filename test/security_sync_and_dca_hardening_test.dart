@@ -65,10 +65,12 @@ class _FakeBiometricService extends BiometricLockService {
 class _FakeDriveApiSession implements DriveApiSession {
   final DriveFileSummary metadata;
   final Future<DriveFileSummary> Function(String fileId, Uint8List bytes)? onUpdate;
+  final Future<(DriveFileSummary, Uint8List)> Function(String fileId)? onDownload;
 
   _FakeDriveApiSession({
     required this.metadata,
     this.onUpdate,
+    this.onDownload,
   });
 
   @override
@@ -80,6 +82,7 @@ class _FakeDriveApiSession implements DriveApiSession {
 
   @override
   Future<(DriveFileSummary, Uint8List)> downloadFile(String fileId, {int? maxBytes}) async {
+    if (onDownload != null) return onDownload!(fileId);
     return (metadata, Uint8List(0));
   }
 
@@ -312,6 +315,269 @@ void main() {
       expect(ctrl.testState.activeEntry?.hasUnsyncedChanges, isTrue);
       final persisted = (await repo.listEntries()).firstWhere((e) => e.id == entryA.id);
       expect(persisted.hasUnsyncedChanges, isTrue);
+    });
+
+    test('Non-persisted refreshLiveQuotes during Drive sync does not trigger false conflict or keep hasUnsyncedChanges true', () async {
+      SharedPreferences.setMockInitialValues({'app_persist_quotes_to_file': false});
+      final tempDir = await Directory.systemTemp.createTemp('pp_quote_sync_race_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final repo = PortfolioStorageRepository(baseDirOverride: tempDir);
+      final vault = _InMemoryVaultService();
+
+      final clientA = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      final bytesA = PortfolioXmlCodec.encodeBytes(clientA, format: PortfolioFileFormat.zip);
+      final localMd5A = md5.convert(bytesA).toString();
+      final (entryA, _) = await repo.importBytes(
+        displayName: 'Portfolio A',
+        bytes: bytesA,
+        driveFileId: 'drive-a',
+        driveMd5: 'old-md5-a',
+      );
+
+      final fakeQuotes = _FakeLiveQuoteService();
+
+      // Part 1: Upload while non-persisted refreshLiveQuotes bumps revision
+      await repo.updateEntryMetadata(entryA.id, (c) => c.copyWith(hasUnsyncedChanges: true));
+      final uploadStarted = Completer<void>();
+      final finishUpload = Completer<DriveFileSummary>();
+      final driveUpload = GoogleDriveSyncService(
+        transport: _FakeDriveTransport(
+          () => _FakeDriveApiSession(
+            metadata: DriveFileSummary(
+              id: 'drive-a',
+              name: 'Portfolio A.portfolio',
+              md5Checksum: 'old-md5-a',
+            ),
+            onUpdate: (_, _) {
+              uploadStarted.complete();
+              return finishUpload.future;
+            },
+          ),
+        ),
+      );
+      final ctrlUpload = PortfolioController(
+        repo,
+        fakeQuotes,
+        driveUpload,
+        vault: vault,
+        autoInit: false,
+      );
+      await ctrlUpload.switchPortfolio(entryA);
+
+      final uploadFuture = ctrlUpload.syncWithGoogleDrive();
+      await uploadStarted.future;
+      final revBeforeQuotes = ctrlUpload.testState.revision;
+      await ctrlUpload.refreshLiveQuotes();
+      expect(ctrlUpload.testState.revision, greaterThan(revBeforeQuotes));
+
+      finishUpload.complete(
+        DriveFileSummary(
+          id: 'drive-a',
+          name: 'Portfolio A.portfolio',
+          md5Checksum: localMd5A,
+          modifiedTime: DateTime.utc(2026, 6, 16),
+        ),
+      );
+      final uploadRes = await uploadFuture;
+      expect(uploadRes.status, SyncStatus.uploaded);
+      expect(ctrlUpload.testState.activeEntry?.hasUnsyncedChanges, isFalse);
+
+      // Part 2: Download while non-persisted refreshLiveQuotes bumps revision -> must NOT conflict!
+      final remoteClient = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      remoteClient.securities.first.name = 'REMOTE_UPDATED_ETF';
+      final remoteBytes = PortfolioXmlCodec.encodeBytes(remoteClient, format: PortfolioFileFormat.zip);
+      final remoteMd5 = md5.convert(remoteBytes).toString();
+      final downloadStarted = Completer<void>();
+      final finishDownload = Completer<(DriveFileSummary, Uint8List)>();
+      final driveDownload = GoogleDriveSyncService(
+        transport: _FakeDriveTransport(
+          () => _FakeDriveApiSession(
+            metadata: DriveFileSummary(
+              id: 'drive-a',
+              name: 'Portfolio A.portfolio',
+              md5Checksum: remoteMd5,
+              modifiedTime: DateTime.utc(2026, 6, 17),
+            ),
+            onDownload: (_) {
+              downloadStarted.complete();
+              return finishDownload.future;
+            },
+          ),
+        ),
+      );
+      final ctrlDownload = PortfolioController(
+        repo,
+        fakeQuotes,
+        driveDownload,
+        vault: vault,
+        autoInit: false,
+      );
+      final latestEntryA = (await repo.listEntries()).firstWhere((e) => e.id == entryA.id);
+      await ctrlDownload.switchPortfolio(latestEntryA);
+
+      final downloadFuture = ctrlDownload.syncWithGoogleDrive();
+      await downloadStarted.future;
+      await ctrlDownload.refreshLiveQuotes();
+
+      finishDownload.complete((
+        DriveFileSummary(
+          id: 'drive-a',
+          name: 'Portfolio A.portfolio',
+          md5Checksum: remoteMd5,
+          modifiedTime: DateTime.utc(2026, 6, 17),
+        ),
+        remoteBytes,
+      ));
+      final downloadRes = await downloadFuture;
+      expect(downloadRes.status, SyncStatus.downloaded);
+      expect(ctrlDownload.testState.client?.securities.first.name, 'REMOTE_UPDATED_ETF');
+      expect(ctrlDownload.testState.activeEntry?.hasUnsyncedChanges, isFalse);
+    });
+
+    test('updateActiveEntryWebDav with pre-upload snapshot detects mid-upload edits and isolates portfolio switches', () async {
+      SharedPreferences.setMockInitialValues({'app_persist_quotes_to_file': false});
+      final tempDir = await Directory.systemTemp.createTemp('pp_webdav_snapshot_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final repo = PortfolioStorageRepository(baseDirOverride: tempDir);
+      final vault = _InMemoryVaultService();
+
+      final clientA = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      final bytesA = PortfolioXmlCodec.encodeBytes(clientA, format: PortfolioFileFormat.zip);
+      final (entryA, _) = await repo.importBytes(displayName: 'WebDAV A', bytes: bytesA);
+
+      final clientB = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      final bytesB = PortfolioXmlCodec.encodeBytes(clientB, format: PortfolioFileFormat.zip);
+      final (entryB, _) = await repo.importBytes(displayName: 'WebDAV B', bytes: bytesB);
+
+      final ctrl = PortfolioController(
+        repo,
+        _FakeLiveQuoteService(),
+        GoogleDriveSyncService(),
+        vault: vault,
+        autoInit: false,
+      );
+      await ctrl.switchPortfolio(entryA);
+
+      // 1. Mid-upload local edit preserves hasUnsyncedChanges == true
+      final snap1 = ctrl.captureSyncSnapshot()!;
+      await ctrl.saveAccount(Account(name: 'Mid-Upload Edit', currencyCode: 'EUR'));
+      await ctrl.updateActiveEntryWebDav(
+        href: '/remote/a.portfolio',
+        etag: 'etag-1',
+        entryId: snap1.entryId,
+        startEpoch: snap1.epoch,
+        startMutationSeq: snap1.mutationSeq,
+      );
+      expect(ctrl.testState.activeEntry?.webdavEtag, 'etag-1');
+      expect(ctrl.testState.activeEntry?.hasUnsyncedChanges, isTrue);
+
+      // 2. Mid-upload non-persisted quote refresh does NOT prevent clearing hasUnsyncedChanges
+      final snap2 = ctrl.captureSyncSnapshot()!;
+      await ctrl.refreshLiveQuotes();
+      await ctrl.updateActiveEntryWebDav(
+        href: '/remote/a.portfolio',
+        etag: 'etag-2',
+        entryId: snap2.entryId,
+        startEpoch: snap2.epoch,
+        startMutationSeq: snap2.mutationSeq,
+      );
+      expect(ctrl.testState.activeEntry?.webdavEtag, 'etag-2');
+      expect(ctrl.testState.activeEntry?.hasUnsyncedChanges, isFalse);
+
+      // 3. Mid-upload switch A -> B stamps ONLY A and never corrupts B
+      final snap3 = ctrl.captureSyncSnapshot()!;
+      await ctrl.switchPortfolio(entryB);
+      await ctrl.updateActiveEntryWebDav(
+        href: '/remote/a.portfolio',
+        etag: 'etag-3',
+        entryId: snap3.entryId,
+        startEpoch: snap3.epoch,
+        startMutationSeq: snap3.mutationSeq,
+      );
+      expect(ctrl.testState.activeEntry?.id, entryB.id);
+      expect(ctrl.testState.activeEntry?.webdavEtag, isNull);
+      final persistedA = (await repo.listEntries()).firstWhere((e) => e.id == entryA.id);
+      expect(persistedA.webdavEtag, 'etag-3');
+    });
+
+    test('deletePortfolioFile does not force-switch user away if they manually switched to Portfolio C while deleting Portfolio A', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('pp_delete_switch_race_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final safWriteStarted = Completer<void>();
+      final allowSafWriteFinish = Completer<void>();
+
+      final clientA = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      clientA.securities.first.name = 'PORT_A';
+      final bytesA = PortfolioXmlCodec.encodeBytes(clientA, format: PortfolioFileFormat.zip);
+
+      final repo = PortfolioStorageRepository(
+        baseDirOverride: tempDir,
+        safReaderOverride: (_) async => bytesA,
+        safWriterOverride: (_, _) async {
+          if (!safWriteStarted.isCompleted) safWriteStarted.complete();
+          await allowSafWriteFinish.future;
+          return true;
+        },
+      );
+      final vault = _InMemoryVaultService();
+
+      final (entryA, _) = await repo.importBytes(
+        displayName: 'Portfolio A',
+        bytes: bytesA,
+        safUri: 'content://test/a.portfolio',
+      );
+      final clientB = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      clientB.securities.first.name = 'PORT_B';
+      final (entryB, _) = await repo.importBytes(
+        displayName: 'Portfolio B',
+        bytes: PortfolioXmlCodec.encodeBytes(clientB, format: PortfolioFileFormat.zip),
+      );
+      final clientC = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
+      clientC.securities.first.name = 'PORT_C';
+      final (entryC, _) = await repo.importBytes(
+        displayName: 'Portfolio C',
+        bytes: PortfolioXmlCodec.encodeBytes(clientC, format: PortfolioFileFormat.zip),
+      );
+
+      final ctrl = PortfolioController(
+        repo,
+        LiveQuoteService(),
+        GoogleDriveSyncService(),
+        vault: vault,
+        autoInit: false,
+      );
+      await ctrl.switchPortfolio(entryA);
+
+      // Start an in-flight SAF save on A so deleteEntry(A) waits on the write queue.
+      final pendingSave = ctrl.saveAccount(Account(name: 'Trigger Queue', currencyCode: 'EUR'));
+      await safWriteStarted.future;
+
+      // Start deleting active Portfolio A while the write queue is busy.
+      final deleteFuture = ctrl.deletePortfolioFile(entryA);
+
+      // User manually switches to Portfolio C before A finishes deleting!
+      await ctrl.switchPortfolio(entryC);
+      expect(ctrl.testState.activeEntry?.id, entryC.id);
+
+      // Let A's queued write & deletion complete.
+      allowSafWriteFinish.complete();
+      await pendingSave.catchError((_) {});
+      await deleteFuture;
+
+      // User MUST still be on Portfolio C (NOT force-switched to Portfolio B)!
+      expect(ctrl.testState.activeEntry?.id, entryC.id);
+      expect(ctrl.testState.client?.securities.first.name, 'PORT_C');
+      expect(ctrl.testState.entries.map((e) => e.id).toSet(), {entryB.id, entryC.id});
     });
   });
 
@@ -675,6 +941,20 @@ void main() {
 extension on AppSettingsNotifier {
   // ignore: invalid_use_of_protected_member
   bool get debugDiscreetMode => state.discreetMode;
+}
+
+class _FakeLiveQuoteService extends LiveQuoteService {
+  @override
+  Future<QuoteUpdateSummary> updateAllQuotes(PortfolioClient client) async {
+    return QuoteUpdateSummary(
+      updatedSecurities: 1,
+      updatedFxPairs: 0,
+      errors: const [],
+      updatedSecurityUuids: client.securities.isNotEmpty
+          ? {client.securities.first.uuid}
+          : const {},
+    );
+  }
 }
 
 class _InitSpyChild extends StatefulWidget {

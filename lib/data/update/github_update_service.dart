@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -41,7 +42,7 @@ class GitHubReleaseInfo {
 class GitHubUpdateService {
   /// Fallback version (used on non-Android platforms or tests); on Android,
   /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
-  static const String currentVersion = '1.10.5';
+  static const String currentVersion = '1.10.6';
   static const String repoOwner = String.fromEnvironment(
     'GITHUB_REPO_OWNER',
     defaultValue: 'ReynoldsEnzo',
@@ -52,6 +53,8 @@ class GitHubUpdateService {
   );
   static const String apkSubdirName = 'apk_updates';
   static const int maxApkBytes = 250 * 1024 * 1024; // 250 MB safety cap
+  static const int maxMetadataBytes = 5 * 1024 * 1024; // 5 MB JSON / SHA256SUMS cap
+  static const int maxRedirects = 5;
   static const Duration streamChunkTimeout = Duration(seconds: 30);
   static const Duration totalDownloadTimeout = Duration(minutes: 5);
 
@@ -73,6 +76,80 @@ class GitHubUpdateService {
         _totalDownloadTimeout = totalDownloadTimeout ?? GitHubUpdateService.totalDownloadTimeout;
 
   void close() => _http.close();
+
+  static bool _isRedirectStatus(int code) =>
+      code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+
+  /// Sends an HTTPS GET request while manually validating every redirect hop so an
+  /// HTTPS -> HTTP downgrade redirect is strictly blocked before connecting.
+  Future<http.StreamedResponse> _sendHttpsGetFollowingRedirects(
+    Uri initialUri, {
+    Map<String, String>? headers,
+    Duration requestTimeout = const Duration(seconds: 30),
+  }) async {
+    Uri currentUri = initialUri;
+    for (int hop = 0; hop <= maxRedirects; hop++) {
+      if (currentUri.scheme.toLowerCase() != 'https') {
+        throw const FormatException(
+          'Sécurité : redirection vers une URL non HTTPS refusée.',
+        );
+      }
+      final req = http.Request('GET', currentUri)..followRedirects = false;
+      if (headers != null && headers.isNotEmpty) {
+        req.headers.addAll(headers);
+      }
+      final streamed = await _http.send(req).timeout(requestTimeout);
+      if (!_isRedirectStatus(streamed.statusCode)) {
+        return streamed;
+      }
+
+      try {
+        await streamed.stream.drain<void>().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+
+      final location = streamed.headers['location']?.trim();
+      if (location == null || location.isEmpty) {
+        throw const FormatException(
+          'Sécurité : redirection HTTP sans en-tête Location valide.',
+        );
+      }
+      if (hop == maxRedirects) {
+        throw const FormatException(
+          'Sécurité : trop de redirections lors du téléchargement de la mise à jour.',
+        );
+      }
+      final nextUri = currentUri.resolve(location);
+      if (nextUri.scheme.toLowerCase() != 'https') {
+        throw const FormatException(
+          'Sécurité : redirection vers une URL non HTTPS refusée.',
+        );
+      }
+      currentUri = nextUri;
+    }
+    throw const FormatException(
+      'Sécurité : trop de redirections lors du téléchargement de la mise à jour.',
+    );
+  }
+
+  Future<String> _readBoundedText(
+    http.StreamedResponse streamed, {
+    int maxBytes = maxMetadataBytes,
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    final deadline = DateTime.now().add(_totalDownloadTimeout);
+    int received = 0;
+    await for (final chunk in streamed.stream.timeout(_streamChunkTimeout)) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException('Téléchargement expiré.', _totalDownloadTimeout);
+      }
+      received += chunk.length;
+      if (received > maxBytes) {
+        throw const FormatException('Réponse GitHub trop volumineuse.');
+      }
+      builder.add(chunk);
+    }
+    return utf8.decode(builder.toBytes(), allowMalformed: true);
+  }
 
   /// Sanitizes a release version tag so it can never inject path separators or `..`.
   static String sanitizeVersionForFilename(String version) {
@@ -149,16 +226,24 @@ class GitHubUpdateService {
     final uri = Uri.parse(
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest',
     );
-    final res = await _http.get(uri, headers: {
-      'Accept': 'application/vnd.github+json',
-      'User-Agent': 'PortfolioPulse/$installedVersion',
-    }).timeout(const Duration(seconds: 15));
+    final streamed = await _sendHttpsGetFollowingRedirects(
+      uri,
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'PortfolioPulse/$installedVersion',
+      },
+      requestTimeout: const Duration(seconds: 15),
+    );
 
-    if (res.statusCode != 200) {
-      throw Exception('Impossible de contacter GitHub (HTTP ${res.statusCode})');
+    if (streamed.statusCode != 200) {
+      try {
+        await streamed.stream.drain<void>().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      throw Exception('Impossible de contacter GitHub (HTTP ${streamed.statusCode})');
     }
 
-    final json = jsonDecode(res.body) as Map<String, dynamic>;
+    final body = await _readBoundedText(streamed);
+    final json = jsonDecode(body) as Map<String, dynamic>;
     final tag = (json['tag_name'] as String? ?? '').trim();
     final version = tag.replaceFirst(RegExp(r'^[vV]'), '');
     final assets = (json['assets'] as List<dynamic>? ?? const [])
@@ -214,15 +299,20 @@ class GitHubUpdateService {
 
     final l10n = currentAppL10n;
     onProgress(0.02, l10n.dataUpdateFetchingSha);
-    final sumRes = await _http
-        .get(Uri.parse(sumsUrl))
-        .timeout(const Duration(seconds: 15));
-    if (sumRes.statusCode != 200) {
+    final sumStreamed = await _sendHttpsGetFollowingRedirects(
+      Uri.parse(sumsUrl),
+      requestTimeout: const Duration(seconds: 15),
+    );
+    if (sumStreamed.statusCode != 200) {
+      try {
+        await sumStreamed.stream.drain<void>().timeout(const Duration(seconds: 5));
+      } catch (_) {}
       throw Exception(
-        'Sécurité : impossible de récupérer SHA256SUMS.txt (HTTP ${sumRes.statusCode}). Installation refusée.',
+        'Sécurité : impossible de récupérer SHA256SUMS.txt (HTTP ${sumStreamed.statusCode}). Installation refusée.',
       );
     }
-    final sums = parseSha256Sums(sumRes.body);
+    final sumsBody = await _readBoundedText(sumStreamed, maxBytes: 1024 * 1024);
+    final sums = parseSha256Sums(sumsBody);
     final expectedSha256 = sums[apkName];
     if (expectedSha256 == null || expectedSha256.length != 64) {
       throw Exception(
@@ -232,9 +322,14 @@ class GitHubUpdateService {
 
     // 2. Stream APK download directly to disk while computing SHA-256 in O(1) RAM
     onProgress(0.05, l10n.dataUpdateDownloadingFile(apkName));
-    final req = http.Request('GET', Uri.parse(apkUrl));
-    final streamed = await _http.send(req).timeout(const Duration(seconds: 30));
+    final streamed = await _sendHttpsGetFollowingRedirects(
+      Uri.parse(apkUrl),
+      requestTimeout: const Duration(seconds: 30),
+    );
     if (streamed.statusCode != 200) {
+      try {
+        await streamed.stream.drain<void>().timeout(const Duration(seconds: 5));
+      } catch (_) {}
       throw Exception('Échec téléchargement APK (HTTP ${streamed.statusCode})');
     }
 

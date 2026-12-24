@@ -15,7 +15,9 @@ import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
 import 'package:portfolio_pulse/domain/parser/broker_pdf_importer.dart';
 import 'package:portfolio_pulse/domain/parser/demo_portfolio_generator.dart';
+import 'package:portfolio_pulse/features/accounts/accounts_and_plans_screen.dart';
 import 'package:portfolio_pulse/features/alerts/alerts_screen.dart';
+import 'package:portfolio_pulse/features/dashboard/dashboard_screen.dart';
 import 'package:portfolio_pulse/features/performance/performance_screen.dart';
 import 'package:portfolio_pulse/features/securities/security_detail_screen.dart';
 import 'package:portfolio_pulse/features/transactions/transaction_editor_screen.dart';
@@ -236,10 +238,11 @@ void main() {
       (WidgetTester tester) async {
     final existingSec = Security(name: 'Existing ETF', currencyCode: 'EUR');
     existingSec.upsertPrice(DateTime(2026, 6, 15), 100.0);
+    final acc = Account(name: 'Cash');
     final port = Portfolio(name: 'PEA');
     final client = PortfolioClient(
       baseCurrency: 'EUR',
-      accounts: [Account(name: 'Cash')],
+      accounts: [acc],
       portfolios: [port],
       securities: [existingSec],
     );
@@ -300,7 +303,8 @@ void main() {
     expect(client.securities.any((s) => s.uuid == pendingSec.uuid), isFalse);
     expect(storage.saveCalls, 0);
 
-    // 2. Simulate SAF write failure -> must catch exception, show SnackBar, and rollback pendingSec!
+    // 2. Simulate SAF write failure -> must catch exception, show SnackBar, and rollback
+    //    pendingSec AND both portfolio/account transactions (no dangling tx in memory)!
     storage.failNextSave = true;
     final saveBtn = find.text('Ajouter dans .portfolio');
     await tester.scrollUntilVisible(saveBtn, 250, scrollable: find.byType(Scrollable).first);
@@ -309,14 +313,16 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(SnackBar), findsOneWidget);
     expect(client.securities.any((s) => s.uuid == pendingSec.uuid), isFalse);
+    expect(port.transactions, isEmpty);
+    expect(acc.transactions, isEmpty);
 
     // Wait for SnackBar to dismiss so it doesn't obscure the save button.
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
 
-    // 3. Double-tap on save while slow write is in progress -> must save only ONCE!
+    // 3. Retry with double-tap while slow write is in progress -> must save only ONCE
+    //    and leave exactly 1 portfolio tx + 1 linked account tx (no duplicate)!
     storage.saveCalls = 0;
-    port.transactions.clear();
     storage.saveDelay = const Duration(milliseconds: 150);
     await tester.tap(saveBtn);
     await tester.pump(const Duration(milliseconds: 20));
@@ -325,7 +331,101 @@ void main() {
 
     expect(storage.saveCalls, 1);
     expect(port.transactions.length, 1);
+    expect(acc.transactions.length, 1);
+    expect(port.transactions.single.securityUuid, pendingSec.uuid);
     expect(client.securities.any((s) => s.uuid == pendingSec.uuid), isTrue);
+  });
+
+  testWidgets(
+      'TransactionEditorScreen rolls back dividend account transaction and pending PDF security on save error',
+      (WidgetTester tester) async {
+    final acc = Account(name: 'Cash');
+    final port = Portfolio(name: 'PEA');
+    final client = PortfolioClient(
+      baseCurrency: 'EUR',
+      accounts: [acc],
+      portfolios: [port],
+      securities: [],
+    );
+    final entry = PortfolioFileEntry(
+      id: 'tx-div-test',
+      name: 'Tx Div Test',
+      localPath: '/tmp/tx_div.portfolio',
+      format: PortfolioFileFormat.zip,
+      lastModifiedLocal: DateTime(2026, 6, 15),
+    );
+    final storage = _FakeStorageRepository();
+    final ctrl = _TestPortfolioController(
+      storage,
+      LiveQuoteService(),
+      GoogleDriveSyncService(),
+      PortfolioState(
+        isLoading: false,
+        client: client,
+        activeEntry: entry,
+        entries: [entry],
+        revision: 1,
+      ),
+    );
+
+    final pendingSec = Security(
+      name: 'PDF Dividend Stock',
+      isin: 'US0378331005',
+      currencyCode: 'EUR',
+    );
+    final parsed = ParsedBrokerTransaction(
+      brokerName: 'Trade Republic',
+      mode: ParsedBrokerMode.dividend,
+      date: DateTime(2026, 6, 15),
+      isin: 'US0378331005',
+      securityNameHint: 'PDF Dividend Stock',
+      shares: 0.0,
+      unitPrice: 0.0,
+      totalAmount: 25.0,
+      fees: 0.0,
+      taxes: 3.75,
+      currencyCode: 'EUR',
+      rawExcerpt: 'Trade Republic Dividend US0378331005',
+    );
+
+    await tester.pumpWidget(
+      _wrapWithProviders(
+        TransactionEditorScreen(
+          preselectedSecurityUuid: pendingSec.uuid,
+          prefilledFromPdf: parsed,
+          pendingNewSecurity: pendingSec,
+        ),
+        controller: ctrl,
+        storage: storage,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Failed save must roll back both pendingSec and the uncommitted dividend transaction.
+    storage.failNextSave = true;
+    final saveBtn = find.text('Ajouter dans .portfolio');
+    await tester.scrollUntilVisible(saveBtn, 250, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(saveBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(client.securities, isEmpty);
+    expect(acc.transactions, isEmpty);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // Retrying succeeds with exactly one dividend transaction and one security.
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+
+    expect(client.securities.length, 1);
+    expect(client.securities.single.uuid, pendingSec.uuid);
+    expect(acc.transactions.length, 1);
+    expect(acc.transactions.single.securityUuid, pendingSec.uuid);
   });
 
   testWidgets('AlertsScreen requires confirmation before executing a DCA plan',
@@ -397,6 +497,235 @@ void main() {
     await tester.pumpAndSettle();
     expect(port.transactions.length, 1);
     expect(storage.saveCalls, 1);
+  });
+
+  testWidgets('AlertsScreen formats DCA confirmation amount with account currency instead of baseCurrency',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final sec = Security(name: 'US Tech ETF', currencyCode: 'USD');
+    sec.upsertPrice(DateTime(2026, 6, 15), 100.0);
+    final usdAcc = Account(name: 'USD Cash', currencyCode: 'USD');
+    final port = Portfolio(name: 'US Depot', referenceAccountUuid: usdAcc.uuid);
+    final plan = InvestmentPlan(
+      name: 'Monthly US Tech',
+      securityUuid: sec.uuid,
+      portfolioUuid: port.uuid,
+      accountUuid: usdAcc.uuid,
+      startDate: DateTime(2026, 1, 1),
+      intervalMonths: 1,
+      amountRaw: PpScale.doubleToAmount(250),
+    );
+    final client = PortfolioClient(
+      baseCurrency: 'EUR',
+      accounts: [usdAcc],
+      portfolios: [port],
+      securities: [sec],
+      plans: [plan],
+    );
+    final entry = PortfolioFileEntry(
+      id: 'alerts-curr-test',
+      name: 'Alerts Curr Test',
+      localPath: '/tmp/alerts_curr.portfolio',
+      format: PortfolioFileFormat.zip,
+      lastModifiedLocal: DateTime(2026, 6, 15),
+    );
+    final storage = _FakeStorageRepository();
+    final ctrl = _TestPortfolioController(
+      storage,
+      LiveQuoteService(),
+      GoogleDriveSyncService(),
+      PortfolioState(
+        isLoading: false,
+        client: client,
+        activeEntry: entry,
+        entries: [entry],
+        revision: 1,
+      ),
+    );
+
+    await tester.pumpWidget(
+      _wrapWithProviders(const AlertsScreen(), controller: ctrl, storage: storage),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(FilledButton).first);
+    await tester.pumpAndSettle();
+
+    final expectedUsd = AppFormatters.currency(250, currencyCode: 'USD');
+    final unexpectedEur = AppFormatters.currency(250, currencyCode: 'EUR');
+    expect(find.textContaining(expectedUsd), findsOneWidget);
+    expect(find.textContaining(unexpectedEur), findsNothing);
+  });
+
+  testWidgets(
+      'AccountsAndPlansScreen _PlansTab requires confirmation, locks against double-tap, catches errors, and uses account currency',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final sec = Security(name: 'S&P 500 ETF', currencyCode: 'USD');
+    sec.upsertPrice(DateTime(2026, 6, 15), 100.0);
+    final usdAcc = Account(name: 'USD Cash', currencyCode: 'USD');
+    final port = Portfolio(name: 'US Depot', referenceAccountUuid: usdAcc.uuid);
+    final plan = InvestmentPlan(
+      name: 'Monthly S&P',
+      securityUuid: sec.uuid,
+      portfolioUuid: port.uuid,
+      accountUuid: usdAcc.uuid,
+      startDate: DateTime(2026, 1, 1),
+      intervalMonths: 1,
+      amountRaw: PpScale.doubleToAmount(300),
+    );
+    final client = PortfolioClient(
+      baseCurrency: 'EUR',
+      accounts: [usdAcc],
+      portfolios: [port],
+      securities: [sec],
+      plans: [plan],
+    );
+    final entry = PortfolioFileEntry(
+      id: 'plans-tab-test',
+      name: 'Plans Tab Test',
+      localPath: '/tmp/plans_tab.portfolio',
+      format: PortfolioFileFormat.zip,
+      lastModifiedLocal: DateTime(2026, 6, 15),
+    );
+    final storage = _FakeStorageRepository();
+    final ctrl = _TestPortfolioController(
+      storage,
+      LiveQuoteService(),
+      GoogleDriveSyncService(),
+      PortfolioState(
+        isLoading: false,
+        client: client,
+        activeEntry: entry,
+        entries: [entry],
+        revision: 1,
+      ),
+    );
+
+    await tester.pumpWidget(
+      _wrapWithProviders(
+        const AccountsAndPlansScreen(initialTab: 2),
+        controller: ctrl,
+        storage: storage,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Formats plan amount with account currency (USD), not baseCurrency (EUR)
+    final expectedUsd = AppFormatters.currency(300, currencyCode: 'USD');
+    final unexpectedEur = AppFormatters.currency(300, currencyCode: 'EUR');
+    expect(find.textContaining(expectedUsd), findsOneWidget);
+    expect(find.textContaining(unexpectedEur), findsNothing);
+
+    // 1. Tapping Execute opens confirmation dialog instead of executing immediately
+    await tester.tap(find.text('Exécuter'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(port.transactions, isEmpty);
+
+    // 2. Cancelling does not execute
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextButton)));
+    await tester.pumpAndSettle();
+    expect(port.transactions, isEmpty);
+    expect(storage.saveCalls, 0);
+
+    // 3. Simulated SAF write failure is caught cleanly and shown in a SnackBar
+    storage.failNextSave = true;
+    await tester.tap(find.text('Exécuter'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.byType(FilledButton)),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SnackBar), findsOneWidget);
+
+    // Dismiss snackbar and reset transactions for slow double-tap lock test
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    port.transactions.clear();
+    storage.saveCalls = 0;
+
+    // 4. Slow save disables button & prevents concurrent re-execution
+    storage.saveDelay = const Duration(milliseconds: 150);
+    await tester.tap(find.text('Exécuter'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.byType(FilledButton)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.tap(find.text('Exécuter'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(port.transactions, hasLength(1));
+    expect(storage.saveCalls, 1);
+  });
+
+  testWidgets('DashboardScreen quick DCA catches executeInvestmentPlanNow errors cleanly',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final sec = Security(name: 'World ETF', currencyCode: 'EUR');
+    sec.upsertPrice(DateTime(2026, 6, 15), 100.0);
+    final acc = Account(name: 'Cash', currencyCode: 'EUR');
+    final port = Portfolio(name: 'PEA', referenceAccountUuid: acc.uuid);
+    final plan = InvestmentPlan(
+      name: 'Quick DCA Plan',
+      securityUuid: sec.uuid,
+      portfolioUuid: port.uuid,
+      accountUuid: acc.uuid,
+      startDate: DateTime(2026, 1, 1),
+      intervalMonths: 1,
+      amountRaw: PpScale.doubleToAmount(150),
+    );
+    final client = PortfolioClient(
+      baseCurrency: 'EUR',
+      accounts: [acc],
+      portfolios: [port],
+      securities: [sec],
+      plans: [plan],
+    );
+    final entry = PortfolioFileEntry(
+      id: 'dash-dca-err',
+      name: 'Dash DCA Test',
+      localPath: '/tmp/dash_dca.portfolio',
+      format: PortfolioFileFormat.zip,
+      lastModifiedLocal: DateTime(2026, 6, 15),
+    );
+    final storage = _FakeStorageRepository()..failNextSave = true;
+    final ctrl = _TestPortfolioController(
+      storage,
+      LiveQuoteService(),
+      GoogleDriveSyncService(),
+      PortfolioState(
+        isLoading: false,
+        client: client,
+        activeEntry: entry,
+        entries: [entry],
+        revision: 1,
+      ),
+    );
+
+    await tester.pumpWidget(
+      _wrapWithProviders(const DashboardScreen(), controller: ctrl, storage: storage),
+    );
+    await tester.pumpAndSettle();
+
+    // Open Quick DCA sheet via bolt icon
+    await tester.tap(find.byIcon(Icons.bolt_rounded));
+    await tester.pumpAndSettle();
+
+    // Tap the plan tile to open confirmation dialog
+    await tester.tap(find.text('Quick DCA Plan'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    // Confirm buy -> simulated SAF error must be caught cleanly and shown in SnackBar
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.byType(FilledButton)),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SnackBar), findsOneWidget);
   });
 
   test('PriceAlertsNotifier does not clobber pre-existing alerts when addRule races with _load',

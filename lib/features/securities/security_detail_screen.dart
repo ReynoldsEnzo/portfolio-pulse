@@ -392,6 +392,58 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
     return filtered.length >= 2 ? filtered : widget.prices;
   }
 
+  static DateTime _utcDay(DateTime dt) => DateTime.utc(dt.year, dt.month, dt.day);
+
+  /// Linearly interpolates [day] onto the `[0, sampled.length - 1]` chart X axis.
+  static double _interpolateDateX(List<SecurityPrice> sampled, DateTime day) {
+    final targetMs = day.millisecondsSinceEpoch;
+    for (int i = 0; i < sampled.length - 1; i++) {
+      final t0 = _utcDay(sampled[i].date).millisecondsSinceEpoch;
+      final t1 = _utcDay(sampled[i + 1].date).millisecondsSinceEpoch;
+      if (targetMs <= t0) return i.toDouble();
+      if (targetMs <= t1) {
+        final span = t1 - t0;
+        if (span <= 0) return i.toDouble();
+        return i + ((targetMs - t0) / span);
+      }
+    }
+    return (sampled.length - 1).toDouble();
+  }
+
+  /// Resolves the security-native execution unit price for a portfolio trade marker,
+  /// stripping fees/taxes and honoring broker `GROSS_VALUE` forex units when present.
+  static double _resolveMarkerUnitPrice(
+    UnifiedTransaction tx,
+    String securityCurrency,
+    double fallbackMarketPrice,
+  ) {
+    final ptx = tx.portfolioTx;
+    if (ptx == null || tx.shares <= 1e-8) return fallbackMarketPrice;
+    final secCurr = securityCurrency.toUpperCase();
+
+    for (final u in ptx.units) {
+      if (u.type != TransactionUnitType.grossValue) continue;
+      if (u.forexCurrencyCode != null &&
+          u.forexCurrencyCode!.toUpperCase() == secCurr &&
+          u.forexAmount != null &&
+          u.forexAmount! > 1e-9) {
+        return u.forexAmount! / tx.shares;
+      }
+      if (u.currencyCode.toUpperCase() == secCurr && u.amount > 1e-9) {
+        return u.amount / tx.shares;
+      }
+    }
+
+    if (tx.currencyCode.toUpperCase() == secCurr) {
+      final gross = ptx.type.isPurchaseOrInbound
+          ? (tx.amountNative - tx.fees - tx.taxes)
+          : (tx.amountNative + tx.fees + tx.taxes);
+      if (gross > 1e-9) return gross / tx.shares;
+      if (tx.amountNative > 1e-9) return tx.amountNative / tx.shares;
+    }
+    return fallbackMarketPrice;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -415,51 +467,47 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
       for (int i = 0; i < sampled.length; i++) FlSpot(i.toDouble(), sampled[i].value),
     ];
 
-    // Map Buy & Sell transactions onto the closest sampled chart point
-    final buySpots = <FlSpot>[];
-    final sellSpots = <FlSpot>[];
-    final firstDate = sampled.first.date;
-    final lastDate = sampled.last.date;
+    // Map Buy & Sell trades (excluding internal transfers) onto exact date-interpolated
+    // X positions, using day-normalized bounds so same-day timestamped trades on lastDate
+    // are never clipped, and sorted ascending by X for fl_chart rendering & hit-testing.
+    final buyEntries = <({FlSpot spot, UnifiedTransaction tx})>[];
+    final sellEntries = <({FlSpot spot, UnifiedTransaction tx})>[];
+    final firstDay = _utcDay(sampled.first.date);
+    final lastDay = _utcDay(sampled.last.date);
     for (final tx in widget.transactions) {
-      if (tx.portfolioTx == null) continue;
-      if (tx.date.isBefore(firstDate) || tx.date.isAfter(lastDate)) continue;
-      int bestIdx = 0;
-      int bestDiff = 1 << 30;
-      for (int i = 0; i < sampled.length; i++) {
-        final diff = sampled[i].date.difference(tx.date).inDays.abs();
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          bestIdx = i;
-        }
+      final ptx = tx.portfolioTx;
+      if (ptx == null) continue;
+      if (ptx.type == PortfolioTransactionType.transferIn ||
+          ptx.type == PortfolioTransactionType.transferOut) {
+        continue;
       }
-      final unitPrice = (tx.shares > 1e-8 && tx.currencyCode == widget.currency)
-          ? tx.amountNative / tx.shares
-          : sampled[bestIdx].value;
-      final pt = FlSpot(bestIdx.toDouble(), unitPrice);
-      if (tx.portfolioTx!.type.isPurchaseOrInbound) {
-        buySpots.add(pt);
+      final txDay = _utcDay(tx.date);
+      if (txDay.isBefore(firstDay) || txDay.isAfter(lastDay)) continue;
+      final x = _interpolateDateX(sampled, txDay);
+      final nearestIdx = x.round().clamp(0, sampled.length - 1);
+      final unitPrice = _resolveMarkerUnitPrice(tx, widget.currency, sampled[nearestIdx].value);
+      final pt = FlSpot(x, unitPrice);
+      if (ptx.type.isPurchaseOrInbound) {
+        buyEntries.add((spot: pt, tx: tx));
       } else {
-        sellSpots.add(pt);
+        sellEntries.add((spot: pt, tx: tx));
       }
     }
+    buyEntries.sort((a, b) => a.spot.x.compareTo(b.spot.x));
+    sellEntries.sort((a, b) => a.spot.x.compareTo(b.spot.x));
+    final buySpots = [for (final e in buyEntries) e.spot];
+    final sellSpots = [for (final e in sellEntries) e.spot];
 
     // Map STOCK_SPLIT events onto vertical chart markers
     final splitLines = <VerticalLine>[];
     for (final ev in widget.events) {
       if (ev.type.toUpperCase() != 'STOCK_SPLIT') continue;
-      if (ev.date.isBefore(firstDate) || ev.date.isAfter(lastDate)) continue;
-      int bestIdx = 0;
-      int bestDiff = 1 << 30;
-      for (int i = 0; i < sampled.length; i++) {
-        final diff = sampled[i].date.difference(ev.date).inDays.abs();
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          bestIdx = i;
-        }
-      }
+      final evDay = _utcDay(ev.date);
+      if (evDay.isBefore(firstDay) || evDay.isAfter(lastDay)) continue;
+      final x = _interpolateDateX(sampled, evDay);
       splitLines.add(
         VerticalLine(
-          x: bestIdx.toDouble(),
+          x: x,
           color: Colors.purpleAccent,
           strokeWidth: 1.4,
           dashArray: [4, 4],
@@ -489,6 +537,9 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
     }
     final pad = max(0.5, (maxY - minY) * 0.12);
     final theme = Theme.of(context);
+    final dotStrokeColor = theme.cardTheme.color ?? theme.colorScheme.surface;
+    final buyBarIndex = buySpots.isNotEmpty ? 1 : -1;
+    final sellBarIndex = sellSpots.isNotEmpty ? (buySpots.isNotEmpty ? 2 : 1) : -1;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -627,12 +678,38 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                   getTooltipColor: (_) => theme.colorScheme.surface,
                   tooltipBorder: BorderSide(color: theme.colorScheme.outline),
                   getTooltipItems: (items) => items.map((s) {
-                    if (s.barIndex > 0) return null;
-                    final p = sampled[s.x.round().clamp(0, sampled.length - 1)];
-                    return LineTooltipItem(
-                      '${AppFormatters.dateShort(p.date)}\n${AppFormatters.currency(p.value, currencyCode: widget.currency)}',
-                      TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
-                    );
+                    if (s.barIndex == 0) {
+                      final p = sampled[s.x.round().clamp(0, sampled.length - 1)];
+                      return LineTooltipItem(
+                        '${AppFormatters.dateShort(p.date)}\n${AppFormatters.currency(p.value, currencyCode: widget.currency)}',
+                        TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+                      );
+                    }
+                    if (s.barIndex == buyBarIndex && s.spotIndex < buyEntries.length) {
+                      final entry = buyEntries[s.spotIndex];
+                      return LineTooltipItem(
+                        '${localizedTxTypeLabel(l10n, entry.tx.typeLabelKey)} • ${AppFormatters.dateShort(entry.tx.date)}\n'
+                        '${AppFormatters.currency(entry.spot.y, currencyCode: widget.currency)}',
+                        const TextStyle(
+                          color: AppColors.gain,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11.5,
+                        ),
+                      );
+                    }
+                    if (s.barIndex == sellBarIndex && s.spotIndex < sellEntries.length) {
+                      final entry = sellEntries[s.spotIndex];
+                      return LineTooltipItem(
+                        '${localizedTxTypeLabel(l10n, entry.tx.typeLabelKey)} • ${AppFormatters.dateShort(entry.tx.date)}\n'
+                        '${AppFormatters.currency(entry.spot.y, currencyCode: widget.currency)}',
+                        const TextStyle(
+                          color: AppColors.loss,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11.5,
+                        ),
+                      );
+                    }
+                    return null;
                   }).toList(),
                 ),
               ),
@@ -664,7 +741,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                         radius: 4.5,
                         color: AppColors.gain,
                         strokeWidth: 1.5,
-                        strokeColor: Colors.white,
+                        strokeColor: dotStrokeColor,
                       ),
                     ),
                   ),
@@ -679,7 +756,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                         radius: 4.5,
                         color: AppColors.loss,
                         strokeWidth: 1.5,
-                        strokeColor: Colors.white,
+                        strokeColor: dotStrokeColor,
                       ),
                     ),
                   ),

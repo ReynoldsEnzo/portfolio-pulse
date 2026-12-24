@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.10.6 — CI/Release Hygiene, Android & Sync Hardening, Analytics/Parser Edge Cases & UI Polish
+
+- **CI & Release Hygiene**:
+  - Separated `--split-debug-info` outputs for universal vs. split-per-ABI builds (`symbols-universal` / `symbols-split` + R8 `mapping.txt`) and uploaded them as workflow artifacts instead of overwriting/discarding them.
+  - Added automated tag vs. `pubspec.yaml` version verification in `.github/workflows/release.yml` and aligned published APK filenames with `README.md` (`portfolio-pulse-vX.Y.Z-<abi>.apk`).
+  - Pinned `intl: ^0.20.2` in `pubspec.yaml`, enabled `flutter analyze` across `packages/**`, added Android Kotlin JVM unit tests to CI, and eliminated CLI password exposure in `scripts/generate_release_keystore.sh` (`-storepass:env` / `-keypass:env` + `umask 077`).
+- **Android & Sync Hardening**:
+  - Added Android 12+ `android:dataExtractionRules="@xml/data_extraction_rules"` excluding all domains from cloud backups and device-to-device transfers.
+  - Switched `MainActivity.onDestroy()` from `bgExecutor.shutdownNow()` to graceful `bgExecutor.shutdown()` so active SAF writes finish cleanly.
+  - Added per-chunk stall timeouts, total transfer deadlines, and bounded response drains across Google Drive and WebDAV sync streams, plus HTTPS-only redirect hop validation in `GitHubUpdateService`.
+  - Added JUnit 4 JVM unit tests for `PortfolioPulseBackgroundWorker` (minor-unit currency normalization, DCA recurrence/day clamping, Yahoo/CoinGecko JSON parsing, and alert threshold triggers), and hardened concurrent quote-refresh/sync isolation.
+- **Analytics, Codec & Parser Edge Cases**:
+  - Handled negative boundary wealth accurately in XIRR/TTWROR, excluded synthetic envelope dividend sweeps from dragging `investedCapital` downward, and fixed FIFO same-day timestamp ordering & short-sell/cover lot accounting.
+  - Added ZIP local header signature, CRC-32, and uncompressed size integrity verification in `PortfolioXmlCodec`, plus forward XStream section/entity materialization on non-standard XML section order.
+  - Hardened `BrokerPdfImporter` against newline number bleeding, EU/US/apostrophe thousands-separator ambiguity, and overlapping/same-ISIN multi-order statements.
+- **UI Polish**:
+  - Fixed unreadable white text in Light Mode on `MonthlyReturnsHeatmap` and the `RiskAndFeesScreen` correlation matrix via WCAG contrast selection (`AppColors.contrastingTextOn`).
+  - Memoized `RiskAndFeesScreen` analytics in `riskAndFeesAnalyticsProvider` strictly scoped to `filteredClientProvider` (zero heavy computation in `build()`).
+  - Included `INTEREST_CHARGE`, `FEES_REFUND`, and `TAX_REFUND` in `TransactionsScreen` filters, icons, and search.
+  - Improved `SecurityDetailScreen` chart markers (excluded internal transfers, fixed day-normalized `lastDate` clipping, stripped fees/honored `GROSS_VALUE` forex execution prices, interpolated & sorted X positions, and added marker tooltips).
+
+---
+
 ## v1.10.5 — Deep Audit Hardening (Codec Integrity, Analytics Accuracy, Security/Sync & Flutter UI Lifecycle)
 
 - **Codec & Storage Integrity**: Fixed XML/Protobuf round-trip edge cases (transaction units, cross-entries, preserved fields), hardened queued storage writes and backup/restore race conditions, and improved portfolio controller sync & file mutation safety.

@@ -170,6 +170,129 @@ void main() {
       );
     });
 
+    test('1b. Envelope filter does NOT steal dividends from another portfolio\'s exclusive reference account', () {
+      final accA = Account(name: 'Acc A', currencyCode: 'EUR');
+      final accB = Account(name: 'Acc B', currencyCode: 'EUR');
+      final unrefUsdAcc = Account(name: 'Unreferenced USD', currencyCode: 'USD');
+
+      final secAapl = Security(
+        name: 'Apple',
+        currencyCode: 'EUR',
+        prices: [
+          SecurityPrice.fromDouble(date: DateTime(2025, 1, 1), price: 100.0),
+          SecurityPrice.fromDouble(date: DateTime(2025, 12, 31), price: 100.0),
+        ],
+      );
+
+      // Two portfolios, each with its own EXCLUSIVE reference account (refCount == 1)
+      final portA = Portfolio(name: 'Portfolio A', referenceAccountUuid: accA.uuid);
+      final portB = Portfolio(name: 'Portfolio B', referenceAccountUuid: accB.uuid);
+
+      // Both hold 10 shares of AAPL
+      portA.transactions.add(
+        PortfolioTransaction(
+          date: DateTime(2025, 1, 1),
+          currencyCode: 'EUR',
+          amountRaw: PpScale.doubleToAmount(1000.0),
+          sharesRaw: PpScale.doubleToShares(10.0),
+          type: PortfolioTransactionType.deliveryInbound,
+          securityUuid: secAapl.uuid,
+        ),
+      );
+      portB.transactions.add(
+        PortfolioTransaction(
+          date: DateTime(2025, 1, 1),
+          currencyCode: 'EUR',
+          amountRaw: PpScale.doubleToAmount(1000.0),
+          sharesRaw: PpScale.doubleToShares(10.0),
+          type: PortfolioTransactionType.deliveryInbound,
+          securityUuid: secAapl.uuid,
+        ),
+      );
+
+      // Acc A receives €10 dividend; Acc B receives €10 dividend
+      accA.transactions.add(
+        AccountTransaction(
+          date: DateTime(2025, 6, 15),
+          currencyCode: 'EUR',
+          amountRaw: PpScale.doubleToAmount(10.0),
+          type: AccountTransactionType.dividends,
+          securityUuid: secAapl.uuid,
+        ),
+      );
+      accB.transactions.add(
+        AccountTransaction(
+          date: DateTime(2025, 6, 15),
+          currencyCode: 'EUR',
+          amountRaw: PpScale.doubleToAmount(10.0),
+          type: AccountTransactionType.dividends,
+          securityUuid: secAapl.uuid,
+        ),
+      );
+
+      // Unreferenced secondary account (refCount == 0) receives $4 dividend -> split 50/50 ($2 each)
+      unrefUsdAcc.transactions.add(
+        AccountTransaction(
+          date: DateTime(2025, 9, 15),
+          currencyCode: 'USD',
+          amountRaw: PpScale.doubleToAmount(4.0),
+          type: AccountTransactionType.dividends,
+          securityUuid: secAapl.uuid,
+        ),
+      );
+
+      final client = PortfolioClient(
+        baseCurrency: 'EUR',
+        securities: [secAapl],
+        accounts: [accA, accB, unrefUsdAcc],
+        portfolios: [portA, portB],
+        exchangeRates: {
+          'EUR/USD': {DateTime(2025, 1, 1): 1.0},
+        },
+      );
+
+      final scopedA = PortfolioAnalyticsEngine.createFilteredClient(
+        client,
+        portfolioUuid: portA.uuid,
+      );
+      final scopedB = PortfolioAnalyticsEngine.createFilteredClient(
+        client,
+        portfolioUuid: portB.uuid,
+      );
+
+      final stmtA = PortfolioAnalyticsEngine.computeStatementOfAssets(
+        scopedA,
+        asOfDate: DateTime(2025, 12, 31),
+      );
+      final perfA = PortfolioAnalyticsEngine.computePerformance(
+        scopedA,
+        startDate: DateTime(2025, 1, 1),
+        endDate: DateTime(2025, 12, 31),
+      );
+      final divA = PortfolioAnalyticsEngine.computeDividends(
+        scopedA,
+        asOfDate: DateTime(2025, 12, 31),
+        statement: stmtA,
+      );
+      final stmtB = PortfolioAnalyticsEngine.computeStatementOfAssets(
+        scopedB,
+        asOfDate: DateTime(2025, 12, 31),
+      );
+      final perfB = PortfolioAnalyticsEngine.computePerformance(
+        scopedB,
+        startDate: DateTime(2025, 1, 1),
+        endDate: DateTime(2025, 12, 31),
+      );
+
+      // Each portfolio must get €10 (its own exclusive Acc) + €2 (50% of unreferenced USD Acc) = €12,
+      // NEVER €17 (stealing €5 from the other portfolio's exclusive reference account)!
+      expect(stmtA.totalDividendsBase, closeTo(12.0, 1e-2));
+      expect(perfA.dividendsInPeriod, closeTo(12.0, 1e-2));
+      expect(divA.trailing12Months, closeTo(12.0, 1e-2));
+      expect(stmtB.totalDividendsBase, closeTo(12.0, 1e-2));
+      expect(perfB.dividendsInPeriod, closeTo(12.0, 1e-2));
+    });
+
     test('2. XIRR solver handles extreme short-period returns without collapsing to 0%', () {
       // +3% over 4 days => annualized ~ +1384% (> 10.0)
       final secUp = Security(

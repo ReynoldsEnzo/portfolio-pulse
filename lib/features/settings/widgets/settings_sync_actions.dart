@@ -5,8 +5,12 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     final l10n = context.l10n;
     final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
     if (!mounted) return;
+    final notifier = ref.read(portfolioProvider.notifier);
     final entry = ref.read(portfolioProvider).activeEntry;
-    if (creds == null || entry == null) return;
+    final syncSnapshot = notifier.captureSyncSnapshot();
+    if (creds == null || entry == null || syncSnapshot == null || syncSnapshot.entryId != entry.id) {
+      return;
+    }
     final ext = entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
     final targetHref = entry.webdavHref ??
         WebDavSyncService.normalizeRemoteFileName(entry.name, extension: ext);
@@ -21,11 +25,14 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
             password: creds.$3,
             expectedEtag: ignoreEtag ? null : entry.webdavEtag,
           );
+      await notifier.updateActiveEntryWebDav(
+        href: targetHref,
+        etag: newEtag,
+        entryId: syncSnapshot.entryId,
+        startEpoch: syncSnapshot.epoch,
+        startMutationSeq: syncSnapshot.mutationSeq,
+      );
       if (!mounted) return;
-      await ref.read(portfolioProvider.notifier).updateActiveEntryWebDav(
-            href: targetHref,
-            etag: newEtag,
-          );
       _snack(l10n.setWebDavUploadSuccessSnack(Uri.decodeComponent(targetHref)));
     } on WebDavConflictException catch (e) {
       if (!mounted) return;

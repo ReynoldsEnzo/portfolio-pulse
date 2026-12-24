@@ -1,0 +1,4 @@
+• CI & release hygiene: preserved separate universal/split obfuscation symbols, tag vs pubspec check, versioned APK filenames, pinned intl, and secure keystore script.
+• Android & sync hardening: Android 12+ dataExtractionRules, graceful SAF shutdown, Drive/WebDAV stream timeouts, HTTPS-only APK update redirects, and Kotlin worker JVM unit tests.
+• Analytics & parser fixes: negative boundary wealth in XIRR/TTWROR, FIFO same-day/short-sell lots, dividend sweep investedCapital fix, ZIP CRC-32 check, and BrokerPdfImporter parsing fixes.
+• UI polish: Light Mode contrast on heatmap & correlation matrix, memoized envelope-scoped RiskAndFeesScreen, refund/interestCharge transaction filters, and Security Detail chart markers.

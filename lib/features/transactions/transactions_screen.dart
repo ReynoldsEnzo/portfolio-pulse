@@ -33,21 +33,25 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       final matchesFilter = switch (_filter) {
         _TxFilter.all => true,
         _TxFilter.trades => tx.portfolioTx != null,
-        _TxFilter.dividends =>
-          tx.typeLabelKey == 'DIVIDENDS' || tx.typeLabelKey == 'INTEREST',
+        _TxFilter.dividends => tx.typeLabelKey == 'DIVIDENDS' ||
+            tx.typeLabelKey == 'INTEREST' ||
+            tx.typeLabelKey == 'INTEREST_CHARGE',
         _TxFilter.cash => tx.typeLabelKey == 'DEPOSIT' ||
             tx.typeLabelKey == 'REMOVAL' ||
             tx.typeLabelKey == 'TRANSFER_IN' ||
             tx.typeLabelKey == 'TRANSFER_OUT' ||
             tx.typeLabelKey == 'FEES' ||
-            tx.typeLabelKey == 'TAXES',
+            tx.typeLabelKey == 'FEES_REFUND' ||
+            tx.typeLabelKey == 'TAXES' ||
+            tx.typeLabelKey == 'TAX_REFUND',
       };
       if (!matchesFilter) return false;
       if (_query.isEmpty) return true;
       final q = _query.toLowerCase();
       return tx.title.toLowerCase().contains(q) ||
           (tx.note?.toLowerCase().contains(q) ?? false) ||
-          tx.typeLabelKey.toLowerCase().contains(q);
+          tx.typeLabelKey.toLowerCase().contains(q) ||
+          localizedTxTypeLabel(l10n, tx.typeLabelKey).toLowerCase().contains(q);
     }).toList();
 
     return Scaffold(
@@ -173,14 +177,20 @@ class _TransactionCard extends StatelessWidget {
         return (Icons.payments_rounded, AppColors.gain);
       case 'INTEREST':
         return (Icons.savings_rounded, AppColors.gain);
+      case 'INTEREST_CHARGE':
+        return (Icons.money_off_rounded, AppColors.loss);
       case 'DEPOSIT':
         return (Icons.arrow_downward_rounded, AppColors.secondary);
       case 'REMOVAL':
         return (Icons.arrow_upward_rounded, AppColors.loss);
       case 'FEES':
         return (Icons.receipt_long_rounded, AppColors.loss);
+      case 'FEES_REFUND':
+        return (Icons.receipt_long_rounded, AppColors.gain);
       case 'TAXES':
         return (Icons.account_balance_rounded, AppColors.loss);
+      case 'TAX_REFUND':
+        return (Icons.account_balance_rounded, AppColors.gain);
       default:
         return (Icons.swap_horiz_rounded, AppColors.secondary);
     }

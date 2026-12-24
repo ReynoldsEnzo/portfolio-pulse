@@ -192,9 +192,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
 
   Future<void> deletePortfolioFile(PortfolioFileEntry entry) async {
     final wasActive = _s.activeEntry?.id == entry.id;
-    if (wasActive) {
-      _portfolioEpoch++;
-    }
+    final deleteEpoch = wasActive ? ++_portfolioEpoch : _portfolioEpoch;
     await _storage.deleteEntry(entry);
     await _vault.deletePortfolioPassword(entry.id);
     final remaining = await _storage.listEntries();
@@ -202,7 +200,9 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
       await loadNewDemoPortfolio();
       return;
     }
-    if (wasActive || _s.activeEntry?.id == entry.id) {
+    final stillNeedsSwitch = (wasActive && _portfolioEpoch == deleteEpoch) ||
+        (_s.activeEntry?.id == entry.id && !_s.isLoading);
+    if (stillNeedsSwitch) {
       await switchPortfolio(remaining.first);
     } else {
       _s = _s.copyWith(entries: remaining);
@@ -269,7 +269,6 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
     }
     final epoch = _portfolioEpoch;
     final entryId = entry.id;
-    final startRevision = _s.revision;
     final startMutationSeq = _mutationSeq;
     final capturedPwd = _activePassword;
     _s = _s.copyWith(isSyncing: true);
@@ -285,8 +284,9 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
       );
 
       bool isSameContext() => epoch == _portfolioEpoch && _s.activeEntry?.id == entryId;
-      bool wasMutatedLocally() =>
-          _s.revision != startRevision || _mutationSeq != startMutationSeq;
+      // Track persisted mutations only (_mutationSeq); non-persisted live quote refreshes
+      // bump revision for UI recomputes without modifying the on-disk portfolio file.
+      bool wasMutatedLocally() => _mutationSeq != startMutationSeq;
 
       if (res.status == SyncStatus.downloaded && res.downloadedBytes != null) {
         if (!isSameContext()) {

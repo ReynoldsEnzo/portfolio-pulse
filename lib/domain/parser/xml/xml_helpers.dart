@@ -1,5 +1,14 @@
 part of '../portfolio_xml_codec.dart';
 
+typedef _DomainRefMaterializer = bool Function(
+  XmlBuilder builder,
+  String refToken,
+  String tagName,
+  List<String> curPath,
+  Map<String, String> extraAttrs,
+  void Function() onWillEmit,
+);
+
 class _XmlCodecHelpers {
   static const String _internalRefAttr = '_pp_xstream_ref';
   static const String _internalAnchorAttr = '_pp_xstream_anchor';
@@ -40,6 +49,7 @@ class _XmlCodecHelpers {
     required Map<String, List<String>> refTargetPaths,
     required Map<String, List<String>> emittedAnchorPaths,
     required Map<String, XmlElement> anchorElements,
+    _DomainRefMaterializer? materializeDomainRef,
     Set<String>? activeInlinedAnchors,
   }) {
     try {
@@ -53,6 +63,7 @@ class _XmlCodecHelpers {
           refTargetPaths: refTargetPaths,
           emittedAnchorPaths: emittedAnchorPaths,
           anchorElements: anchorElements,
+          materializeDomainRef: materializeDomainRef,
           activeInlinedAnchors: activeInlinedAnchors,
         );
       }
@@ -69,6 +80,7 @@ class _XmlCodecHelpers {
     required Map<String, List<String>> refTargetPaths,
     required Map<String, List<String>> emittedAnchorPaths,
     required Map<String, XmlElement> anchorElements,
+    _DomainRefMaterializer? materializeDomainRef,
     Set<String>? activeInlinedAnchors,
   }) {
     if (node is XmlElement) {
@@ -121,6 +133,7 @@ class _XmlCodecHelpers {
                   refTargetPaths: refTargetPaths,
                   emittedAnchorPaths: emittedAnchorPaths,
                   anchorElements: anchorElements,
+                  materializeDomainRef: materializeDomainRef,
                   activeInlinedAnchors: nextInlining,
                 );
               }
@@ -133,6 +146,27 @@ class _XmlCodecHelpers {
         // Domain object reference (client, security, account, portfolio, taxonomy, etc.)
         final targetPath = refTargetPaths[refToken];
         if (targetPath == null) {
+          // On non-standard section order (e.g. <dashboards> before <securities>),
+          // materialize the domain target inline on first use so the later canonical
+          // section becomes a valid backward XStream reference instead of dropping data.
+          if (materializeDomainRef != null) {
+            final idx = parentSiblingCounts[tag] ?? 0;
+            final curPath = [...parentPath, _xpathSeg(tag, idx)];
+            final attrs = _cleanPreservedAttrs(node, stripReference: true);
+            materializeDomainRef(
+              builder,
+              refToken,
+              tag,
+              curPath,
+              attrs,
+              () {
+                parentSiblingCounts[tag] = idx + 1;
+                if (anchorId != null && anchorId.isNotEmpty) {
+                  emittedAnchorPaths.putIfAbsent(anchorId, () => curPath);
+                }
+              },
+            );
+          }
           // Referenced entity was deleted: omit cleanly so XStream never throws ReferenceException.
           return;
         }
@@ -180,6 +214,7 @@ class _XmlCodecHelpers {
             refTargetPaths: refTargetPaths,
             emittedAnchorPaths: emittedAnchorPaths,
             anchorElements: anchorElements,
+            materializeDomainRef: materializeDomainRef,
             activeInlinedAnchors: activeInlinedAnchors,
           );
         }

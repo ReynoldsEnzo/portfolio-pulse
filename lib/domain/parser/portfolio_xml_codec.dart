@@ -150,6 +150,9 @@ class PortfolioXmlCodec {
       throw const FormatException('Corrupted ZIP entry: invalid local file header offset.');
     }
     final bd = ByteData.sublistView(zipBytes);
+    if (bd.getUint32(lfh, Endian.little) != 0x04034b50) {
+      throw const FormatException('Corrupted ZIP entry: invalid local file header signature.');
+    }
     final fnLen = bd.getUint16(lfh + 26, Endian.little);
     final extraLen = bd.getUint16(lfh + 28, Endian.little);
     final dataStart = lfh + 30 + fnLen + extraLen;
@@ -159,14 +162,14 @@ class PortfolioXmlCodec {
     }
     final compressed = Uint8List.sublistView(zipBytes, dataStart, dataEnd);
 
+    final Uint8List decompressed;
     if (hdr.compressionMethod == 0) {
       // Stored (uncompressed)
       if (compressed.length > maxBytes) {
         throw const FormatException('Security error: payload exceeds 100 MB limit.');
       }
-      return compressed;
-    }
-    if (hdr.compressionMethod == 8) {
+      decompressed = Uint8List.fromList(compressed);
+    } else if (hdr.compressionMethod == 8) {
       // Raw DEFLATE streamed through bounded sink (aborts immediately at maxBytes + 1)
       final sink = _BoundedByteSink(maxBytes);
       final conv = io.ZLibDecoder(raw: true).startChunkedConversion(sink);
@@ -176,9 +179,26 @@ class PortfolioXmlCodec {
         conv.add(Uint8List.sublistView(compressed, off, end));
       }
       conv.close();
-      return sink.toBytes();
+      decompressed = sink.toBytes();
+    } else {
+      throw FormatException('Unsupported ZIP compression method: ${hdr.compressionMethod}');
     }
-    throw FormatException('Unsupported ZIP compression method: ${hdr.compressionMethod}');
+
+    final expectedCrc = hdr.crc32 & 0xFFFFFFFF;
+    final actualCrc = getCrc32(decompressed) & 0xFFFFFFFF;
+    if (actualCrc != expectedCrc) {
+      throw FormatException(
+        'Corrupted ZIP entry "${hdr.filename}": CRC-32 mismatch '
+        '(expected 0x${expectedCrc.toRadixString(16)}, got 0x${actualCrc.toRadixString(16)}).',
+      );
+    }
+    if (hdr.uncompressedSize != 0xFFFFFFFF && decompressed.length != hdr.uncompressedSize) {
+      throw FormatException(
+        'Corrupted ZIP entry "${hdr.filename}": size mismatch '
+        '(expected ${hdr.uncompressedSize}, got ${decompressed.length}).',
+      );
+    }
+    return decompressed;
   }
 
   /// Encodes a [PortfolioClient] back into bytes in the requested format

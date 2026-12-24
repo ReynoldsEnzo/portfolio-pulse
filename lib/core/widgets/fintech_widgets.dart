@@ -711,6 +711,7 @@ class MonthlyReturnsHeatmap extends StatelessWidget {
     }
 
     final theme = Theme.of(context);
+    final cardSurface = theme.cardTheme.color ?? theme.colorScheme.surface;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Column(
@@ -745,6 +746,10 @@ class MonthlyReturnsHeatmap extends StatelessWidget {
           ...years.map((year) {
             final row = heatmap[year] ?? const {};
             final yTot = yearlyReturns[year];
+            final yBg = _cellColor(yTot != null ? yTot / 2.5 : null, context);
+            final yFg = yTot != null
+                ? AppColors.contrastingTextOn(yBg, cardSurface)
+                : theme.textTheme.bodySmall?.color;
             return Padding(
               padding: const EdgeInsets.only(bottom: 5),
               child: Row(
@@ -757,32 +762,39 @@ class MonthlyReturnsHeatmap extends StatelessWidget {
                     ),
                   ),
                   for (int m = 1; m <= 12; m++)
-                    Container(
-                      width: 42,
-                      height: 30,
-                      margin: const EdgeInsets.symmetric(horizontal: 2),
-                      decoration: BoxDecoration(
-                        color: _cellColor(row[m], context),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        row[m] != null ? (row[m]! * 100).toStringAsFixed(1) : '·',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: row[m] != null
-                              ? Colors.white
-                              : theme.textTheme.bodySmall?.color,
-                        ),
-                      ),
+                    Builder(
+                      builder: (_) {
+                        final cellVal = row[m];
+                        final cellBg = _cellColor(cellVal, context);
+                        final cellFg = cellVal != null
+                            ? AppColors.contrastingTextOn(cellBg, cardSurface)
+                            : theme.textTheme.bodySmall?.color;
+                        return Container(
+                          width: 42,
+                          height: 30,
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          decoration: BoxDecoration(
+                            color: cellBg,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            cellVal != null ? (cellVal * 100).toStringAsFixed(1) : '·',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: cellFg,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   Container(
                     width: 54,
                     height: 30,
                     margin: const EdgeInsets.only(left: 4),
                     decoration: BoxDecoration(
-                      color: _cellColor(yTot != null ? yTot / 2.5 : null, context),
+                      color: yBg,
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
                         color: (yTot ?? 0) >= 0 ? AppColors.gain : AppColors.loss,
@@ -792,10 +804,10 @@ class MonthlyReturnsHeatmap extends StatelessWidget {
                     alignment: Alignment.center,
                     child: Text(
                       yTot != null ? '${(yTot * 100).toStringAsFixed(1)}%' : '—',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        color: yFg,
                       ),
                     ),
                   ),

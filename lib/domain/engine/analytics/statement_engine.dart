@@ -23,16 +23,23 @@ class _StatementEngine {
         if (!tx.date.isAfter(endOfDay)) allPortTxs.add(tx);
       }
     }
-    // Sort chronologically, breaking ties so purchases/inflows always precede sales/outflows
+    // Sort by calendar day first, always placing purchases/inflows before sales/outflows
+    // on the same calendar day (prevents false short-sells when a date-only 00:00 sell
+    // shares a day with a timestamped buy), then by timestamp & UUID for determinism.
     allPortTxs.sort((a, b) {
-      final cmp = a.date.compareTo(b.date);
-      if (cmp != 0) return cmp;
+      final dayCmp = PortfolioAnalyticsEngine._dayKey(a.date)
+          .compareTo(PortfolioAnalyticsEngine._dayKey(b.date));
+      if (dayCmp != 0) return dayCmp;
       final aIn = a.type.isPurchaseOrInbound ? 0 : 1;
       final bIn = b.type.isPurchaseOrInbound ? 0 : 1;
-      return aIn.compareTo(bIn);
+      if (aIn != bIn) return aIn.compareTo(bIn);
+      final tsCmp = a.date.compareTo(b.date);
+      if (tsCmp != 0) return tsCmp;
+      return a.uuid.compareTo(b.uuid);
     });
 
     final lotsBySec = <String, List<_FifoLot>>{};
+    final shortLotsBySec = <String, List<_FifoLot>>{};
     final totalInvestedBySec = <String, double>{};
     final realizedBySec = <String, double>{};
     final feesBySec = <String, double>{};
@@ -56,6 +63,7 @@ class _StatementEngine {
       final secUuid = tx.securityUuid;
       firstTxBySec.putIfAbsent(secUuid, () => tx.date);
       final lots = lotsBySec.putIfAbsent(secUuid, () => []);
+      final shortLots = shortLotsBySec.putIfAbsent(secUuid, () => []);
 
       final amountBase = PortfolioAnalyticsEngine._txAmountInBase(
         client,
@@ -95,30 +103,70 @@ class _StatementEngine {
         case PortfolioTransactionType.buy:
         case PortfolioTransactionType.deliveryInbound:
           if (tx.shares > 0) {
-            lots.add(_FifoLot(tx.shares, amountBase));
             totalInvestedBySec[secUuid] = (totalInvestedBySec[secUuid] ?? 0.0) + amountBase;
+            double remainingToBuy = tx.shares;
+            double remainingCost = amountBase;
+            // First cover any open short lots in FIFO order
+            while (remainingToBuy > 1e-9 && shortLots.isNotEmpty) {
+              final sLot = shortLots.first;
+              if (sLot.shares <= remainingToBuy + 1e-9) {
+                final coverCost = remainingCost * (sLot.shares / remainingToBuy);
+                realizedBySec[secUuid] =
+                    (realizedBySec[secUuid] ?? 0.0) + (sLot.costBasisBase - coverCost);
+                remainingToBuy -= sLot.shares;
+                remainingCost -= coverCost;
+                shortLots.removeAt(0);
+              } else {
+                final ratio = remainingToBuy / sLot.shares;
+                final proceedsPart = sLot.costBasisBase * ratio;
+                realizedBySec[secUuid] =
+                    (realizedBySec[secUuid] ?? 0.0) + (proceedsPart - remainingCost);
+                sLot.shares -= remainingToBuy;
+                sLot.costBasisBase -= proceedsPart;
+                remainingToBuy = 0.0;
+                remainingCost = 0.0;
+              }
+            }
+            if (remainingToBuy > 1e-9) {
+              lots.add(_FifoLot(remainingToBuy, remainingCost));
+            }
           }
         case PortfolioTransactionType.sell:
         case PortfolioTransactionType.deliveryOutbound:
-          double remainingToSell = tx.shares;
-          double consumedCost = 0.0;
-          while (remainingToSell > 1e-9 && lots.isNotEmpty) {
-            final lot = lots.first;
-            if (lot.shares <= remainingToSell + 1e-9) {
-              consumedCost += lot.costBasisBase;
-              remainingToSell -= lot.shares;
-              lots.removeAt(0);
-            } else {
-              final ratio = remainingToSell / lot.shares;
-              final costPart = lot.costBasisBase * ratio;
-              consumedCost += costPart;
-              lot.shares -= remainingToSell;
-              lot.costBasisBase -= costPart;
-              remainingToSell = 0.0;
+          if (tx.shares > 0) {
+            double remainingToSell = tx.shares;
+            double soldLongShares = 0.0;
+            double consumedCost = 0.0;
+            while (remainingToSell > 1e-9 && lots.isNotEmpty) {
+              final lot = lots.first;
+              if (lot.shares <= remainingToSell + 1e-9) {
+                consumedCost += lot.costBasisBase;
+                soldLongShares += lot.shares;
+                remainingToSell -= lot.shares;
+                lots.removeAt(0);
+              } else {
+                final ratio = remainingToSell / lot.shares;
+                final costPart = lot.costBasisBase * ratio;
+                consumedCost += costPart;
+                soldLongShares += remainingToSell;
+                lot.shares -= remainingToSell;
+                lot.costBasisBase -= costPart;
+                remainingToSell = 0.0;
+              }
+            }
+            double remainingProceeds = amountBase;
+            if (soldLongShares > 1e-9) {
+              final longProceeds =
+                  remainingToSell <= 1e-9 ? amountBase : amountBase * (soldLongShares / tx.shares);
+              realizedBySec[secUuid] =
+                  (realizedBySec[secUuid] ?? 0.0) + (longProceeds - consumedCost);
+              remainingProceeds = amountBase - longProceeds;
+            }
+            // Any oversold shares open a FIFO short lot (no phantom realized profit before cover)
+            if (remainingToSell > 1e-9) {
+              shortLots.add(_FifoLot(remainingToSell, remainingProceeds));
             }
           }
-          final realized = amountBase - consumedCost;
-          realizedBySec[secUuid] = (realizedBySec[secUuid] ?? 0.0) + realized;
         case PortfolioTransactionType.transferIn:
         case PortfolioTransactionType.transferOut:
           // Internal portfolio transfers cancel out across the total client FIFO pool
@@ -235,12 +283,16 @@ class _StatementEngine {
 
     for (final sec in client.securities) {
       final lots = lotsBySec[sec.uuid] ?? const [];
-      final shares = lots.fold(0.0, (s, l) => s + l.shares);
-      final costBasis = lots.fold(0.0, (s, l) => s + l.costBasisBase);
+      final shortLots = shortLotsBySec[sec.uuid] ?? const [];
+      final longShares = lots.fold(0.0, (s, l) => s + l.shares);
+      final shortShares = shortLots.fold(0.0, (s, l) => s + l.shares);
+      final shares = longShares - shortShares;
+      final costBasis = lots.fold(0.0, (s, l) => s + l.costBasisBase) -
+          shortLots.fold(0.0, (s, l) => s + l.costBasisBase);
       final realized = realizedBySec[sec.uuid] ?? 0.0;
       totalRealized += realized;
 
-      if (shares <= 1e-8) continue;
+      if (shares.abs() <= 1e-8) continue;
 
       final priceNative = sec.getPriceOn(end);
       final valueNative = shares * priceNative;
@@ -254,9 +306,10 @@ class _StatementEngine {
           ? convertTracked(shares * prevPriceNative, sec.currencyCode, prevPriceDate)
           : 0.0;
       final dailyChangeBase =
-          (hasFreshDailyChange && prevValueBase > 1e-9) ? valueBase - prevValueBase : 0.0;
-      final dailyChangeRatio =
-          (hasFreshDailyChange && prevValueBase > 1e-9) ? dailyChangeBase / prevValueBase : 0.0;
+          (hasFreshDailyChange && prevValueBase.abs() > 1e-9) ? valueBase - prevValueBase : 0.0;
+      final dailyChangeRatio = (hasFreshDailyChange && prevValueBase.abs() > 1e-9)
+          ? dailyChangeBase / prevValueBase.abs()
+          : 0.0;
 
       totalSecBase += valueBase;
       totalCostBasis += costBasis;

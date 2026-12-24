@@ -42,6 +42,16 @@ class AppColors {
     Color(0xFFF97316), // Orange
     Color(0xFFEF4444), // Red
   ];
+
+  /// Picks whichever of white or dark slate gives the higher WCAG contrast ratio
+  /// against a translucent [cellColor] composited over [surfaceColor].
+  static Color contrastingTextOn(Color cellColor, Color surfaceColor) {
+    final blended = Color.alphaBlend(cellColor, surfaceColor);
+    final lum = blended.computeLuminance();
+    final whiteContrast = (1.0 + 0.05) / (lum + 0.05);
+    final darkContrast = (lum + 0.05) / (lightTextPrimary.computeLuminance() + 0.05);
+    return whiteContrast >= darkContrast ? Colors.white : lightTextPrimary;
+  }
 }
 
 class AppTheme {

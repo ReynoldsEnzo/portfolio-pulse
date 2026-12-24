@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
@@ -29,9 +30,51 @@ class WebDavFileEntry {
 class WebDavSyncService {
   static const int maxDownloadBytes = 100 * 1024 * 1024; // 100 MB safety cap
   static const int maxPropfindBytes = 10 * 1024 * 1024; // 10 MB XML listing cap
+  static const Duration defaultStreamChunkTimeout = Duration(seconds: 30);
+  static const Duration defaultTotalTransferTimeout = Duration(minutes: 3);
   final http.Client _http;
+  final Duration _streamChunkTimeout;
+  final Duration _totalTransferTimeout;
 
-  WebDavSyncService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
+  WebDavSyncService({
+    http.Client? httpClient,
+    Duration? streamChunkTimeout,
+    Duration? totalTransferTimeout,
+  })  : _http = httpClient ?? http.Client(),
+        _streamChunkTimeout = streamChunkTimeout ?? defaultStreamChunkTimeout,
+        _totalTransferTimeout = totalTransferTimeout ?? defaultTotalTransferTimeout;
+
+  Future<Uint8List> _readBoundedStream(
+    Stream<List<int>> stream, {
+    required int maxBytes,
+    required String tooLargeMessage,
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    final deadline = DateTime.now().add(_totalTransferTimeout);
+    int total = 0;
+    await for (final chunk in stream.timeout(_streamChunkTimeout)) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException(
+          'Transfert WebDAV expiré.',
+          _totalTransferTimeout,
+        );
+      }
+      total += chunk.length;
+      if (total > maxBytes) {
+        throw FormatException(tooLargeMessage);
+      }
+      builder.add(chunk);
+    }
+    return builder.toBytes();
+  }
+
+  Future<void> _drainSafely(Stream<List<int>> stream) async {
+    try {
+      await stream.drain<void>().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Best-effort drain on error/redirect/upload completion; never hang indefinitely.
+    }
+  }
 
   void close() => _http.close();
 
@@ -89,25 +132,21 @@ class WebDavSyncService {
 
     final streamed = await _http.send(req).timeout(const Duration(seconds: 15));
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
-      await streamed.stream.drain<void>();
+      await _drainSafely(streamed.stream);
       throw const FormatException(
         'Sécurité WebDAV : redirection HTTP bloquée lors du listage PROPFIND.',
       );
     }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      await streamed.stream.drain<void>();
+      await _drainSafely(streamed.stream);
       throw Exception('Erreur WebDAV PROPFIND (${streamed.statusCode})');
     }
-    final builder = BytesBuilder(copy: false);
-    int total = 0;
-    await for (final chunk in streamed.stream) {
-      total += chunk.length;
-      if (total > maxPropfindBytes) {
-        throw const FormatException('Réponse WebDAV PROPFIND trop volumineuse (> 10 Mo).');
-      }
-      builder.add(chunk);
-    }
-    final body = utf8.decode(builder.toBytes(), allowMalformed: true);
+    final rawBytes = await _readBoundedStream(
+      streamed.stream,
+      maxBytes: maxPropfindBytes,
+      tooLargeMessage: 'Réponse WebDAV PROPFIND trop volumineuse (> 10 Mo).',
+    );
+    final body = utf8.decode(rawBytes, allowMalformed: true);
 
     final doc = XmlDocument.parse(body);
     final entries = <WebDavFileEntry>[];
@@ -155,27 +194,21 @@ class WebDavSyncService {
       ..headers.addAll(_authHeaders(username, password));
     final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
-      await streamed.stream.drain<void>();
+      await _drainSafely(streamed.stream);
       throw const FormatException(
         'Sécurité WebDAV : redirection HTTP bloquée (protège vos identifiants).',
       );
     }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      await streamed.stream.drain<void>();
+      await _drainSafely(streamed.stream);
       throw Exception('Erreur téléchargement WebDAV (${streamed.statusCode})');
     }
-    final builder = BytesBuilder(copy: false);
-    int total = 0;
-    await for (final chunk in streamed.stream) {
-      total += chunk.length;
-      if (total > maxDownloadBytes) {
-        throw const FormatException(
-          'Fichier WebDAV trop volumineux (> 100 Mo).',
-        );
-      }
-      builder.add(chunk);
-    }
-    return (builder.toBytes(), streamed.headers['etag']);
+    final downloadedBytes = await _readBoundedStream(
+      streamed.stream,
+      maxBytes: maxDownloadBytes,
+      tooLargeMessage: 'Fichier WebDAV trop volumineux (> 100 Mo).',
+    );
+    return (downloadedBytes, streamed.headers['etag']);
   }
 
   /// Uploads a `.portfolio` file via HTTP PUT (with redirects strictly disabled).
@@ -200,8 +233,8 @@ class WebDavSyncService {
       ..headers.addAll(headers)
       ..bodyBytes = bytes;
     final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
-    // Always drain response stream so the underlying TCP socket is returned to the pool.
-    await streamed.stream.drain<void>();
+    // Always drain response stream with a bounded timeout so the socket is returned safely.
+    await _drainSafely(streamed.stream);
 
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
       throw const FormatException(
@@ -244,7 +277,7 @@ class WebDavSyncService {
       ..headers.addAll(_authHeaders(username, password));
     try {
       final streamed = await _http.send(req).timeout(const Duration(seconds: 10));
-      await streamed.stream.drain<void>();
+      await _drainSafely(streamed.stream);
       if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
         final etag = streamed.headers['etag'];
         return (etag != null && etag.isNotEmpty) ? etag : null;

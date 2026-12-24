@@ -420,6 +420,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool? includeCachedQuotes,
+    VoidCallback? onErrorRollback,
   }) async {
     final client = state.client;
     final entry = state.activeEntry;
@@ -466,6 +467,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       );
       unawaited(_syncHomeWidget(client, e.entry));
     } catch (e) {
+      onErrorRollback?.call();
       AppLogger.error('Storage', 'Save mutation failed', e);
       if (epoch == _portfolioEpoch && state.activeEntry?.id == entryId) {
         state = state.copyWith(
@@ -527,23 +529,40 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     await _persistMutation(markUnsynced: false, forceOverwriteSaf: true);
   }
 
-  /// Updates the active portfolio's WebDAV href & ETag metadata atomically in the registry.
+  /// Captures the active portfolio identity, epoch, and persisted mutation sequence
+  /// before an external async upload (e.g. WebDAV) starts, so post-upload metadata
+  /// updates can detect mid-upload local edits or portfolio switches.
+  ({String entryId, int epoch, int mutationSeq})? captureSyncSnapshot() {
+    final entry = state.activeEntry;
+    if (entry == null) return null;
+    return (entryId: entry.id, epoch: _portfolioEpoch, mutationSeq: _mutationSeq);
+  }
+
+  /// Updates a portfolio's WebDAV href & ETag metadata atomically in the registry.
+  /// Pass [entryId], [startEpoch], and [startMutationSeq] from [captureSyncSnapshot]
+  /// taken BEFORE the WebDAV upload begins so mid-upload edits preserve
+  /// `hasUnsyncedChanges = true` and portfolio switches never stamp the wrong entry.
   Future<void> updateActiveEntryWebDav({
     required String href,
     required String? etag,
+    String? entryId,
+    int? startEpoch,
+    int? startMutationSeq,
   }) async {
-    final entry = state.activeEntry;
-    if (entry == null) return;
-    final epoch = _portfolioEpoch;
-    final entryId = entry.id;
-    final startRevision = state.revision;
-    final startMutationSeq = _mutationSeq;
-    final updated = await _storage.updateEntryMetadata(
-      entryId,
+    final targetEntryId = entryId ?? state.activeEntry?.id;
+    if (targetEntryId == null) return;
+    final epoch = startEpoch ?? _portfolioEpoch;
+    final baselineMutationSeq = startMutationSeq ?? _mutationSeq;
+
+    bool isSameContext() =>
+        epoch == _portfolioEpoch && state.activeEntry?.id == targetEntryId;
+    bool wasMutatedLocally() => _mutationSeq != baselineMutationSeq;
+
+    var updated = await _storage.updateEntryMetadata(
+      targetEntryId,
       (curr) {
-        final sameContext = epoch == _portfolioEpoch && state.activeEntry?.id == entryId;
-        final mutated = sameContext &&
-            (state.revision != startRevision || _mutationSeq != startMutationSeq);
+        final sameContext = isSameContext();
+        final mutated = sameContext && wasMutatedLocally();
         return curr.copyWith(
           webdavHref: href,
           webdavEtag: etag,
@@ -553,12 +572,22 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       },
     );
     if (updated != null) {
+      // Re-check in case a persisted local mutation occurred while updateEntryMetadata awaited.
+      if (isSameContext() && !updated.hasUnsyncedChanges && wasMutatedLocally()) {
+        updated = await _storage.updateEntryMetadata(
+              targetEntryId,
+              (curr) => curr.copyWith(hasUnsyncedChanges: true),
+            ) ??
+            updated.copyWith(hasUnsyncedChanges: true);
+      }
       final entries = await _storage.listEntries();
-      if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
+      if (!isSameContext()) {
         state = state.copyWith(entries: entries);
         return;
       }
-      state = state.copyWith(activeEntry: updated, entries: entries);
+      final finalEntry =
+          wasMutatedLocally() ? updated.copyWith(hasUnsyncedChanges: true) : updated;
+      state = state.copyWith(activeEntry: finalEntry, entries: entries);
     }
   }
 
@@ -658,6 +687,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     final targetPassword = targetFormat.isEncrypted ? password : null;
     final writeCachedQuotes = await _shouldPersistQuotesToFile();
     if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) return;
+    _mutationSeq++;
     final PortfolioFileEntry saved;
     try {
       saved = await _storage.convertEntryFormat(

@@ -29,6 +29,7 @@ class DashboardScreen extends ConsumerStatefulWidget {
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   PortfolioChartMode _chartMode = PortfolioChartMode.ttwror; // Default: TTWROR % curve like original PP mobile
   _AssetSort _sort = _AssetSort.valueDesc;
+  bool _isExecutingQuickDca = false;
 
   @override
   Widget build(BuildContext context) {

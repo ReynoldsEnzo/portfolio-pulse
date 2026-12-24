@@ -347,3 +347,63 @@ final unifiedTransactionsProvider = Provider<List<UnifiedTransaction>>((ref) {
   ref.watch(portfolioProvider.select((s) => s.revision));
   return PortfolioAnalyticsEngine.buildUnifiedTransactions(client);
 });
+
+class RiskAndFeesAnalytics {
+  final String baseCurrency;
+  final double totalWealthBase;
+  final List<MapEntry<String, double>> fxEntries;
+  final ({List<Security> securities, List<List<double>> matrix}) correlation;
+  final ({
+    Map<int, double> feesByYear,
+    Map<int, double> taxesByYear,
+    double totalFees,
+    double totalTaxes,
+  }) feesReport;
+  final List<int> feeAndTaxYears;
+
+  const RiskAndFeesAnalytics({
+    required this.baseCurrency,
+    required this.totalWealthBase,
+    required this.fxEntries,
+    required this.correlation,
+    required this.feesReport,
+    required this.feeAndTaxYears,
+  });
+}
+
+/// Memoized provider for Risk & Fees analytics strictly scoped to [filteredClientProvider]
+/// and synchronized with [statementOfAssetsProvider] (zero heavy computation in widget `build()`).
+final riskAndFeesAnalyticsProvider = Provider<RiskAndFeesAnalytics?>((ref) {
+  final client = ref.watch(filteredClientProvider);
+  if (client == null) return null;
+  final expectedKey = ref.watch(
+    portfolioProvider.select((s) => (
+          s.activeEntry?.id,
+          s.revision,
+          s.selectedPortfolioUuid,
+          s.selectedAccountUuid,
+        )),
+  );
+  final stmtState = ref.watch(
+    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+  );
+  final stmt = stmtState.$1;
+  // Never combine a newly-filtered client with a stale StatementOfAssets while the Isolate runs
+  if (stmt == null || stmtState.$2 != expectedKey) return null;
+
+  final fxExposure = PortfolioAnalyticsEngine.computeCurrencyExposure(client, statement: stmt);
+  final fxEntries = fxExposure.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+  final correlation = PortfolioAnalyticsEngine.computeCorrelationMatrix(client, statement: stmt);
+  final feesReport = PortfolioAnalyticsEngine.computeFeesAndTaxesByYear(client);
+  final allYears = {...feesReport.feesByYear.keys, ...feesReport.taxesByYear.keys}.toList()
+    ..sort((a, b) => b.compareTo(a));
+
+  return RiskAndFeesAnalytics(
+    baseCurrency: client.baseCurrency,
+    totalWealthBase: stmt.totalWealthBase,
+    fxEntries: fxEntries,
+    correlation: correlation,
+    feesReport: feesReport,
+    feeAndTaxYears: allYears,
+  );
+});

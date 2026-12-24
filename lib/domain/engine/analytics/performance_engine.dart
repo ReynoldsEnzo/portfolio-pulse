@@ -73,6 +73,7 @@ class _PerformanceEngine {
     while (!cur.isAfter(end)) {
       double dayInflows = 0.0;
       double dayOutflows = 0.0;
+      double dayInvestedDelta = 0.0;
       final curKey = PortfolioAnalyticsEngine._dayKey(cur);
 
       // Apply account transactions for cur
@@ -83,10 +84,14 @@ class _PerformanceEngine {
           cashByAcc[acc.uuid] = (cashByAcc[acc.uuid] ?? 0.0) + signedNative;
 
           final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(client, tx.amount, tx.currencyCode, cur, tx.units);
+          final isSyntheticSweep =
+              tx.source == PortfolioAnalyticsEngine._envelopeDividendSweepSource;
           if (tx.type == AccountTransactionType.deposit) {
             dayInflows += baseAmt;
+            if (!isSyntheticSweep) dayInvestedDelta += baseAmt;
           } else if (tx.type == AccountTransactionType.removal) {
             dayOutflows += baseAmt;
+            if (!isSyntheticSweep) dayInvestedDelta -= baseAmt;
           }
 
           if (!cur.isBefore(start)) {
@@ -123,8 +128,10 @@ class _PerformanceEngine {
           // Inbound/outbound deliveries are external flows (they don't touch a cash account)
           if (tx.type == PortfolioTransactionType.deliveryInbound) {
             dayInflows += baseAmt;
+            dayInvestedDelta += baseAmt;
           } else if (tx.type == PortfolioTransactionType.deliveryOutbound) {
             dayOutflows += baseAmt;
+            dayInvestedDelta -= baseAmt;
           }
 
           if (!cur.isBefore(start)) {
@@ -135,7 +142,7 @@ class _PerformanceEngine {
       }
 
       final dayExternalFlow = dayInflows - dayOutflows;
-      cumulativeInvested += dayExternalFlow;
+      cumulativeInvested += dayInvestedDelta;
 
       // Compute end-of-day valuation
       double secVal = 0.0;
@@ -164,10 +171,11 @@ class _PerformanceEngine {
       // Compute daily TTWROR return (exact Portfolio Performance convention:
       // inflows enter at start of day -> denom = prevWealth + dayInflows;
       // outflows leave at end of day -> endAdjusted = totalWealth + dayOutflows).
-      // Handles simultaneous deposits AND withdrawals on the exact same day cleanly!
+      // Guard against negative starting equity (overdraft/margin debt) so a deposit
+      // covering a negative balance never creates a near-zero denominator explosion.
       double dailyReturn = 0.0;
       final denom = prevWealth + dayInflows;
-      if (denom > 1e-4) {
+      if (prevWealth >= -1e-4 && denom > 1e-4) {
         final endAdjusted = totalWealth + dayOutflows;
         dailyReturn = (endAdjusted / denom) - 1.0;
       }
@@ -192,7 +200,7 @@ class _PerformanceEngine {
           startWealth = prevWealth;
           ttwrorFactor = 1.0;
           periodPeakFactor = 1.0;
-          if (startWealth > 1e-4) {
+          if (startWealth.abs() > 1e-4) {
             irrCashFlows.add((DateTime(cur.year, cur.month, cur.day - 1), -startWealth));
           }
         }
@@ -242,7 +250,7 @@ class _PerformanceEngine {
 
     final baseIrrCashFlows = List<(DateTime, double)>.of(irrCashFlows);
     final endWealth = periodSeries.isNotEmpty ? periodSeries.last.totalWealth : 0.0;
-    if (endWealth > 1e-4) {
+    if (endWealth.abs() > 1e-4) {
       irrCashFlows.add((end, endWealth));
     }
 
@@ -361,12 +369,15 @@ class _PerformanceEngine {
         sampleValues[s] = finalIrr.isFinite ? finalIrr : 0.0;
         continue;
       }
-      if (idx == 0 || prefixFlows.isEmpty || pt.totalWealth <= 1e-4) {
+      if (idx == 0 || prefixFlows.isEmpty) {
         sampleValues[s] = 0.0;
         continue;
       }
 
-      final flows = List<(DateTime, double)>.of(prefixFlows)..add((pt.date, pt.totalWealth));
+      final flows = List<(DateTime, double)>.of(prefixFlows);
+      if (pt.totalWealth.abs() > 1e-4) {
+        flows.add((pt.date, pt.totalWealth));
+      }
       final rawIrr = PortfolioAnalyticsEngine._solveIrr(flows);
       if (!rawIrr.isFinite) {
         sampleValues[s] = 0.0;

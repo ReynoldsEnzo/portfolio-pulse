@@ -568,12 +568,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       if (port == null || sec == null) return;
 
       setState(() => _isSaving = true);
-      bool addedPendingSecurity = false;
       try {
-        if (usePendingSec) {
-          await notifier.saveSecurity(pendingSec, persist: false);
-          addedPendingSecurity = true;
-        }
         final pType = switch (_mode) {
           TransactionEditorMode.buy => PortfolioTransactionType.buy,
           TransactionEditorMode.sell => PortfolioTransactionType.sell,
@@ -598,12 +593,10 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           originalAccount: widget.existing?.account,
           originalAccountTx:
               widget.existing?.portfolioTx == null ? widget.existing?.accountTx : null,
+          pendingNewSecurity: usePendingSec ? pendingSec : null,
         );
         if (mounted) Navigator.of(context).pop(true);
       } catch (e) {
-        if (addedPendingSecurity && pendingSec != null) {
-          client.securities.removeWhere((s) => s.uuid == pendingSec.uuid);
-        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('$e')),
@@ -617,12 +610,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       if (acc == null) return;
 
       setState(() => _isSaving = true);
-      bool addedPendingSecurity = false;
       try {
-        if (usePendingSec) {
-          await notifier.saveSecurity(pendingSec, persist: false);
-          addedPendingSecurity = true;
-        }
         final aType = switch (_mode) {
           TransactionEditorMode.dividend => AccountTransactionType.dividends,
           TransactionEditorMode.deposit => AccountTransactionType.deposit,
@@ -654,12 +642,10 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           originalAccount: widget.existing?.account,
           originalPortfolio: widget.existing?.portfolio,
           originalPortfolioTx: widget.existing?.portfolioTx,
+          pendingNewSecurity: usePendingSec ? pendingSec : null,
         );
         if (mounted) Navigator.of(context).pop(true);
       } catch (e) {
-        if (addedPendingSecurity && pendingSec != null) {
-          client.securities.removeWhere((s) => s.uuid == pendingSec.uuid);
-        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('$e')),

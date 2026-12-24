@@ -5,6 +5,68 @@ extension PortfolioCrudExtension on PortfolioController {
   // TRANSACTIONS CRUD
   // ---------------------------------------------------------------------------
 
+  VoidCallback _captureTransactionRollback(
+    PortfolioClient client, {
+    Portfolio? extraPortfolio,
+    Portfolio? extraOriginalPortfolio,
+    Account? extraAccount,
+    Account? extraOriginalAccount,
+    Account? extraTargetAccount,
+    Security? addedPendingSecurity,
+  }) {
+    final portSnapshots = <Portfolio, List<PortfolioTransaction>>{
+      for (final p in client.portfolios) p: List<PortfolioTransaction>.of(p.transactions),
+    };
+    if (extraPortfolio != null) {
+      portSnapshots.putIfAbsent(
+        extraPortfolio,
+        () => List<PortfolioTransaction>.of(extraPortfolio.transactions),
+      );
+    }
+    if (extraOriginalPortfolio != null) {
+      portSnapshots.putIfAbsent(
+        extraOriginalPortfolio,
+        () => List<PortfolioTransaction>.of(extraOriginalPortfolio.transactions),
+      );
+    }
+    final accSnapshots = <Account, List<AccountTransaction>>{
+      for (final a in client.accounts) a: List<AccountTransaction>.of(a.transactions),
+    };
+    if (extraAccount != null) {
+      accSnapshots.putIfAbsent(
+        extraAccount,
+        () => List<AccountTransaction>.of(extraAccount.transactions),
+      );
+    }
+    if (extraOriginalAccount != null) {
+      accSnapshots.putIfAbsent(
+        extraOriginalAccount,
+        () => List<AccountTransaction>.of(extraOriginalAccount.transactions),
+      );
+    }
+    if (extraTargetAccount != null) {
+      accSnapshots.putIfAbsent(
+        extraTargetAccount,
+        () => List<AccountTransaction>.of(extraTargetAccount.transactions),
+      );
+    }
+    return () {
+      portSnapshots.forEach((p, txs) {
+        p.transactions
+          ..clear()
+          ..addAll(txs);
+      });
+      accSnapshots.forEach((a, txs) {
+        a.transactions
+          ..clear()
+          ..addAll(txs);
+      });
+      if (addedPendingSecurity != null) {
+        client.securities.removeWhere((s) => s.uuid == addedPendingSecurity.uuid);
+      }
+    };
+  }
+
   Future<void> addBuyOrSell({
     required Portfolio portfolio,
     Account? account,
@@ -22,10 +84,28 @@ extension PortfolioCrudExtension on PortfolioController {
     Portfolio? originalPortfolio,
     Account? originalAccount,
     AccountTransaction? originalAccountTx,
+    Security? pendingNewSecurity,
     bool persist = true,
   }) async {
     final client = _s.client;
     if (client == null) return;
+
+    final addedPendingSec = pendingNewSecurity != null &&
+        !client.securities.any((s) => s.uuid == pendingNewSecurity.uuid);
+    final rollback = persist
+        ? _captureTransactionRollback(
+            client,
+            extraPortfolio: portfolio,
+            extraOriginalPortfolio: originalPortfolio,
+            extraAccount: account,
+            extraOriginalAccount: originalAccount,
+            addedPendingSecurity: addedPendingSec ? pendingNewSecurity : null,
+          )
+        : null;
+
+    if (addedPendingSec) {
+      client.securities.add(pendingNewSecurity);
+    }
 
     // Remove the original transaction from its ORIGINAL container (prevents duplication
     // if the user moved the tx to a different portfolio or switched from account -> security!)
@@ -115,7 +195,7 @@ extension PortfolioCrudExtension on PortfolioController {
     }
 
     portfolio.transactions.add(pTx);
-    if (persist) await _persistMutation();
+    if (persist) await _persistMutation(onErrorRollback: rollback);
   }
 
   Future<void> addAccountTransaction({
@@ -133,9 +213,25 @@ extension PortfolioCrudExtension on PortfolioController {
     Account? originalAccount,
     Portfolio? originalPortfolio,
     PortfolioTransaction? originalPortfolioTx,
+    Security? pendingNewSecurity,
   }) async {
     final client = _s.client;
     if (client == null) return;
+
+    final addedPendingSec = pendingNewSecurity != null &&
+        !client.securities.any((s) => s.uuid == pendingNewSecurity.uuid);
+    final rollback = _captureTransactionRollback(
+      client,
+      extraOriginalPortfolio: originalPortfolio,
+      extraAccount: account,
+      extraOriginalAccount: originalAccount,
+      extraTargetAccount: transferTargetAccount,
+      addedPendingSecurity: addedPendingSec ? pendingNewSecurity : null,
+    );
+
+    if (addedPendingSec) {
+      client.securities.add(pendingNewSecurity);
+    }
 
     // Remove the original transaction from its ORIGINAL container (prevents duplication/orphans!)
     if (originalPortfolioTx != null) {
@@ -220,7 +316,7 @@ extension PortfolioCrudExtension on PortfolioController {
     }
 
     account.transactions.add(tx);
-    await _persistMutation();
+    await _persistMutation(onErrorRollback: rollback);
   }
 
   Future<void> deletePortfolioTransaction(
@@ -228,11 +324,15 @@ extension PortfolioCrudExtension on PortfolioController {
     PortfolioTransaction tx, {
     bool persist = true,
   }) async {
+    final client = _s.client;
+    final rollback = (persist && client != null)
+        ? _captureTransactionRollback(client, extraPortfolio: portfolio)
+        : null;
     portfolio.transactions.removeWhere((t) => t.uuid == tx.uuid);
     final cross = tx.crossEntry;
-    if (cross != null && _s.client != null) {
+    if (cross != null && client != null) {
       if (cross.type == CrossEntryType.buySell && cross.accountUuid != null) {
-        final acc = _s.client!.findAccountByUuid(cross.accountUuid);
+        final acc = client.findAccountByUuid(cross.accountUuid);
         acc?.transactions.removeWhere((t) => t.uuid == cross.accountTransactionUuid);
       } else if (cross.type == CrossEntryType.portfolioTransfer) {
         final otherPortUuid = cross.portfolioFromTxUuid == tx.uuid
@@ -241,13 +341,13 @@ extension PortfolioCrudExtension on PortfolioController {
         final otherTxUuid = cross.portfolioFromTxUuid == tx.uuid
             ? cross.portfolioToTxUuid
             : cross.portfolioFromTxUuid;
-        _s.client!
+        client
             .findPortfolioByUuid(otherPortUuid)
             ?.transactions
             .removeWhere((t) => t.uuid == otherTxUuid);
       }
     }
-    if (persist) await _persistMutation();
+    if (persist) await _persistMutation(onErrorRollback: rollback);
   }
 
   Future<void> deleteAccountTransaction(
@@ -255,24 +355,28 @@ extension PortfolioCrudExtension on PortfolioController {
     AccountTransaction tx, {
     bool persist = true,
   }) async {
+    final client = _s.client;
+    final rollback = (persist && client != null)
+        ? _captureTransactionRollback(client, extraAccount: account)
+        : null;
     account.transactions.removeWhere((t) => t.uuid == tx.uuid);
     final cross = tx.crossEntry;
-    if (cross != null && _s.client != null) {
+    if (cross != null && client != null) {
       if (cross.type == CrossEntryType.buySell && cross.portfolioUuid != null) {
-        final port = _s.client!.findPortfolioByUuid(cross.portfolioUuid);
+        final port = client.findPortfolioByUuid(cross.portfolioUuid);
         port?.transactions.removeWhere((t) => t.uuid == cross.portfolioTransactionUuid);
       } else if (cross.type == CrossEntryType.accountTransfer) {
         final otherAccUuid =
             cross.accountFromTxUuid == tx.uuid ? cross.accountToUuid : cross.accountFromUuid;
         final otherTxUuid =
             cross.accountFromTxUuid == tx.uuid ? cross.accountToTxUuid : cross.accountFromTxUuid;
-        _s.client!
+        client
             .findAccountByUuid(otherAccUuid)
             ?.transactions
             .removeWhere((t) => t.uuid == otherTxUuid);
       }
     }
-    if (persist) await _persistMutation();
+    if (persist) await _persistMutation(onErrorRollback: rollback);
   }
 
   // ---------------------------------------------------------------------------

@@ -202,6 +202,201 @@ void main() {
       final xmlStr2 = PortfolioXmlCodec.encodeXml(decoded);
       expect(xmlStr2, equals(xmlStr));
     });
+
+    test('Non-standard xmlSectionOrder (<taxonomies> before <securities>/<accounts>) materializes assignments instead of dropping them', () {
+      final sec = Security(uuid: 'sec-1', name: 'MSCI World', currencyCode: 'EUR');
+      final acc = Account(uuid: 'acc-1', name: 'Cash EUR', currencyCode: 'EUR');
+      final port = Portfolio(uuid: 'port-1', name: 'Depot', referenceAccountUuid: acc.uuid);
+      final tax = Taxonomy(
+        id: 'tax-1',
+        name: 'Asset Allocation',
+        root: Classification(
+          id: 'cls-root',
+          name: 'Root',
+          weight: 10000,
+          children: [
+            Classification(
+              id: 'cls-eq',
+              name: 'Equities',
+              weight: 10000,
+              assignments: [
+                ClassificationAssignment(
+                  vehicleType: InvestmentVehicleType.security,
+                  vehicleUuid: sec.uuid,
+                  weight: 10000,
+                  rank: 0,
+                ),
+                ClassificationAssignment(
+                  vehicleType: InvestmentVehicleType.account,
+                  vehicleUuid: acc.uuid,
+                  weight: 5000,
+                  rank: 1,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final client = PortfolioClient(
+        baseCurrency: 'EUR',
+        securities: [sec],
+        accounts: [acc],
+        portfolios: [port],
+        taxonomies: [tax],
+        xmlSectionOrder: const [
+          'version',
+          'baseCurrency',
+          'taxonomies',
+          'portfolios',
+          'accounts',
+          'securities',
+          'watchlists',
+          'plans',
+          'properties',
+        ],
+      );
+
+      final xmlStr = PortfolioXmlCodec.encodeXml(client);
+      _assertStrictlyBackwardXStreamRefs(xmlStr);
+
+      final decoded = PortfolioXmlCodec.decodeXml(xmlStr);
+      expect(decoded.securities.single.uuid, sec.uuid);
+      expect(decoded.accounts.single.uuid, acc.uuid);
+      expect(decoded.portfolios.single.referenceAccountUuid, acc.uuid);
+      final assignments = decoded.taxonomies.single.root.children.single.assignments;
+      expect(assignments, hasLength(2));
+      expect(assignments[0].vehicleType, InvestmentVehicleType.security);
+      expect(assignments[0].vehicleUuid, sec.uuid);
+      expect(assignments[1].vehicleType, InvestmentVehicleType.account);
+      expect(assignments[1].vehicleUuid, acc.uuid);
+
+      // Second round-trip remains strictly byte-for-byte idempotent.
+      expect(PortfolioXmlCodec.encodeXml(decoded), equals(xmlStr));
+    });
+
+    test('Non-standard xmlSectionOrder (<dashboards> before domain sections) materializes preserved _pp_xstream_ref and omits deleted targets', () {
+      const nonStandardXml = '''<?xml version="1.0" encoding="UTF-8"?>
+<client id="1">
+  <version>69</version>
+  <baseCurrency>EUR</baseCurrency>
+  <dashboards id="50">
+    <dashboard id="51">
+      <name>Overview</name>
+      <widget id="52">
+        <security reference="3"/>
+        <account reference="10"/>
+        <portfolio reference="15"/>
+        <taxonomy reference="22"/>
+        <classification reference="26"/>
+      </widget>
+    </dashboard>
+  </dashboards>
+  <securities id="2">
+    <security id="3">
+      <uuid>sec-1</uuid>
+      <name>World ETF</name>
+      <currencyCode>EUR</currencyCode>
+      <prices id="4">
+        <price t="2025-01-10" v="10000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security id="300">
+      <uuid>sec-to-delete</uuid>
+      <name>Deleted ETF</name>
+      <currencyCode>EUR</currencyCode>
+      <prices id="301"/>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists id="6"/>
+  <accounts id="9">
+    <account id="10">
+      <uuid>acc-1</uuid>
+      <name>Cash</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions id="11"/>
+    </account>
+  </accounts>
+  <portfolios id="14">
+    <portfolio id="15">
+      <uuid>port-1</uuid>
+      <name>Depot</name>
+      <isRetired>false</isRetired>
+      <referenceAccount reference="10"/>
+      <transactions id="16"/>
+    </portfolio>
+  </portfolios>
+  <plans id="18"/>
+  <taxonomies id="21">
+    <taxonomy id="22">
+      <id>tax-1</id>
+      <name>Regions</name>
+      <dimensions id="23"/>
+      <root id="24">
+        <id>cls-root</id>
+        <name>Root</name>
+        <children id="25">
+          <classification id="26">
+            <id>cls-eu</id>
+            <name>Europe</name>
+            <parent reference="24"/>
+            <children id="27"/>
+            <assignments id="28">
+              <assignment id="29">
+                <investmentVehicle class="security" reference="3"/>
+                <weight>10000</weight>
+                <rank>0</rank>
+              </assignment>
+            </assignments>
+            <weight>10000</weight>
+            <rank>0</rank>
+          </classification>
+        </children>
+        <assignments id="290"/>
+        <weight>10000</weight>
+        <rank>0</rank>
+      </root>
+    </taxonomy>
+  </taxonomies>
+  <properties id="39"/>
+</client>''';
+
+      final client = PortfolioXmlCodec.decodeXml(nonStandardXml);
+      // Also inject a preserved ref to a deleted security to verify it is still omitted cleanly.
+      client.preservedSections['dashboards'] = client.preservedSections['dashboards']!.replaceFirst(
+        '</widget>',
+        '  <deletedSec _pp_xstream_ref="security:sec-deleted-missing"/>\n      </widget>',
+      );
+      client.securities.removeWhere((s) => s.uuid == 'sec-to-delete');
+
+      final encoded = PortfolioXmlCodec.encodeXml(client);
+      _assertStrictlyBackwardXStreamRefs(encoded);
+
+      final doc = XmlDocument.parse(encoded);
+      final widgetEl = doc.rootElement
+          .getElement('dashboards')!
+          .getElement('dashboard')!
+          .getElement('widget')!;
+      expect(widgetEl.getElement('security'), isNotNull);
+      expect(widgetEl.getElement('account'), isNotNull);
+      expect(widgetEl.getElement('portfolio'), isNotNull);
+      expect(widgetEl.getElement('taxonomy'), isNotNull);
+      expect(widgetEl.getElement('classification'), isNotNull);
+      expect(widgetEl.getElement('deletedSec'), isNull);
+
+      final decoded = PortfolioXmlCodec.decodeXml(encoded);
+      expect(decoded.securities.single.uuid, 'sec-1');
+      expect(decoded.accounts.single.uuid, 'acc-1');
+      expect(decoded.portfolios.single.uuid, 'port-1');
+      expect(decoded.taxonomies.single.root.children.single.id, 'cls-eu');
+      expect(decoded.taxonomies.single.root.children.single.assignments.single.vehicleUuid, 'sec-1');
+
+      // Second round-trip remains strictly byte-for-byte idempotent.
+      expect(PortfolioXmlCodec.encodeXml(decoded), equals(encoded));
+    });
   });
 
   group('Protobuf: Multi-currency transfer editing & proto3 zero defaults', () {

@@ -55,11 +55,14 @@ class BackgroundAlertsScheduler {
       final sd = plan.startDate;
       final startIso =
           '${sd.year.toString().padLeft(4, '0')}-${sd.month.toString().padLeft(2, '0')}-${sd.day.toString().padLeft(2, '0')}';
+      final acc = client.findAccountByUuid(plan.accountUuid);
+      final sec = client.findSecurityByUuid(plan.securityUuid);
+      final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
       dcaPayload.add({
         'name': plan.name,
         'startDate': startIso,
         'intervalMonths': plan.intervalMonths <= 0 ? 1 : plan.intervalMonths,
-        'amountLabel': AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency),
+        'amountLabel': AppFormatters.currency(plan.amount, currencyCode: planCurrency),
       });
     }
 

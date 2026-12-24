@@ -47,16 +47,16 @@ class SecurityPosition {
     this.firstTransactionDate,
   });
 
-  double get averageCostBase => shares > 1e-9 ? fifoCostBasisBase / shares : 0.0;
+  double get averageCostBase => shares.abs() > 1e-9 ? (fifoCostBasisBase / shares).abs() : 0.0;
   double get unrealizedGainBase => marketValueBase - fifoCostBasisBase;
   double get unrealizedGainRatio =>
-      fifoCostBasisBase > 1e-6 ? unrealizedGainBase / fifoCostBasisBase : 0.0;
+      fifoCostBasisBase.abs() > 1e-6 ? unrealizedGainBase / fifoCostBasisBase.abs() : 0.0;
   double get totalGainBase => unrealizedGainBase + realizedGainBase + dividendsBase;
 
   /// Uses total historical capital invested (never smaller than remaining FIFO cost)
   /// so partial sales do not artificially inflate the total gain percentage.
   double get totalGainRatio {
-    final denom = max(fifoCostBasisBase, totalInvestedBase);
+    final denom = max(fifoCostBasisBase.abs(), totalInvestedBase.abs());
     return denom > 1e-6 ? totalGainBase / denom : 0.0;
   }
 }

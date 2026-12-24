@@ -41,10 +41,13 @@ class _XmlDecoder {
     // sections are mapped, so cross-section references resolve cleanly.
     final pendingPreserved = <(List<String>, List<XmlElement>)>[];
 
-    // 1. Parse Securities (resolving references on <security>, <latest>, and <events>)
-    final securitiesEl = root.getElement('securities');
+    // 1. Parse Securities (resolving references on <securities>, <security>, <latest>, and <events>)
+    final rawSecuritiesEl = root.getElement('securities');
+    final securitiesEl =
+        rawSecuritiesEl != null ? _resolveXStreamRef(rawSecuritiesEl, idMap) : null;
     if (securitiesEl != null) {
       elementToRefToken[securitiesEl] = 'section:securities';
+      elementToRefToken[rawSecuritiesEl!] = 'section:securities';
       for (final rawSecEl in securitiesEl.childElements.where((e) => e.name.local == 'security')) {
         final secEl = _resolveXStreamRef(rawSecEl, idMap);
         if (secEl == null) {
@@ -68,10 +71,13 @@ class _XmlDecoder {
     }
 
     // 2. Parse Watchlists
-    final watchlistsEl = root.getElement('watchlists');
+    final rawWatchlistsEl = root.getElement('watchlists');
+    final watchlistsEl =
+        rawWatchlistsEl != null ? _resolveXStreamRef(rawWatchlistsEl, idMap) : null;
     if (watchlistsEl != null) {
       const knownWatchlistChildren = {'name', 'securities'};
       elementToRefToken[watchlistsEl] = 'section:watchlists';
+      elementToRefToken[rawWatchlistsEl!] = 'section:watchlists';
       for (final rawWlEl in watchlistsEl.childElements.where((e) => e.name.local == 'watchlist')) {
         final wlEl = _resolveXStreamRef(rawWlEl, idMap);
         if (wlEl == null) continue;
@@ -104,7 +110,8 @@ class _XmlDecoder {
     // (In real PP Desktop XML, <accounts> comes before <portfolios>, so BuySell
     // crossEntries serialize <portfolio> inline inside <accounts> and <portfolios>
     // contains `<portfolio reference="../../accounts/.../crossEntry/portfolio"/>`!)
-    final accountsEl = root.getElement('accounts');
+    final rawAccountsEl = root.getElement('accounts');
+    final accountsEl = rawAccountsEl != null ? _resolveXStreamRef(rawAccountsEl, idMap) : null;
     final rawAccountTxs = <(XmlElement, AccountTransaction)>[];
     if (accountsEl != null) {
       const knownAccountChildren = {
@@ -117,6 +124,7 @@ class _XmlDecoder {
         'updatedAt',
       };
       elementToRefToken[accountsEl] = 'section:accounts';
+      elementToRefToken[rawAccountsEl!] = 'section:accounts';
       for (final rawAccEl in accountsEl.childElements.where((e) => e.name.local == 'account')) {
         final accEl = _resolveXStreamRef(rawAccEl, idMap);
         if (accEl == null) {
@@ -145,9 +153,11 @@ class _XmlDecoder {
         elementToRefToken[accEl] = 'account:${acc.uuid}';
         elementToRefToken[rawAccEl] = 'account:${acc.uuid}';
 
-        final txsEl = accEl.getElement('transactions');
+        final rawTxsEl = accEl.getElement('transactions');
+        final txsEl = rawTxsEl != null ? _resolveXStreamRef(rawTxsEl, idMap) : null;
         if (txsEl != null) {
           elementToRefToken[txsEl] = 'account-transactions:${acc.uuid}';
+          elementToRefToken[rawTxsEl!] = 'account-transactions:${acc.uuid}';
           for (final rawTxEl
               in txsEl.childElements.where((e) => e.name.local == 'account-transaction')) {
             final txEl = _resolveXStreamRef(rawTxEl, idMap);
@@ -175,7 +185,9 @@ class _XmlDecoder {
       }
     }
 
-    final portfoliosEl = root.getElement('portfolios');
+    final rawPortfoliosEl = root.getElement('portfolios');
+    final portfoliosEl =
+        rawPortfoliosEl != null ? _resolveXStreamRef(rawPortfoliosEl, idMap) : null;
     final rawPortfolioTxs = <(XmlElement, PortfolioTransaction)>[];
     if (portfoliosEl != null) {
       const knownPortfolioChildren = {
@@ -188,6 +200,7 @@ class _XmlDecoder {
         'updatedAt',
       };
       elementToRefToken[portfoliosEl] = 'section:portfolios';
+      elementToRefToken[rawPortfoliosEl!] = 'section:portfolios';
       for (final rawPortEl
           in portfoliosEl.childElements.where((e) => e.name.local == 'portfolio')) {
         final portEl = _resolveXStreamRef(rawPortEl, idMap);
@@ -224,9 +237,11 @@ class _XmlDecoder {
         elementToRefToken[portEl] = 'portfolio:${port.uuid}';
         elementToRefToken[rawPortEl] = 'portfolio:${port.uuid}';
 
-        final txsEl = portEl.getElement('transactions');
+        final rawTxsEl = portEl.getElement('transactions');
+        final txsEl = rawTxsEl != null ? _resolveXStreamRef(rawTxsEl, idMap) : null;
         if (txsEl != null) {
           elementToRefToken[txsEl] = 'portfolio-transactions:${port.uuid}';
+          elementToRefToken[rawTxsEl!] = 'portfolio-transactions:${port.uuid}';
           for (final rawTxEl
               in txsEl.childElements.where((e) => e.name.local == 'portfolio-transaction')) {
             final txEl = _resolveXStreamRef(rawTxEl, idMap);
@@ -286,7 +301,8 @@ class _XmlDecoder {
     }
 
     // 5. Parse Investment Plans
-    final plansEl = root.getElement('plans');
+    final rawPlansEl = root.getElement('plans');
+    final plansEl = rawPlansEl != null ? _resolveXStreamRef(rawPlansEl, idMap) : null;
     if (plansEl != null) {
       const knownPlanChildren = {
         'name',
@@ -303,6 +319,7 @@ class _XmlDecoder {
         'transactions',
       };
       elementToRefToken[plansEl] = 'section:plans';
+      elementToRefToken[rawPlansEl!] = 'section:plans';
       for (final rawPlanEl in plansEl.childElements.where((e) => e.name.local == 'plan')) {
         final planEl = _resolveXStreamRef(rawPlanEl, idMap);
         if (planEl == null) continue;
@@ -365,10 +382,13 @@ class _XmlDecoder {
     }
 
     // 6. Parse Taxonomies
-    final taxonomiesEl = root.getElement('taxonomies');
+    final rawTaxonomiesEl = root.getElement('taxonomies');
+    final taxonomiesEl =
+        rawTaxonomiesEl != null ? _resolveXStreamRef(rawTaxonomiesEl, idMap) : null;
     if (taxonomiesEl != null) {
       const knownTaxonomyChildren = {'id', 'name', 'source', 'dimensions', 'root'};
       elementToRefToken[taxonomiesEl] = 'section:taxonomies';
+      elementToRefToken[rawTaxonomiesEl!] = 'section:taxonomies';
       for (final rawTaxEl in taxonomiesEl.childElements.where((e) => e.name.local == 'taxonomy')) {
         final taxEl = _resolveXStreamRef(rawTaxEl, idMap);
         if (taxEl == null) continue;
@@ -419,9 +439,11 @@ class _XmlDecoder {
     }
 
     // 7. Parse Properties
-    final propsEl = root.getElement('properties');
+    final rawPropsEl = root.getElement('properties');
+    final propsEl = rawPropsEl != null ? _resolveXStreamRef(rawPropsEl, idMap) : null;
     if (propsEl != null) {
       elementToRefToken[propsEl] = 'section:properties';
+      elementToRefToken[rawPropsEl!] = 'section:properties';
       for (final entryEl in propsEl.childElements.where((e) => e.name.local == 'entry')) {
         final strings = entryEl.childElements.where((e) => e.name.local == 'string').toList();
         if (strings.length >= 2) {
@@ -658,6 +680,19 @@ class _XmlDecoder {
           );
         }
       });
+      return true;
+    }
+
+    // If a domain object was materialized inline inside a preserved section (e.g.
+    // <dashboards> before <securities> in non-standard section order), replace it
+    // with its symbolic `_pp_xstream_ref` so edits stay live and round-trips remain
+    // idempotent without duplicating the domain object.
+    final inlineDomainToken = elementToRefToken[node];
+    if (inlineDomainToken != null) {
+      final attrs = _preservedNodeAttrs(node, isIdRefMode: isIdRefMode, stripReference: true);
+      attrs[_XmlCodecHelpers._internalRefAttr] = inlineDomainToken;
+      if (nodeAnchor != null) attrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+      builder.element(tag, attributes: attrs);
       return true;
     }
 

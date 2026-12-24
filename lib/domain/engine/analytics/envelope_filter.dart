@@ -239,8 +239,13 @@ class _EnvelopeFilterEngine {
     final otherPortSecUuids = <String>{};
     final portDeltas = <String, List<(int dayKey, double delta)>>{};
     final totalDeltas = <String, List<(int dayKey, double delta)>>{};
+    final refCountByAcc = <String, int>{};
 
     for (final p in client.portfolios) {
+      final refUuid = p.referenceAccountUuid;
+      if (refUuid != null) {
+        refCountByAcc[refUuid] = (refCountByAcc[refUuid] ?? 0) + 1;
+      }
       final isTarget = p.uuid == port.uuid;
       for (final tx in p.transactions) {
         final dayKey = PortfolioAnalyticsEngine._dayKey(tx.date);
@@ -304,6 +309,13 @@ class _EnvelopeFilterEngine {
 
     for (final acc in client.accounts) {
       if (includedAccUuids.contains(acc.uuid)) continue;
+      // Skip exclusive reference accounts (refCount == 1) of other portfolios
+      // to avoid cross-portfolio dividend double-counting ("dividend theft").
+      // Only scan shared reference accounts (refCount > 1) or unreferenced
+      // secondary accounts (refCount == 0).
+      if (refCountByAcc[acc.uuid] == 1 && port.referenceAccountUuid != acc.uuid) {
+        continue;
+      }
       for (final tx in acc.transactions) {
         final secUuid = tx.securityUuid;
         if (secUuid == null || !portSecUuids.contains(secUuid)) continue;

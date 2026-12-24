@@ -188,15 +188,24 @@ class _PortfoliosTab extends ConsumerWidget {
   }
 }
 
-class _PlansTab extends ConsumerWidget {
+class _PlansTab extends ConsumerStatefulWidget {
   final PortfolioClient client;
   final bool discreet;
 
   const _PlansTab({required this.client, required this.discreet});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_PlansTab> createState() => _PlansTabState();
+}
+
+class _PlansTabState extends ConsumerState<_PlansTab> {
+  final Set<InvestmentPlan> _executingPlans = <InvestmentPlan>{};
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final client = widget.client;
+    final discreet = widget.discreet;
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _editPlan(context, ref),
@@ -212,6 +221,10 @@ class _PlansTab extends ConsumerWidget {
               itemBuilder: (context, i) {
                 final plan = client.plans[i];
                 final sec = client.findSecurityByUuid(plan.securityUuid);
+                final acc = client.findAccountByUuid(plan.accountUuid);
+                final planCurrency =
+                    acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
+                final isBusy = _executingPlans.contains(plan);
                 return FintechCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,7 +237,7 @@ class _PlansTab extends ConsumerWidget {
                           Text(
                             AppFormatters.currency(
                               plan.amount,
-                              currencyCode: client.baseCurrency,
+                              currencyCode: planCurrency,
                               discreet: discreet,
                             ),
                             style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primaryLight),
@@ -245,21 +258,22 @@ class _PlansTab extends ConsumerWidget {
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
                           OutlinedButton.icon(
-                            onPressed: () => _editPlan(context, ref, existing: plan, index: i),
+                            onPressed: isBusy
+                                ? null
+                                : () => _editPlan(context, ref, existing: plan, index: i),
                             icon: const Icon(Icons.edit_rounded, size: 16),
                             label: Text(l10n.commonEdit),
                           ),
                           const SizedBox(width: 8),
                           FilledButton.icon(
-                            onPressed: () async {
-                              await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(plan);
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(l10n.accPlanExecutedSnack(plan.name))),
-                                );
-                              }
-                            },
-                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                            onPressed: isBusy ? null : () => _confirmAndExecutePlan(client, plan),
+                            icon: isBusy
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.play_arrow_rounded, size: 18),
                             label: Text(l10n.commonExecute),
                           ),
                         ],
@@ -272,12 +286,63 @@ class _PlansTab extends ConsumerWidget {
     );
   }
 
+  Future<void> _confirmAndExecutePlan(
+    PortfolioClient client,
+    InvestmentPlan plan,
+  ) async {
+    if (_executingPlans.contains(plan)) return;
+    final l10n = context.l10n;
+    final sec = client.findSecurityByUuid(plan.securityUuid);
+    final acc = client.findAccountByUuid(plan.accountUuid);
+    final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.dashExecutePlanTitle(plan.name)),
+        content: Text(
+          '${sec?.name ?? l10n.commonSecurity} • '
+          '${AppFormatters.currency(plan.amount, currencyCode: planCurrency, discreet: widget.discreet)}',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.dashConfirmBuy),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (_executingPlans.contains(plan)) return;
+
+    setState(() => _executingPlans.add(plan));
+    try {
+      await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(plan);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.accPlanExecutedSnack(plan.name))),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _executingPlans.remove(plan));
+      }
+    }
+  }
+
   Future<void> _editPlan(
     BuildContext context,
     WidgetRef ref, {
     InvestmentPlan? existing,
     int? index,
   }) async {
+    final client = widget.client;
     final result = await showDialog<
         ({
           String name,

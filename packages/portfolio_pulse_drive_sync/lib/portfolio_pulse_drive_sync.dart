@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -67,17 +68,30 @@ class _GoogleAuthClient extends http.BaseClient {
 class _GoogleDriveApiSession implements DriveApiSession {
   final _GoogleAuthClient _authClient;
   final drive.DriveApi _api;
+  final Duration _requestTimeout;
+  final Duration _streamChunkTimeout;
+  final Duration _totalTransferTimeout;
 
-  _GoogleDriveApiSession(this._authClient, this._api);
+  _GoogleDriveApiSession(
+    this._authClient,
+    this._api, {
+    Duration requestTimeout = GoogleDriveTransport.defaultRequestTimeout,
+    Duration streamChunkTimeout = GoogleDriveTransport.defaultStreamChunkTimeout,
+    Duration totalTransferTimeout = GoogleDriveTransport.defaultTotalTransferTimeout,
+  })  : _requestTimeout = requestTimeout,
+        _streamChunkTimeout = streamChunkTimeout,
+        _totalTransferTimeout = totalTransferTimeout;
 
   @override
   Future<List<DriveFileSummary>> listPortfolioFiles() async {
-    final res = await _api.files.list(
-      q: "trashed = false and (name contains '.portfolio' or name contains '.xml')",
-      $fields: 'files(id, name, md5Checksum, modifiedTime, size)',
-      orderBy: 'modifiedTime desc',
-      pageSize: 50,
-    );
+    final res = await _api.files
+        .list(
+          q: "trashed = false and (name contains '.portfolio' or name contains '.xml')",
+          $fields: 'files(id, name, md5Checksum, modifiedTime, size)',
+          orderBy: 'modifiedTime desc',
+          pageSize: 50,
+        )
+        .timeout(_requestTimeout);
 
     final files = res.files ?? const <drive.File>[];
     return files
@@ -96,10 +110,12 @@ class _GoogleDriveApiSession implements DriveApiSession {
 
   @override
   Future<DriveFileSummary> getFileMetadata(String fileId, {String fallbackName = ''}) async {
-    final remoteMeta = await _api.files.get(
-      fileId,
-      $fields: 'id, name, md5Checksum, modifiedTime, size',
-    ) as drive.File;
+    final remoteMeta = await _api.files
+        .get(
+          fileId,
+          $fields: 'id, name, md5Checksum, modifiedTime, size',
+        )
+        .timeout(_requestTimeout) as drive.File;
 
     return DriveFileSummary(
       id: remoteMeta.id ?? fileId,
@@ -115,31 +131,31 @@ class _GoogleDriveApiSession implements DriveApiSession {
     String fileId, {
     int maxBytes = GoogleDriveTransport.maxDownloadBytes,
   }) async {
-    final meta = await _api.files.get(
-      fileId,
-      $fields: 'id, name, md5Checksum, modifiedTime, size',
-    ) as drive.File;
+    final meta = await _api.files
+        .get(
+          fileId,
+          $fields: 'id, name, md5Checksum, modifiedTime, size',
+        )
+        .timeout(_requestTimeout) as drive.File;
 
     final declaredSize = int.tryParse(meta.size ?? '');
     if (declaredSize != null && declaredSize > maxBytes) {
       throw const FormatException('Sécurité : fichier Google Drive supérieur à 100 Mo refusé.');
     }
 
-    final media = await _api.files.get(
-      fileId,
-      downloadOptions: drive.DownloadOptions.fullMedia,
-    ) as drive.Media;
+    final media = await _api.files
+        .get(
+          fileId,
+          downloadOptions: drive.DownloadOptions.fullMedia,
+        )
+        .timeout(_requestTimeout) as drive.Media;
 
-    final builder = BytesBuilder(copy: false);
-    int received = 0;
-    await for (final chunk in media.stream) {
-      received += chunk.length;
-      if (received > maxBytes) {
-        throw const FormatException('Sécurité : téléchargement Google Drive limité à 100 Mo.');
-      }
-      builder.add(chunk);
-    }
-    final bytes = builder.toBytes();
+    final bytes = await GoogleDriveTransport.readBoundedStream(
+      media.stream,
+      maxBytes: maxBytes,
+      chunkTimeout: _streamChunkTimeout,
+      totalTimeout: _totalTransferTimeout,
+    );
 
     final summary = DriveFileSummary(
       id: meta.id ?? fileId,
@@ -155,11 +171,13 @@ class _GoogleDriveApiSession implements DriveApiSession {
   Future<DriveFileSummary> uploadNewFile(String fileName, Uint8List bytes) async {
     final file = drive.File()..name = fileName;
     final media = drive.Media(Stream.value(bytes), bytes.length);
-    final res = await _api.files.create(
-      file,
-      uploadMedia: media,
-      $fields: 'id, name, md5Checksum, modifiedTime, size',
-    );
+    final res = await _api.files
+        .create(
+          file,
+          uploadMedia: media,
+          $fields: 'id, name, md5Checksum, modifiedTime, size',
+        )
+        .timeout(_totalTransferTimeout);
     return DriveFileSummary(
       id: res.id!,
       name: res.name ?? fileName,
@@ -172,12 +190,14 @@ class _GoogleDriveApiSession implements DriveApiSession {
   @override
   Future<DriveFileSummary> updateExistingFile(String fileId, Uint8List bytes) async {
     final media = drive.Media(Stream.value(bytes), bytes.length);
-    final res = await _api.files.update(
-      drive.File(),
-      fileId,
-      uploadMedia: media,
-      $fields: 'id, name, md5Checksum, modifiedTime, size',
-    );
+    final res = await _api.files
+        .update(
+          drive.File(),
+          fileId,
+          uploadMedia: media,
+          $fields: 'id, name, md5Checksum, modifiedTime, size',
+        )
+        .timeout(_totalTransferTimeout);
     return DriveFileSummary(
       id: res.id ?? fileId,
       name: res.name ?? '',
@@ -195,6 +215,35 @@ class _GoogleDriveApiSession implements DriveApiSession {
 
 class GoogleDriveTransport {
   static const int maxDownloadBytes = 100 * 1024 * 1024; // 100 MB safety cap
+  static const Duration defaultRequestTimeout = Duration(seconds: 25);
+  static const Duration defaultStreamChunkTimeout = Duration(seconds: 30);
+  static const Duration defaultTotalTransferTimeout = Duration(minutes: 3);
+
+  /// Reads [stream] with a hard byte cap, per-chunk stall timeout, and total deadline.
+  static Future<Uint8List> readBoundedStream(
+    Stream<List<int>> stream, {
+    int maxBytes = maxDownloadBytes,
+    Duration chunkTimeout = defaultStreamChunkTimeout,
+    Duration totalTimeout = defaultTotalTransferTimeout,
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    final deadline = DateTime.now().add(totalTimeout);
+    int received = 0;
+    await for (final chunk in stream.timeout(chunkTimeout)) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException(
+          'Téléchargement Google Drive expiré.',
+          totalTimeout,
+        );
+      }
+      received += chunk.length;
+      if (received > maxBytes) {
+        throw const FormatException('Sécurité : téléchargement Google Drive limité à 100 Mo.');
+      }
+      builder.add(chunk);
+    }
+    return builder.toBytes();
+  }
 
   late final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: [drive.DriveApi.driveScope],

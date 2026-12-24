@@ -4,7 +4,6 @@ import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
-import '../../domain/engine/portfolio_analytics.dart';
 import '../../state/portfolio_providers.dart';
 
 class RiskAndFeesScreen extends ConsumerWidget {
@@ -12,24 +11,22 @@ class RiskAndFeesScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final client = ref.watch(portfolioProvider).client;
-    final stmt = ref.watch(statementOfAssetsProvider);
+    final riskData = ref.watch(riskAndFeesAnalyticsProvider);
     final perf = ref.watch(performanceReportProvider);
-    final discreet = ref.watch(appSettingsProvider).discreetMode;
+    final discreet = ref.watch(appSettingsProvider.select((s) => s.discreetMode));
 
-    if (client == null || stmt == null || perf == null) {
+    if (riskData == null || perf == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final curr = client.baseCurrency;
+    final curr = riskData.baseCurrency;
     final theme = Theme.of(context);
+    final cardSurface = theme.cardTheme.color ?? theme.colorScheme.surface;
     final l10n = context.l10n;
-    final fxExposure = PortfolioAnalyticsEngine.computeCurrencyExposure(client, statement: stmt);
-    final fxEntries = fxExposure.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-    final corr = PortfolioAnalyticsEngine.computeCorrelationMatrix(client, statement: stmt);
-    final feesReport = PortfolioAnalyticsEngine.computeFeesAndTaxesByYear(client);
-    final allYears = {...feesReport.feesByYear.keys, ...feesReport.taxesByYear.keys}.toList()
-      ..sort((a, b) => b.compareTo(a));
+    final fxEntries = riskData.fxEntries;
+    final corr = riskData.correlation;
+    final feesReport = riskData.feesReport;
+    final allYears = riskData.feeAndTaxYears;
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.riskAppBar)),
@@ -94,7 +91,9 @@ class RiskAndFeesScreen extends ConsumerWidget {
                   if (i > 0) const SizedBox(height: 12),
                   Builder(builder: (_) {
                     final e = fxEntries[i];
-                    final ratio = stmt.totalWealthBase > 0 ? e.value / stmt.totalWealthBase : 0.0;
+                    final ratio = riskData.totalWealthBase > 0
+                        ? e.value / riskData.totalWealthBase
+                        : 0.0;
                     final color = AppColors.chartPalette[i % AppColors.chartPalette.length];
                     return Column(
                       children: [
@@ -196,10 +195,13 @@ class RiskAndFeesScreen extends ConsumerWidget {
                                       alignment: Alignment.center,
                                       child: Text(
                                         c.toStringAsFixed(2),
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.w700,
-                                          color: Colors.white,
+                                          color: AppColors.contrastingTextOn(
+                                            cellColor,
+                                            cardSurface,
+                                          ),
                                         ),
                                       ),
                                     );

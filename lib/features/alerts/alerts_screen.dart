@@ -332,13 +332,15 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     if (_executingPlanIndices.contains(index)) return;
     final l10n = context.l10n;
     final sec = client.findSecurityByUuid(plan.securityUuid);
+    final acc = client.findAccountByUuid(plan.accountUuid);
+    final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.dashExecutePlanTitle(plan.name)),
         content: Text(
           '${sec?.name ?? l10n.commonSecurity} • '
-          '${AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency)}',
+          '${AppFormatters.currency(plan.amount, currencyCode: planCurrency)}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),

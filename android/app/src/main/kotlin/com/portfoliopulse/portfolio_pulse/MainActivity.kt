@@ -310,7 +310,9 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
 
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
-        bgExecutor.shutdownNow()
+        // Use graceful shutdown() instead of shutdownNow() so any active SAF
+        // write finishes cleanly rather than being interrupted mid-stream.
+        bgExecutor.shutdown()
         super.onDestroy()
     }
 

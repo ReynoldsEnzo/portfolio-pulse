@@ -119,6 +119,9 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Apache-2.0 AndroidX WorkManager for periodic background price alerts & DCA reminders
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20180813")
 }
 
 val verifyFossDependencies = tasks.register("verifyFossDependencies") {
