@@ -21,7 +21,7 @@ extension _DashboardDialogs on _DashboardScreenState {
       firstDate: DateTime(1990),
       lastDate: now,
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       ref.read(portfolioProvider.notifier).setCustomStartDate(picked);
     }
   }
@@ -158,6 +158,8 @@ extension _DashboardDialogs on _DashboardScreenState {
                     itemBuilder: (_, i) {
                       final plan = plans[i];
                       final sec = client.findSecurityByUuid(plan.securityUuid);
+                      final acc = client.findAccountByUuid(plan.accountUuid);
+                      final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: CircleAvatar(
@@ -166,7 +168,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                         ),
                         title: Text(plan.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                         subtitle: Text(
-                          '${sec?.name ?? l10n.commonSecurity} • ${AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency, discreet: discreet)}',
+                          '${sec?.name ?? l10n.commonSecurity} • ${AppFormatters.currency(plan.amount, currencyCode: planCurrency, discreet: discreet)}',
                         ),
                         trailing: const Icon(Icons.play_arrow_rounded, color: AppColors.gain),
                         onTap: () {
@@ -191,107 +193,25 @@ extension _DashboardDialogs on _DashboardScreenState {
   ) async {
     final sec = client.findSecurityByUuid(plan.securityUuid);
     if (sec == null) return;
-    final l10n = context.l10n;
-    final amountCtrl = TextEditingController(text: plan.amount.toStringAsFixed(2));
-    final priceCtrl = TextEditingController(
-      text: sec.latestPrice > 0 ? sec.latestPrice.toStringAsFixed(2) : '',
+    final result = await showDialog<({double amount, double? price, double fees})>(
+      context: context,
+      builder: (_) => _QuickDcaConfirmDialog(
+        client: client,
+        plan: plan,
+        security: sec,
+      ),
     );
-    final feesCtrl = TextEditingController(text: plan.fees.toStringAsFixed(2));
-    try {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) {
-            final amt = double.tryParse(amountCtrl.text.replaceAll(',', '.')) ?? 0.0;
-            final price = double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0.0;
-            final fees = double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? 0.0;
-            final estShares = price > 0 ? ((amt - fees).clamp(0.0, double.infinity) / price) : 0.0;
-            return AlertDialog(
-              title: Text(l10n.dashExecutePlanTitle(plan.name)),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(sec.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: amountCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(
-                      labelText: l10n.dashAmountWithCurrency(client.baseCurrency),
-                    ),
-                    onChanged: (_) => setLocal(() {}),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: priceCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(
-                            labelText: l10n.dashPriceWithCurrency(sec.currencyCode),
-                          ),
-                          onChanged: (_) => setLocal(() {}),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: feesCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(labelText: l10n.commonFees),
-                          onChanged: (_) => setLocal(() {}),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    l10n.dashEstimatedShares(AppFormatters.shares(estShares)),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primaryLight,
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text(l10n.cancel),
-                ),
-                FilledButton.icon(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  icon: const Icon(Icons.check_rounded, size: 18),
-                  label: Text(l10n.dashConfirmBuy),
-                ),
-              ],
-            );
-          },
-        ),
+    if (result == null || !mounted) return;
+    await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(
+          plan,
+          customAmount: result.amount,
+          customUnitPrice: result.price,
+          customFees: result.fees,
+        );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.dashDcaSavedSnack(plan.name))),
       );
-
-      if (confirmed == true) {
-        final amt = double.tryParse(amountCtrl.text.replaceAll(',', '.')) ?? plan.amount;
-        final price = double.tryParse(priceCtrl.text.replaceAll(',', '.'));
-        final fees = double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? plan.fees;
-        await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(
-              plan,
-              customAmount: amt,
-              customUnitPrice: price,
-              customFees: fees,
-            );
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(context.l10n.dashDcaSavedSnack(plan.name))),
-          );
-        }
-      }
-    } finally {
-      amountCtrl.dispose();
-      priceCtrl.dispose();
-      feesCtrl.dispose();
     }
   }
 
@@ -301,145 +221,26 @@ extension _DashboardDialogs on _DashboardScreenState {
     bool discreet,
   ) async {
     if (client == null) return;
-    final l10n = context.l10n;
     final allTxs = ref.read(unifiedTransactionsProvider);
-    final queryCtrl = TextEditingController();
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) {
-            final q = queryCtrl.text.trim().toLowerCase();
-            final matchedSecs = q.isEmpty
-                ? client.securities.take(6).toList()
-                : client.securities
-                    .where((s) =>
-                        s.name.toLowerCase().contains(q) ||
-                        (s.isin?.toLowerCase().contains(q) ?? false) ||
-                        (s.tickerSymbol?.toLowerCase().contains(q) ?? false))
-                    .take(8)
-                    .toList();
-            final matchedTxs = q.isEmpty
-                ? const <UnifiedTransaction>[]
-                : allTxs
-                    .where((t) =>
-                        t.title.toLowerCase().contains(q) ||
-                        (t.note?.toLowerCase().contains(q) ?? false) ||
-                        t.amountNative.toStringAsFixed(2).contains(q))
-                    .take(6)
-                    .toList();
-
-            return DraggableScrollableSheet(
-              expand: false,
-              initialChildSize: 0.72,
-              builder: (_, scrollCtrl) => Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                child: Column(
-                  children: [
-                    TextField(
-                      controller: queryCtrl,
-                      autofocus: true,
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        hintText: l10n.globalSearchHint,
-                      ),
-                      onChanged: (_) => setLocal(() {}),
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: ListView(
-                        controller: scrollCtrl,
-                        children: [
-                          if (matchedSecs.isNotEmpty) ...[
-                            Text(
-                              '${l10n.securities} (${matchedSecs.length})',
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            for (final s in matchedSecs)
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.candlestick_chart_rounded,
-                                    color: AppColors.primaryLight),
-                                title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                subtitle: Text(
-                                  [if (s.tickerSymbol != null) s.tickerSymbol!, if (s.isin != null) s.isin!]
-                                      .join(' • '),
-                                ),
-                                trailing: Text(
-                                  AppFormatters.currency(s.latestPrice, currencyCode: s.currencyCode),
-                                  style: const TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  context.push('/security/${s.uuid}');
-                                },
-                              ),
-                          ],
-                          if (matchedTxs.isNotEmpty) ...[
-                            const Divider(),
-                            Text(
-                              '${l10n.navTransactions} (${matchedTxs.length})',
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            for (final tx in matchedTxs)
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.receipt_long_rounded, size: 19),
-                                title: Text(tx.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                subtitle: Text(
-                                  '${AppFormatters.dateShort(tx.date)} • ${localizedTxTypeLabel(l10n, tx.typeLabelKey)}',
-                                ),
-                                trailing: Text(
-                                  AppFormatters.currency(
-                                    tx.amountNative,
-                                    currencyCode: tx.currencyCode,
-                                    discreet: discreet,
-                                  ),
-                                  style: const TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      );
-    } finally {
-      queryCtrl.dispose();
-    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _GlobalSearchSheet(
+        client: client,
+        allTxs: allTxs,
+        discreet: discreet,
+        onOpenSecurity: (uuid) {
+          if (mounted) context.push('/security/$uuid');
+        },
+      ),
+    );
   }
 
   Future<String?> _askPasswordPrompt(BuildContext context, String title) async {
-    final l10n = context.l10n;
-    final pwdCtrl = TextEditingController();
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(title),
-          content: TextField(
-            controller: pwdCtrl,
-            obscureText: true,
-            decoration: InputDecoration(labelText: l10n.dashAesPasswordLabel),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, pwdCtrl.text),
-              child: Text(l10n.dashDecrypt),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      pwdCtrl.dispose();
-    }
+    return showDialog<String>(
+      context: context,
+      builder: (_) => _PasswordPromptDialog(title: title),
+    );
   }
 
   Future<void> _resolveConflict(
@@ -461,7 +262,7 @@ extension _DashboardDialogs on _DashboardScreenState {
         } on IncorrectPortfolioPasswordException {
           if (!context.mounted) return;
           final pwd = await _askPasswordPrompt(context, context.l10n.dashEncryptedDriveFileTitle);
-          if (pwd == null || pwd.isEmpty) return;
+          if (pwd == null || pwd.isEmpty || !mounted) return;
           out = await notifier.resolveDriveConflictKeepRemote(
             res.remoteInfo!.id,
             password: pwd,
@@ -474,6 +275,7 @@ extension _DashboardDialogs on _DashboardScreenState {
         final entry = ref.read(portfolioProvider).activeEntry;
         if (entry != null) {
           final bytes = await File(entry.localPath).readAsBytes();
+          if (!mounted) return;
           final drive = ref.read(driveSyncServiceProvider);
           final ts = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
           await drive.saveAsNewCopyOnDrive('${entry.name}_mobile_$ts.portfolio', bytes);
@@ -492,5 +294,296 @@ extension _DashboardDialogs on _DashboardScreenState {
         );
       }
     }
+  }
+}
+
+class _QuickDcaConfirmDialog extends StatefulWidget {
+  final PortfolioClient client;
+  final InvestmentPlan plan;
+  final Security security;
+
+  const _QuickDcaConfirmDialog({
+    required this.client,
+    required this.plan,
+    required this.security,
+  });
+
+  @override
+  State<_QuickDcaConfirmDialog> createState() => _QuickDcaConfirmDialogState();
+}
+
+class _QuickDcaConfirmDialogState extends State<_QuickDcaConfirmDialog> {
+  late final TextEditingController _amountCtrl;
+  late final TextEditingController _priceCtrl;
+  late final TextEditingController _feesCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountCtrl = TextEditingController(text: widget.plan.amount.toStringAsFixed(2));
+    _priceCtrl = TextEditingController(
+      text: widget.security.latestPrice > 0
+          ? widget.security.latestPrice.toStringAsFixed(2)
+          : '',
+    );
+    _feesCtrl = TextEditingController(text: widget.plan.fees.toStringAsFixed(2));
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _priceCtrl.dispose();
+    _feesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final acc = widget.client.findAccountByUuid(widget.plan.accountUuid);
+    final txCurrency = acc?.currencyCode ?? widget.security.currencyCode;
+    final isCrossCurrency = txCurrency.toUpperCase() != widget.security.currencyCode.toUpperCase();
+    final amt = double.tryParse(_amountCtrl.text.replaceAll(',', '.')) ?? 0.0;
+    final price = double.tryParse(_priceCtrl.text.replaceAll(',', '.')) ?? 0.0;
+    final fees = double.tryParse(_feesCtrl.text.replaceAll(',', '.')) ?? 0.0;
+    final netAmt = (amt - fees - widget.plan.taxes).clamp(0.0, double.infinity);
+    final netInSecCurrency = isCrossCurrency
+        ? widget.client.convertCurrency(netAmt, txCurrency, widget.security.currencyCode, DateTime.now())
+        : netAmt;
+    final estShares = price > 0 ? (netInSecCurrency / price) : 0.0;
+    return AlertDialog(
+      title: Text(l10n.dashExecutePlanTitle(widget.plan.name)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.security.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _amountCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: l10n.dashAmountWithCurrency(txCurrency),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _priceCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: l10n.dashPriceWithCurrency(widget.security.currencyCode),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _feesCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(labelText: l10n.commonFees),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            l10n.dashEstimatedShares(AppFormatters.shares(estShares)),
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppColors.primaryLight,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton.icon(
+          onPressed: () => Navigator.pop(context, (
+            amount: double.tryParse(_amountCtrl.text.replaceAll(',', '.')) ?? widget.plan.amount,
+            price: double.tryParse(_priceCtrl.text.replaceAll(',', '.')),
+            fees: double.tryParse(_feesCtrl.text.replaceAll(',', '.')) ?? widget.plan.fees,
+          )),
+          icon: const Icon(Icons.check_rounded, size: 18),
+          label: Text(l10n.dashConfirmBuy),
+        ),
+      ],
+    );
+  }
+}
+
+class _GlobalSearchSheet extends StatefulWidget {
+  final PortfolioClient client;
+  final List<UnifiedTransaction> allTxs;
+  final bool discreet;
+  final ValueChanged<String> onOpenSecurity;
+
+  const _GlobalSearchSheet({
+    required this.client,
+    required this.allTxs,
+    required this.discreet,
+    required this.onOpenSecurity,
+  });
+
+  @override
+  State<_GlobalSearchSheet> createState() => _GlobalSearchSheetState();
+}
+
+class _GlobalSearchSheetState extends State<_GlobalSearchSheet> {
+  final TextEditingController _queryCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _queryCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final q = _queryCtrl.text.trim().toLowerCase();
+    final matchedSecs = q.isEmpty
+        ? widget.client.securities.take(6).toList()
+        : widget.client.securities
+            .where((s) =>
+                s.name.toLowerCase().contains(q) ||
+                (s.isin?.toLowerCase().contains(q) ?? false) ||
+                (s.tickerSymbol?.toLowerCase().contains(q) ?? false))
+            .take(8)
+            .toList();
+    final matchedTxs = q.isEmpty
+        ? const <UnifiedTransaction>[]
+        : widget.allTxs
+            .where((t) =>
+                t.title.toLowerCase().contains(q) ||
+                (t.note?.toLowerCase().contains(q) ?? false) ||
+                t.amountNative.toStringAsFixed(2).contains(q))
+            .take(6)
+            .toList();
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.72,
+      builder: (_, scrollCtrl) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+        child: Column(
+          children: [
+            TextField(
+              controller: _queryCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search_rounded),
+                hintText: l10n.globalSearchHint,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView(
+                controller: scrollCtrl,
+                children: [
+                  if (matchedSecs.isNotEmpty) ...[
+                    Text(
+                      '${l10n.securities} (${matchedSecs.length})',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    for (final s in matchedSecs)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.candlestick_chart_rounded,
+                            color: AppColors.primaryLight),
+                        title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                          [if (s.tickerSymbol != null) s.tickerSymbol!, if (s.isin != null) s.isin!]
+                              .join(' • '),
+                        ),
+                        trailing: Text(
+                          AppFormatters.currency(s.latestPrice, currencyCode: s.currencyCode),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          widget.onOpenSecurity(s.uuid);
+                        },
+                      ),
+                  ],
+                  if (matchedTxs.isNotEmpty) ...[
+                    const Divider(),
+                    Text(
+                      '${l10n.navTransactions} (${matchedTxs.length})',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    for (final tx in matchedTxs)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.receipt_long_rounded, size: 19),
+                        title: Text(tx.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                          '${AppFormatters.dateShort(tx.date)} • ${localizedTxTypeLabel(l10n, tx.typeLabelKey)}',
+                        ),
+                        trailing: Text(
+                          AppFormatters.currency(
+                            tx.amountNative,
+                            currencyCode: tx.currencyCode,
+                            discreet: widget.discreet,
+                          ),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PasswordPromptDialog extends StatefulWidget {
+  final String title;
+
+  const _PasswordPromptDialog({required this.title});
+
+  @override
+  State<_PasswordPromptDialog> createState() => _PasswordPromptDialogState();
+}
+
+class _PasswordPromptDialogState extends State<_PasswordPromptDialog> {
+  final TextEditingController _pwdCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _pwdCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _pwdCtrl,
+        obscureText: true,
+        decoration: InputDecoration(labelText: l10n.dashAesPasswordLabel),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _pwdCtrl.text),
+          child: Text(l10n.dashDecrypt),
+        ),
+      ],
+    );
   }
 }

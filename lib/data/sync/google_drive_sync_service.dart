@@ -121,10 +121,46 @@ class GoogleDriveSyncService {
         fallbackName: entry.name,
       );
 
-      final remoteChanged =
-          entry.lastSyncedMd5 != null && remoteSummary.md5Checksum != entry.lastSyncedMd5;
-      final localChanged = entry.hasUnsyncedChanges ||
-          (entry.lastSyncedMd5 != null && localMd5 != entry.lastSyncedMd5);
+      final remoteMd5 = remoteSummary.md5Checksum;
+      final baselineMd5 = entry.lastSyncedMd5;
+      final remoteMod = remoteSummary.modifiedTime;
+      final baselineMod = entry.lastSyncedRemoteModified;
+
+      // Exact content hash match -> already up-to-date regardless of missing baseline metadata.
+      if (remoteMd5 != null && remoteMd5 == localMd5) {
+        return SyncResult(
+          status: SyncStatus.upToDate,
+          message: l10n.dataDriveUpToDate,
+          remoteInfo: remoteSummary,
+        );
+      }
+
+      late final bool remoteChanged;
+      late final bool localChanged;
+
+      if (baselineMd5 != null && remoteMd5 != null) {
+        remoteChanged = remoteMd5 != baselineMd5;
+        localChanged = entry.hasUnsyncedChanges || localMd5 != baselineMd5;
+      } else if (baselineMod != null && remoteMod != null) {
+        final remoteModifiedAfterBaseline = remoteMod.isAfter(baselineMod);
+        final localHasKnownChanges =
+            entry.hasUnsyncedChanges || (baselineMd5 != null && localMd5 != baselineMd5);
+        if (!remoteModifiedAfterBaseline && !localHasKnownChanges && remoteMd5 != null) {
+          // Content hashes differ (checked above) without a timestamp or unsynced flag
+          // explaining which side changed -> fail-closed as conflict.
+          remoteChanged = true;
+          localChanged = true;
+        } else {
+          remoteChanged = remoteModifiedAfterBaseline;
+          localChanged = localHasKnownChanges;
+        }
+      } else {
+        // Missing baseline MD5 or remote MD5 with no usable modifiedTime baseline:
+        // cannot safely assume either side is unchanged -> fail-closed as conflict
+        // unless forceOverwriteRemote is explicitly requested.
+        remoteChanged = true;
+        localChanged = true;
+      }
 
       if (!remoteChanged && !localChanged) {
         return SyncResult(

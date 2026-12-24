@@ -10,6 +10,7 @@ final useIsolateAnalyticsProvider = Provider<bool>((ref) => true);
 
 class AnalyticsComputeState {
   final String? entryId;
+  final Object? statementKey;
   final StatementOfAssets? statement;
   final PerformanceReport? performance;
   final bool isComputing;
@@ -17,6 +18,7 @@ class AnalyticsComputeState {
 
   const AnalyticsComputeState({
     this.entryId,
+    this.statementKey,
     this.statement,
     this.performance,
     this.isComputing = false,
@@ -25,6 +27,7 @@ class AnalyticsComputeState {
 
   AnalyticsComputeState copyWith({
     String? entryId,
+    Object? statementKey,
     StatementOfAssets? statement,
     PerformanceReport? performance,
     bool? isComputing,
@@ -33,6 +36,7 @@ class AnalyticsComputeState {
   }) {
     return AnalyticsComputeState(
       entryId: entryId ?? this.entryId,
+      statementKey: statementKey ?? this.statementKey,
       statement: statement ?? this.statement,
       performance: performance ?? this.performance,
       isComputing: isComputing ?? this.isComputing,
@@ -89,6 +93,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       _lastStatementKey = statementKey;
       state = AnalyticsComputeState(
         entryId: entryId,
+        statementKey: statementKey,
         statement: stmt,
         performance: perf,
         isComputing: false,
@@ -155,6 +160,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       _lastStatementKey = statementKey;
       state = AnalyticsComputeState(
         entryId: entryId,
+        statementKey: statementKey,
         statement: stmt,
         performance: perf,
         isComputing: false,
@@ -297,17 +303,41 @@ final performanceReportProvider = Provider<PerformanceReport?>(
 
 final dividendAnalyticsProvider = Provider<DividendAnalytics?>((ref) {
   final client = ref.watch(filteredClientProvider);
-  final stmt = ref.watch(statementOfAssetsProvider);
   if (client == null) return null;
-  ref.watch(portfolioProvider.select((s) => s.revision));
+  final expectedKey = ref.watch(
+    portfolioProvider.select((s) => (
+          s.activeEntry?.id,
+          s.revision,
+          s.selectedPortfolioUuid,
+          s.selectedAccountUuid,
+        )),
+  );
+  final stmtState = ref.watch(
+    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+  );
+  final stmt = stmtState.$1;
+  // Never combine a newly-filtered client with a stale StatementOfAssets while the Isolate runs
+  if (stmt == null || stmtState.$2 != expectedKey) return null;
   return PortfolioAnalyticsEngine.computeDividends(client, statement: stmt);
 });
 
 final dividendForecastProvider = Provider<DividendForecastReport?>((ref) {
   final client = ref.watch(filteredClientProvider);
-  final stmt = ref.watch(statementOfAssetsProvider);
   if (client == null) return null;
-  ref.watch(portfolioProvider.select((s) => s.revision));
+  final expectedKey = ref.watch(
+    portfolioProvider.select((s) => (
+          s.activeEntry?.id,
+          s.revision,
+          s.selectedPortfolioUuid,
+          s.selectedAccountUuid,
+        )),
+  );
+  final stmtState = ref.watch(
+    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+  );
+  final stmt = stmtState.$1;
+  // Never combine a newly-filtered client with a stale StatementOfAssets while the Isolate runs
+  if (stmt == null || stmtState.$2 != expectedKey) return null;
   return PortfolioAnalyticsEngine.computeDividendForecast(client, statement: stmt);
 });
 

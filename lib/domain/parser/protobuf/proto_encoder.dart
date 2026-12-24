@@ -169,19 +169,33 @@ class _ProtoEncoder {
 
     // Preserve multi-currency cash transfer destination amount as a GROSS_VALUE forex unit
     // (matches Portfolio Performance Desktop client.proto).
+    // Replace any stale or duplicate GROSS_VALUE forex units so edits to destination amount
+    // or currency are never reverted on the next round-trip.
     bool hasMatchingForexGross = false;
+    List<Uint8List> staleGrossPreserved = const [];
+    final isCrossCurrencyTransfer =
+        pairedTransferIn != null && pairedTransferIn.currencyCode != tx.currencyCode;
     for (final u in tx.units) {
-      if (pairedTransferIn != null &&
+      final isTransferForexGross = pairedTransferIn != null &&
           u.type == TransactionUnitType.grossValue &&
-          u.forexCurrencyCode == pairedTransferIn.currencyCode &&
-          u.forexAmountRaw == pairedTransferIn.amountRaw) {
-        hasMatchingForexGross = true;
+          u.forexAmountRaw != null;
+      if (isTransferForexGross) {
+        if (isCrossCurrencyTransfer &&
+            !hasMatchingForexGross &&
+            u.currencyCode == tx.currencyCode &&
+            u.amountRaw == tx.amountRaw &&
+            u.forexCurrencyCode == pairedTransferIn.currencyCode &&
+            u.forexAmountRaw == pairedTransferIn.amountRaw) {
+          hasMatchingForexGross = true;
+          w.writeBytesField(15, _encodeUnit(u));
+        } else if (staleGrossPreserved.isEmpty && u.preservedProtobufFields.isNotEmpty) {
+          staleGrossPreserved = u.preservedProtobufFields;
+        }
+        continue;
       }
       w.writeBytesField(15, _encodeUnit(u));
     }
-    if (pairedTransferIn != null &&
-        pairedTransferIn.currencyCode != tx.currencyCode &&
-        !hasMatchingForexGross) {
+    if (isCrossCurrencyTransfer && !hasMatchingForexGross) {
       final forexUnit = TransactionUnit(
         type: TransactionUnitType.grossValue,
         currencyCode: tx.currencyCode,
@@ -191,6 +205,7 @@ class _ProtoEncoder {
         exchangeRate: pairedTransferIn.amountRaw > 0
             ? tx.amountRaw / pairedTransferIn.amountRaw
             : null,
+        preservedProtobufFields: staleGrossPreserved,
       );
       w.writeBytesField(15, _encodeUnit(forexUnit));
     }

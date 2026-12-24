@@ -141,18 +141,13 @@ Map<XmlElement, XmlElement> validateAllXStreamRelativeReferences(XmlDocument doc
     }
 
     expect(current, isNotNull);
-    final inCrossEntry = el.ancestors.any(
-      (a) => a is XmlElement && a.name.local == 'crossEntry',
+    expect(
+      docOrder[current!]!,
+      lessThan(docOrder[el]!),
+      reason:
+          'Forward XStream reference "$ref" from <${el.name.qualified}> to <${current.name.qualified}>',
     );
-    if (!inCrossEntry) {
-      expect(
-        docOrder[current!]!,
-        lessThan(docOrder[el]!),
-        reason:
-            'Forward XStream reference "$ref" from <${el.name.qualified}> to <${current.name.qualified}>',
-      );
-    }
-    resolvedPairs[el] = current!;
+    resolvedPairs[el] = current;
   }
   return resolvedPairs;
 }
@@ -479,9 +474,12 @@ void main() {
             .getElement('widgets')!
             .getElement('widget')!;
 
-        // Portfolio ref now cleanly points to canonical /client/portfolios/portfolio!
+        // Portfolio ref points to the inline-emitted <portfolio> inside <crossEntry> (zero forward refs).
         final portEl = widget.getElement('portfolio')!;
-        expect(portEl.getAttribute('reference'), '../../../../../../../portfolios/portfolio');
+        expect(
+          portEl.getAttribute('reference'),
+          '../../../../../../../accounts/account/transactions/account-transaction/crossEntry/portfolio',
+        );
         expect(resolved[portEl]!.getElement('uuid')?.innerText, 'port-inline');
 
         // Deleted sec-2 reference was omitted cleanly instead of leaving a broken XPath.

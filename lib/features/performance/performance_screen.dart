@@ -36,27 +36,37 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
 
+    final benchmarkSecurities = client.securities.take(8).toList();
+    final validBenchmarks = <String>{
+      'none',
+      'livret_a',
+      'inflation',
+      for (final s in benchmarkSecurities) 'sec:${s.uuid}',
+    };
+    final effectiveBenchmark =
+        validBenchmarks.contains(_selectedBenchmark) ? _selectedBenchmark : 'none';
+
     // Compute optional benchmark overlay series
     List<double>? benchReturns;
     String? benchLabel;
     if (_chartMode == PortfolioChartMode.ttwror &&
-        _selectedBenchmark != 'none' &&
+        effectiveBenchmark != 'none' &&
         perf.series.isNotEmpty) {
       final dates = perf.series.map((e) => e.date).toList();
-      if (_selectedBenchmark == 'livret_a') {
+      if (effectiveBenchmark == 'livret_a') {
         benchLabel = l10n.perfBenchmarkLivretAShort;
         benchReturns = PortfolioAnalyticsEngine.computeBenchmarkCumulativeReturns(
           dates: dates,
           constantAnnualRate: 0.03,
         );
-      } else if (_selectedBenchmark == 'inflation') {
+      } else if (effectiveBenchmark == 'inflation') {
         benchLabel = l10n.perfBenchmarkInflationShort;
         benchReturns = PortfolioAnalyticsEngine.computeBenchmarkCumulativeReturns(
           dates: dates,
           constantAnnualRate: 0.02,
         );
-      } else if (_selectedBenchmark.startsWith('sec:')) {
-        final sec = client.findSecurityByUuid(_selectedBenchmark.substring(4));
+      } else if (effectiveBenchmark.startsWith('sec:')) {
+        final sec = client.findSecurityByUuid(effectiveBenchmark.substring(4));
         if (sec != null) {
           benchLabel = sec.tickerSymbol ?? sec.name;
           benchReturns = PortfolioAnalyticsEngine.computeBenchmarkCumulativeReturns(
@@ -97,7 +107,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                 firstDate: DateTime(1990),
                 lastDate: now,
               );
-              if (picked != null) {
+              if (picked != null && mounted) {
                 ref.read(portfolioProvider.notifier).setCustomStartDate(picked);
               }
             },
@@ -201,7 +211,8 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
-                          initialValue: _selectedBenchmark,
+                          key: ValueKey('bench_${pState.activeEntry?.id ?? ''}_$effectiveBenchmark'),
+                          initialValue: effectiveBenchmark,
                           isExpanded: true,
                           decoration: InputDecoration(
                             labelText: l10n.perfBenchmarkLabel,
@@ -211,15 +222,15 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
                             DropdownMenuItem(value: 'none', child: Text(l10n.perfBenchmarkNone)),
                             DropdownMenuItem(value: 'livret_a', child: Text(l10n.perfBenchmarkLivretA)),
                             DropdownMenuItem(value: 'inflation', child: Text(l10n.perfBenchmarkInflation)),
-                            ...client.securities.take(8).map(
-                                  (s) => DropdownMenuItem(
-                                    value: 'sec:${s.uuid}',
-                                    child: Text(
-                                      s.name,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
+                            ...benchmarkSecurities.map(
+                              (s) => DropdownMenuItem(
+                                value: 'sec:${s.uuid}',
+                                child: Text(
+                                  s.name,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
+                              ),
+                            ),
                           ],
                           onChanged: (v) {
                             if (v != null) setState(() => _selectedBenchmark = v);

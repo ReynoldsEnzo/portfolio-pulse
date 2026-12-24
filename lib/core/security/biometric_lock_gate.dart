@@ -25,6 +25,8 @@ enum _LockStatusReason { inactivity, authFailed }
 class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     with WidgetsBindingObserver {
   bool _unlocked = false;
+  bool _hasUnlockedOnce = false;
+  bool _isCurrentlyHidden = true;
   bool _isAuthenticating = false;
   bool _hasTriggeredInitialAuth = false;
   bool _wasBackgrounded = false;
@@ -43,10 +45,19 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   }
 
   void _handleDeviceShake() {
-    if (!mounted) return;
+    if (!mounted || _isCurrentlyHidden) return;
     final settings = ref.read(appSettingsProvider);
     if (!settings.shakeToToggleDiscreet) return;
     ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    if (_isCurrentlyHidden) {
+      // Block Android system Back button while locked, loading, or veiled.
+      return true;
+    }
+    return super.didPopRoute();
   }
 
   @override
@@ -75,6 +86,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       () {
         if (mounted && _unlocked && !_isAuthInProgress) {
           FocusManager.instance.primaryFocus?.unfocus();
+          _isCurrentlyHidden = true;
           setState(() {
             _unlocked = false;
             _statusReason = _LockStatusReason.inactivity;
@@ -97,6 +109,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
           (settings.biometricLockEnabled || settings.screenshotProtectionEnabled) &&
           !_isAuthInProgress &&
           mounted) {
+        _isCurrentlyHidden = true;
         setState(() => _privacyVeilVisible = true);
       }
       return;
@@ -114,6 +127,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
         _wasBackgrounded = true;
         if (mounted && (_unlocked || !_privacyVeilVisible)) {
           FocusManager.instance.primaryFocus?.unfocus();
+          _isCurrentlyHidden = true;
           setState(() {
             _unlocked = false;
             _privacyVeilVisible = true;
@@ -158,7 +172,9 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     setState(() {
       _isAuthenticating = false;
       _unlocked = ok;
-      if (!ok) {
+      if (ok) {
+        _hasUnlockedOnce = true;
+      } else {
         _statusReason = _LockStatusReason.authFailed;
       }
     });
@@ -174,10 +190,6 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
         _lastFlagSecure = next.screenshotProtectionEnabled;
         NativeBridge.setFlagSecure(next.screenshotProtectionEnabled);
       }
-      if (_lastShakeEnabled != next.shakeToToggleDiscreet) {
-        _lastShakeEnabled = next.shakeToToggleDiscreet;
-        NativeBridge.setShakeDetectorEnabled(next.shakeToToggleDiscreet);
-      }
 
       // Enabling biometric lock from Settings already required biometric verification;
       // mark the active session unlocked immediately to prevent a second prompt or lock flash.
@@ -188,6 +200,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
       if (enabledAtRuntime) {
         _unlocked = true;
+        _hasUnlockedOnce = true;
         _hasTriggeredInitialAuth = true;
         _wasBackgrounded = false;
         _privacyVeilVisible = false;
@@ -210,10 +223,8 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
     if (settings.isLoaded && _lastFlagSecure == null) {
       _lastFlagSecure = settings.screenshotProtectionEnabled;
-      _lastShakeEnabled = settings.shakeToToggleDiscreet;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         NativeBridge.setFlagSecure(settings.screenshotProtectionEnabled);
-        NativeBridge.setShakeDetectorEnabled(settings.shakeToToggleDiscreet);
       });
     }
 
@@ -222,6 +233,24 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     final isLocked = isProtected && !_unlocked;
     final showLoading = !settings.isLoaded;
     final hideChild = showLoading || isLocked || _privacyVeilVisible;
+    _isCurrentlyHidden = hideChild;
+
+    // Only mount widget.child once settings have loaded and the session has been
+    // authorized at least once (unlocked via biometrics or lock disabled/unsupported).
+    // Prevents cold-start portfolio decryption, Keystore reads, Drive sync, and
+    // home widget updates before biometric authentication.
+    if (!showLoading && !isLocked && !_hasUnlockedOnce) {
+      _hasUnlockedOnce = true;
+    }
+
+    final effectiveShakeEnabled =
+        settings.isLoaded && settings.shakeToToggleDiscreet && !hideChild;
+    if (settings.isLoaded && _lastShakeEnabled != effectiveShakeEnabled) {
+      _lastShakeEnabled = effectiveShakeEnabled;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        NativeBridge.setShakeDetectorEnabled(effectiveShakeEnabled);
+      });
+    }
 
     if (isLocked && !_hasTriggeredInitialAuth) {
       _hasTriggeredInitialAuth = true;
@@ -230,44 +259,49 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       });
     }
 
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: isProtected && _unlocked ? (_) => _resetInactivityTimer() : null,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // Keep widget.child permanently mounted in a fixed Element slot so locking,
-          // app switches, system SAF/PDF pickers, or toggling biometric lock NEVER
-          // destroy the Navigator route stack or discard unsaved form input.
-          Offstage(
-            offstage: hideChild,
-            child: ExcludeSemantics(
-              excluding: hideChild,
-              child: AbsorbPointer(
-                absorbing: hideChild,
-                child: ExcludeFocus(
+    return PopScope(
+      canPop: !hideChild,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: isProtected && _unlocked ? (_) => _resetInactivityTimer() : null,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Once authorized at least once, keep widget.child permanently mounted in a
+            // fixed Element slot so subsequent locks, app switches, system SAF/PDF pickers,
+            // or toggling biometric lock NEVER destroy the Navigator route stack or
+            // discard unsaved form input.
+            if (_hasUnlockedOnce)
+              Offstage(
+                offstage: hideChild,
+                child: ExcludeSemantics(
                   excluding: hideChild,
-                  child: widget.child,
+                  child: AbsorbPointer(
+                    absorbing: hideChild,
+                    child: ExcludeFocus(
+                      excluding: hideChild,
+                      child: widget.child,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-          if (showLoading)
-            const Positioned.fill(
-              child: Scaffold(
-                backgroundColor: AppColors.darkBg,
-                body: Center(child: CircularProgressIndicator()),
+            if (showLoading)
+              const Positioned.fill(
+                child: Scaffold(
+                  backgroundColor: AppColors.darkBg,
+                  body: Center(child: CircularProgressIndicator()),
+                ),
+              )
+            else if (isLocked)
+              Positioned.fill(
+                child: _buildLockOverlay(context),
+              )
+            else if (_privacyVeilVisible)
+              const Positioned.fill(
+                child: _PrivacyVeilOverlay(),
               ),
-            )
-          else if (isLocked)
-            Positioned.fill(
-              child: _buildLockOverlay(context),
-            )
-          else if (_privacyVeilVisible)
-            const Positioned.fill(
-              child: _PrivacyVeilOverlay(),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

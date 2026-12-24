@@ -296,9 +296,11 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                         onPressed: () async {
                           final bio = ref.read(biometricLockServiceProvider);
                           if (bio.isPlatformSupported && await bio.isBiometricAvailable()) {
+                            if (!mounted) return;
                             final ok = await bio.authenticate(
                               reason: l10n.setBiometricRemoveEncryptionReason,
                             );
+                            if (!mounted) return;
                             if (!ok) {
                               _snack(l10n.setVerificationCancelledEncryptionKept);
                               return;
@@ -307,16 +309,19 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                             final stored = await ref
                                 .read(secureVaultProvider)
                                 .readPortfolioPassword(activeEntry.id);
+                            if (!mounted) return;
                             if (stored != null && stored.isNotEmpty) {
                               final entered = await _askPasswordDialog(
                                 title: l10n.setConfirmCurrentAesPasswordTitle,
                               );
+                              if (!mounted) return;
                               if (entered == null || entered != stored) {
                                 _snack(l10n.setWrongPasswordEncryptionKept);
                                 return;
                               }
                             }
                           }
+                          if (!mounted) return;
                           final targetFormat =
                               activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
                                   ? PortfolioFileFormat.protobuf
@@ -325,6 +330,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                             await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
                                   targetFormat: targetFormat,
                                 );
+                            if (!mounted) return;
                             await _loadSnapshots();
                             _snack(l10n.setConvertedToZipSnack);
                           } catch (e) {
@@ -413,7 +419,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       TextButton(
                         onPressed: () async {
                           await drive.signOut();
-                          setState(() => _driveUserEmail = null);
+                          if (mounted) setState(() => _driveUserEmail = null);
                         },
                         child: Text(l10n.setSignOutButton),
                       ),
@@ -596,6 +602,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
               TextButton.icon(
                 onPressed: () async {
                   await ref.read(portfolioProvider.notifier).createManualSnapshot();
+                  if (!mounted) return;
                   await _loadSnapshots();
                   _snack(l10n.setLocalSnapshotCreatedSnack);
                 },
@@ -729,6 +736,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   value: settings.widgetDiscreetMode,
                   onChanged: (v) async {
                     await ref.read(appSettingsProvider.notifier).setWidgetDiscreetMode(v);
+                    if (!mounted) return;
                     await ref.read(portfolioProvider.notifier).refreshHomeWidgetNow(
                           overrideDiscreet: v,
                         );

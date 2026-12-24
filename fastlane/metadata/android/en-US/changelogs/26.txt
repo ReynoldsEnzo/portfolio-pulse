@@ -1,0 +1,5 @@
+• Deep codec & storage hardening: XML/Protobuf edge cases and queued write/backup race fixes.
+• Financial analytics accuracy fixes across TTWROR, IRR, risk, statement, FIRE, and envelope filters.
+• Hardened BiometricLockGate, Google Drive sync, GitHub APK updater, and Android background worker.
+• Fixed modal TextEditingController disposal crashes, PerformanceScreen benchmark switch crash, and PDF import orphan securities.
+• Added transaction save double-tap/error guards, DCA execution confirmation, mounted checks, and PriceAlertsNotifier race fix.

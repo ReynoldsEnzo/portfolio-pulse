@@ -112,44 +112,20 @@ class _AccountsTab extends ConsumerWidget {
   }
 
   Future<void> _editAccount(BuildContext context, WidgetRef ref, {Account? existing}) async {
-    final l10n = context.l10n;
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final currCtrl = TextEditingController(text: existing?.currencyCode ?? client.baseCurrency);
-    final noteCtrl = TextEditingController(text: existing?.note ?? '');
-    try {
-      final ok = await showDialog<bool>(
+    final result = await showDialog<({String name, String currency, String? note})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? l10n.accNewCashAccountTitle : l10n.accEditAccountTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
-            const SizedBox(height: 10),
-            TextField(controller: currCtrl, decoration: InputDecoration(labelText: l10n.commonCurrency)),
-            const SizedBox(height: 10),
-            TextField(controller: noteCtrl, decoration: InputDecoration(labelText: l10n.commonNote)),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
-        ],
+      builder: (_) => _AccountEditorDialog(
+        existing: existing,
+        defaultCurrency: client.baseCurrency,
       ),
     );
-      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-        final acc = existing ?? Account(name: nameCtrl.text.trim());
-        acc.name = nameCtrl.text.trim();
-        acc.currencyCode = currCtrl.text.trim().toUpperCase();
-        acc.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
-        acc.updatedAt = DateTime.now();
-        await ref.read(portfolioProvider.notifier).saveAccount(acc);
-      }
-    } finally {
-      nameCtrl.dispose();
-      currCtrl.dispose();
-      noteCtrl.dispose();
-    }
+    if (result == null || result.name.isEmpty || !context.mounted) return;
+    final acc = existing ?? Account(name: result.name);
+    acc.name = result.name;
+    acc.currencyCode = result.currency;
+    acc.note = result.note;
+    acc.updatedAt = DateTime.now();
+    await ref.read(portfolioProvider.notifier).saveAccount(acc);
   }
 }
 
@@ -195,52 +171,20 @@ class _PortfoliosTab extends ConsumerWidget {
   }
 
   Future<void> _editPortfolio(BuildContext context, WidgetRef ref, {Portfolio? existing}) async {
-    final l10n = context.l10n;
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final noteCtrl = TextEditingController(text: existing?.note ?? '');
-    String? refAccUuid = existing?.referenceAccountUuid ?? client.accounts.firstOrNull?.uuid;
-    try {
-      final ok = await showDialog<bool>(
+    final result = await showDialog<({String name, String? refAccUuid, String? note})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? l10n.accNewPortfolioTitle : l10n.accEditPortfolioTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: client.accounts.any((a) => a.uuid == refAccUuid) ? refAccUuid : null,
-                decoration: InputDecoration(labelText: l10n.accReferenceAccountLabel),
-                items: client.accounts
-                    .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
-                    .toList(),
-                onChanged: (v) => setLocal(() => refAccUuid = v),
-              ),
-              const SizedBox(height: 10),
-              TextField(controller: noteCtrl, decoration: InputDecoration(labelText: l10n.commonNote)),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
-          ],
-        ),
+      builder: (_) => _PortfolioEditorDialog(
+        client: client,
+        existing: existing,
       ),
     );
-      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-        final p = existing ?? Portfolio(name: nameCtrl.text.trim());
-        p.name = nameCtrl.text.trim();
-        p.referenceAccountUuid = refAccUuid;
-        p.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
-        p.updatedAt = DateTime.now();
-        await ref.read(portfolioProvider.notifier).savePortfolio(p);
-      }
-    } finally {
-      nameCtrl.dispose();
-      noteCtrl.dispose();
-    }
+    if (result == null || result.name.isEmpty || !context.mounted) return;
+    final p = existing ?? Portfolio(name: result.name);
+    p.name = result.name;
+    p.referenceAccountUuid = result.refAccUuid;
+    p.note = result.note;
+    p.updatedAt = DateTime.now();
+    await ref.read(portfolioProvider.notifier).savePortfolio(p);
   }
 }
 
@@ -334,110 +278,39 @@ class _PlansTab extends ConsumerWidget {
     InvestmentPlan? existing,
     int? index,
   }) async {
-    final l10n = context.l10n;
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final amtCtrl = TextEditingController(
-      text: existing != null ? existing.amount.toStringAsFixed(2) : '200',
-    );
-    final feesCtrl = TextEditingController(
-      text: existing != null ? existing.fees.toStringAsFixed(2) : '0',
-    );
-    String? secUuid = existing?.securityUuid ?? client.securities.firstOrNull?.uuid;
-    String? portUuid = existing?.portfolioUuid ?? client.portfolios.firstOrNull?.uuid;
-    String? accUuid = existing?.accountUuid ?? client.accounts.firstOrNull?.uuid;
-    try {
-      final ok = await showDialog<bool>(
+    final result = await showDialog<
+        ({
+          String name,
+          String? secUuid,
+          String? portUuid,
+          String? accUuid,
+          double amount,
+          double fees,
+        })>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? l10n.accNewPlanTitle : l10n.accEditPlanTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: client.securities.any((s) => s.uuid == secUuid) ? secUuid : null,
-                  isExpanded: true,
-                  decoration: InputDecoration(labelText: l10n.commonSecurity),
-                  items: client.securities
-                      .map((s) => DropdownMenuItem(value: s.uuid, child: Text(s.name, overflow: TextOverflow.ellipsis)))
-                      .toList(),
-                  onChanged: (v) => setLocal(() => secUuid = v),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: client.portfolios.any((p) => p.uuid == portUuid) ? portUuid : null,
-                  decoration: InputDecoration(labelText: l10n.accPortfolioSingular),
-                  items: client.portfolios
-                      .map((p) => DropdownMenuItem(value: p.uuid, child: Text(p.name)))
-                      .toList(),
-                  onChanged: (v) => setLocal(() => portUuid = v),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: client.accounts.any((a) => a.uuid == accUuid) ? accUuid : null,
-                  decoration: InputDecoration(labelText: l10n.accAccountSingular),
-                  items: client.accounts
-                      .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
-                      .toList(),
-                  onChanged: (v) => setLocal(() => accUuid = v),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: amtCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(labelText: l10n.commonAmount),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: feesCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(labelText: l10n.commonFees),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
-          ],
-        ),
+      builder: (_) => _InvestmentPlanEditorDialog(
+        client: client,
+        existing: existing,
       ),
     );
-      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-        final plan = InvestmentPlan(
-          name: nameCtrl.text.trim(),
-          note: existing?.note,
-          securityUuid: secUuid,
-          portfolioUuid: portUuid,
-          accountUuid: accUuid,
-          autoGenerate: existing?.autoGenerate ?? false,
-          startDate: existing?.startDate ?? DateTime.now(),
-          intervalMonths: existing?.intervalMonths ?? 1,
-          amountRaw: PpScale.doubleToAmount(double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0),
-          feesRaw: PpScale.doubleToAmount(double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? 0),
-          taxesRaw: existing?.taxesRaw ?? 0,
-          transactionUuids: existing?.transactionUuids.toList(),
-          preservedChildrenXml: existing?.preservedChildrenXml.toList(),
-          preservedProtobufFields: existing?.preservedProtobufFields.toList(),
-        );
-        await ref.read(portfolioProvider.notifier).saveInvestmentPlan(plan, replaceIndex: index);
-      }
-    } finally {
-      nameCtrl.dispose();
-      amtCtrl.dispose();
-      feesCtrl.dispose();
-    }
+    if (result == null || result.name.isEmpty || !context.mounted) return;
+    final plan = InvestmentPlan(
+      name: result.name,
+      note: existing?.note,
+      securityUuid: result.secUuid,
+      portfolioUuid: result.portUuid,
+      accountUuid: result.accUuid,
+      autoGenerate: existing?.autoGenerate ?? false,
+      startDate: existing?.startDate ?? DateTime.now(),
+      intervalMonths: existing?.intervalMonths ?? 1,
+      amountRaw: PpScale.doubleToAmount(result.amount),
+      feesRaw: PpScale.doubleToAmount(result.fees),
+      taxesRaw: existing?.taxesRaw ?? 0,
+      transactionUuids: existing?.transactionUuids.toList(),
+      preservedChildrenXml: existing?.preservedChildrenXml.toList(),
+      preservedProtobufFields: existing?.preservedProtobufFields.toList(),
+    );
+    await ref.read(portfolioProvider.notifier).saveInvestmentPlan(plan, replaceIndex: index);
   }
 }
 
@@ -511,60 +384,338 @@ class _WatchlistsTab extends ConsumerWidget {
   }
 
   Future<void> _createWatchlist(BuildContext context, WidgetRef ref) async {
-    final l10n = context.l10n;
-    final nameCtrl = TextEditingController();
-    final selected = <String>{};
-    try {
-      final ok = await showDialog<bool>(
+    final result = await showDialog<({String name, List<String> securityUuids})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(l10n.accNewWatchlistTitle),
-          content: SizedBox(
-            width: 320,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+      builder: (_) => _CreateWatchlistDialog(client: client),
+    );
+    if (result == null || result.name.isEmpty || !context.mounted) return;
+    await ref
+        .read(portfolioProvider.notifier)
+        .saveWatchlist(Watchlist(name: result.name, securityUuids: result.securityUuids));
+  }
+}
+
+class _AccountEditorDialog extends StatefulWidget {
+  final Account? existing;
+  final String defaultCurrency;
+
+  const _AccountEditorDialog({this.existing, required this.defaultCurrency});
+
+  @override
+  State<_AccountEditorDialog> createState() => _AccountEditorDialogState();
+}
+
+class _AccountEditorDialogState extends State<_AccountEditorDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _currCtrl;
+  late final TextEditingController _noteCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
+    _currCtrl = TextEditingController(text: widget.existing?.currencyCode ?? widget.defaultCurrency);
+    _noteCtrl = TextEditingController(text: widget.existing?.note ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _currCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(widget.existing == null ? l10n.accNewCashAccountTitle : l10n.accEditAccountTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
+          const SizedBox(height: 10),
+          TextField(controller: _currCtrl, decoration: InputDecoration(labelText: l10n.commonCurrency)),
+          const SizedBox(height: 10),
+          TextField(controller: _noteCtrl, decoration: InputDecoration(labelText: l10n.commonNote)),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text.trim(),
+            currency: _currCtrl.text.trim().isEmpty
+                ? widget.defaultCurrency
+                : _currCtrl.text.trim().toUpperCase(),
+            note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+          )),
+          child: Text(l10n.save),
+        ),
+      ],
+    );
+  }
+}
+
+class _PortfolioEditorDialog extends StatefulWidget {
+  final PortfolioClient client;
+  final Portfolio? existing;
+
+  const _PortfolioEditorDialog({required this.client, this.existing});
+
+  @override
+  State<_PortfolioEditorDialog> createState() => _PortfolioEditorDialogState();
+}
+
+class _PortfolioEditorDialogState extends State<_PortfolioEditorDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _noteCtrl;
+  String? _refAccUuid;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
+    _noteCtrl = TextEditingController(text: widget.existing?.note ?? '');
+    _refAccUuid = widget.existing?.referenceAccountUuid ?? widget.client.accounts.firstOrNull?.uuid;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(widget.existing == null ? l10n.accNewPortfolioTitle : l10n.accEditPortfolioTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            initialValue:
+                widget.client.accounts.any((a) => a.uuid == _refAccUuid) ? _refAccUuid : null,
+            decoration: InputDecoration(labelText: l10n.accReferenceAccountLabel),
+            items: widget.client.accounts
+                .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
+                .toList(),
+            onChanged: (v) => setState(() => _refAccUuid = v),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: _noteCtrl, decoration: InputDecoration(labelText: l10n.commonNote)),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text.trim(),
+            refAccUuid: _refAccUuid,
+            note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+          )),
+          child: Text(l10n.save),
+        ),
+      ],
+    );
+  }
+}
+
+class _InvestmentPlanEditorDialog extends StatefulWidget {
+  final PortfolioClient client;
+  final InvestmentPlan? existing;
+
+  const _InvestmentPlanEditorDialog({required this.client, this.existing});
+
+  @override
+  State<_InvestmentPlanEditorDialog> createState() => _InvestmentPlanEditorDialogState();
+}
+
+class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _amtCtrl;
+  late final TextEditingController _feesCtrl;
+  String? _secUuid;
+  String? _portUuid;
+  String? _accUuid;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _amtCtrl = TextEditingController(
+      text: existing != null ? existing.amount.toStringAsFixed(2) : '200',
+    );
+    _feesCtrl = TextEditingController(
+      text: existing != null ? existing.fees.toStringAsFixed(2) : '0',
+    );
+    _secUuid = existing?.securityUuid ?? widget.client.securities.firstOrNull?.uuid;
+    _portUuid = existing?.portfolioUuid ?? widget.client.portfolios.firstOrNull?.uuid;
+    _accUuid = existing?.accountUuid ?? widget.client.accounts.firstOrNull?.uuid;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _amtCtrl.dispose();
+    _feesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final client = widget.client;
+    return AlertDialog(
+      title: Text(widget.existing == null ? l10n.accNewPlanTitle : l10n.accEditPlanTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: client.securities.any((s) => s.uuid == _secUuid) ? _secUuid : null,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: l10n.commonSecurity),
+              items: client.securities
+                  .map((s) => DropdownMenuItem(
+                        value: s.uuid,
+                        child: Text(s.name, overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              onChanged: (v) => setState(() => _secUuid = v),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: client.portfolios.any((p) => p.uuid == _portUuid) ? _portUuid : null,
+              decoration: InputDecoration(labelText: l10n.accPortfolioSingular),
+              items: client.portfolios
+                  .map((p) => DropdownMenuItem(value: p.uuid, child: Text(p.name)))
+                  .toList(),
+              onChanged: (v) => setState(() => _portUuid = v),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: client.accounts.any((a) => a.uuid == _accUuid) ? _accUuid : null,
+              decoration: InputDecoration(labelText: l10n.accAccountSingular),
+              items: client.accounts
+                  .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
+                  .toList(),
+              onChanged: (v) => setState(() => _accUuid = v),
+            ),
+            const SizedBox(height: 10),
+            Row(
               children: [
-                TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 200,
-                  child: ListView(
-                    children: client.securities
-                        .map(
-                          (s) => CheckboxListTile(
-                            dense: true,
-                            value: selected.contains(s.uuid),
-                            title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            onChanged: (v) => setLocal(() {
-                              if (v == true) {
-                                selected.add(s.uuid);
-                              } else {
-                                selected.remove(s.uuid);
-                              }
-                            }),
-                          ),
-                        )
-                        .toList(),
+                Expanded(
+                  child: TextField(
+                    controller: _amtCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: l10n.commonAmount),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _feesCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: l10n.commonFees),
                   ),
                 ),
               ],
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonCreate)),
           ],
         ),
       ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text.trim(),
+            secUuid: _secUuid,
+            portUuid: _portUuid,
+            accUuid: _accUuid,
+            amount: double.tryParse(_amtCtrl.text.replaceAll(',', '.')) ?? 0.0,
+            fees: double.tryParse(_feesCtrl.text.replaceAll(',', '.')) ?? 0.0,
+          )),
+          child: Text(l10n.save),
+        ),
+      ],
     );
-      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-        await ref
-            .read(portfolioProvider.notifier)
-            .saveWatchlist(Watchlist(name: nameCtrl.text.trim(), securityUuids: selected.toList()));
-      }
-    } finally {
-      nameCtrl.dispose();
-    }
+  }
+}
+
+class _CreateWatchlistDialog extends StatefulWidget {
+  final PortfolioClient client;
+
+  const _CreateWatchlistDialog({required this.client});
+
+  @override
+  State<_CreateWatchlistDialog> createState() => _CreateWatchlistDialogState();
+}
+
+class _CreateWatchlistDialogState extends State<_CreateWatchlistDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final Set<String> _selected = <String>{};
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.accNewWatchlistTitle),
+      content: SizedBox(
+        width: 320,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 200,
+              child: ListView(
+                children: widget.client.securities
+                    .map(
+                      (s) => CheckboxListTile(
+                        dense: true,
+                        value: _selected.contains(s.uuid),
+                        title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        onChanged: (v) => setState(() {
+                          if (v == true) {
+                            _selected.add(s.uuid);
+                          } else {
+                            _selected.remove(s.uuid);
+                          }
+                        }),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text.trim(),
+            securityUuids: _selected.toList(),
+          )),
+          child: Text(l10n.commonCreate),
+        ),
+      ],
+    );
   }
 }

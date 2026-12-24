@@ -98,15 +98,22 @@ class _FireAndForecastEngine {
   static double estimateAverageMonthlySavings(PortfolioClient client, {DateTime? asOfDate}) {
     final end = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
     final first = PortfolioAnalyticsEngine.getFirstActivityDate(client, end);
-    final oneYearAgo = DateTime(end.year - 1, end.month, end.day);
+    final oneYearAgo = DateTime(end.year - 1, end.month, end.day + 1);
     final windowStart = first.isAfter(oneYearAgo) ? first : oneYearAgo;
 
     double netFlows = 0.0;
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
+        if (tx.source == PortfolioAnalyticsEngine._envelopeDividendSweepSource) continue;
         final d = PortfolioAnalyticsEngine._dayOnly(tx.date);
         if (d.isBefore(windowStart) || d.isAfter(end)) continue;
-        final baseAmt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, d);
+        final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
+          client,
+          tx.amount,
+          tx.currencyCode,
+          d,
+          tx.units,
+        );
         if (tx.type == AccountTransactionType.deposit) {
           netFlows += baseAmt;
         } else if (tx.type == AccountTransactionType.removal) {
@@ -118,7 +125,13 @@ class _FireAndForecastEngine {
       for (final tx in port.transactions) {
         final d = PortfolioAnalyticsEngine._dayOnly(tx.date);
         if (d.isBefore(windowStart) || d.isAfter(end)) continue;
-        final baseAmt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, d);
+        final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
+          client,
+          tx.amount,
+          tx.currencyCode,
+          d,
+          tx.units,
+        );
         if (tx.type == PortfolioTransactionType.deliveryInbound) {
           netFlows += baseAmt;
         } else if (tx.type == PortfolioTransactionType.deliveryOutbound) {
@@ -126,7 +139,8 @@ class _FireAndForecastEngine {
         }
       }
     }
-    final months = max(1.0, end.difference(windowStart).inDays / 30.4375);
+    final days = PortfolioAnalyticsEngine._calendarDaysBetween(windowStart, end) + 1;
+    final months = max(1.0, days / 30.4375);
     return max(0.0, netFlows / months);
   }
 
@@ -218,7 +232,8 @@ class _FireAndForecastEngine {
     StatementOfAssets? statement,
   }) {
     final now = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
-    final ttmStart = DateTime(now.year - 1, now.month, now.day);
+    // Exact trailing 12-month window (J-1yr, J]: excludes J-1yr to avoid 366-day double-counting
+    final ttmStart = DateTime(now.year - 1, now.month, now.day + 1);
     final stmt = statement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: now);
 
     final currentSharesBySec = {for (final p in stmt.positions) p.security.uuid: p.shares};
@@ -278,13 +293,20 @@ class _FireAndForecastEngine {
         final d = PortfolioAnalyticsEngine._dayOnly(tx.date);
         if (d.isBefore(ttmStart) || d.isAfter(now)) continue;
         if (tx.type != AccountTransactionType.dividends &&
-            tx.type != AccountTransactionType.interest) {
+            tx.type != AccountTransactionType.interest &&
+            tx.type != AccountTransactionType.interestCharge) {
           continue;
         }
-        final baseAmt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, d);
-        double projectedAmt = baseAmt;
+        final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
+          client,
+          tx.amount,
+          tx.currencyCode,
+          d,
+          tx.units,
+        );
+        double projectedAmt = tx.type == AccountTransactionType.interestCharge ? -baseAmt : baseAmt;
 
-        if (tx.securityUuid != null) {
+        if (tx.type == AccountTransactionType.dividends && tx.securityUuid != null) {
           ttmBySec[tx.securityUuid!] = (ttmBySec[tx.securityUuid!] ?? 0.0) + baseAmt;
           final curShares = currentSharesBySec[tx.securityUuid!] ?? 0.0;
           if (curShares <= 1e-8) {

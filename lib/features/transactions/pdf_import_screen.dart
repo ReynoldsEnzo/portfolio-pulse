@@ -224,31 +224,30 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
     }
   }
 
-  Future<void> _proceedToEditor(Security? matched) async {
+  void _proceedToEditor(Security? matched) {
     final p = _parsed;
     if (p == null) return;
     final l10n = context.l10n;
-    Security? targetSec = matched;
+    Security? pendingNewSec;
 
-    if (targetSec == null && p.isin != null) {
-      targetSec = Security(
+    if (matched == null && p.isin != null) {
+      pendingNewSec = Security(
         name: p.securityNameHint ?? l10n.pdfFallbackSecurityName(p.isin!),
         isin: p.isin,
         currencyCode: p.currencyCode,
         feed: 'YAHOO',
       );
       if (p.unitPrice > 0) {
-        targetSec.upsertPrice(p.date, p.unitPrice);
+        pendingNewSec.upsertPrice(p.date, p.unitPrice);
       }
-      await ref.read(portfolioProvider.notifier).saveSecurity(targetSec);
     }
 
-    if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TransactionEditorScreen(
-          preselectedSecurityUuid: targetSec?.uuid,
+          preselectedSecurityUuid: matched?.uuid ?? pendingNewSec?.uuid,
           prefilledFromPdf: p,
+          pendingNewSecurity: pendingNewSec,
         ),
       ),
     );

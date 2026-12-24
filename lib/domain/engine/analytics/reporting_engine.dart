@@ -8,39 +8,61 @@ class _ReportingEngine {
     StatementOfAssets? statement,
   }) {
     final end = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
-    final ttmStart = DateTime(end.year - 1, end.month, end.day);
+    // Exact trailing 12-month window (J-1yr, J]: excludes J-1yr to avoid 366-day double-counting
+    final ttmStart = DateTime(end.year - 1, end.month, end.day + 1);
     final stmt = statement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: end);
+    final heldSecUuids = {for (final p in stmt.positions) p.security.uuid};
 
     double totalAll = 0.0;
     double ttm = 0.0;
+    double ttmHeldSecDividends = 0.0;
     double ytd = 0.0;
     final byYear = <int, double>{};
     final byYearMonth = <String, double>{};
     final bySec = <String, double>{};
 
-    final endExclusive = DateTime(end.year, end.month, end.day + 1);
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
-        if (!tx.date.isBefore(endExclusive)) continue;
+        final txDay = PortfolioAnalyticsEngine._dayOnly(tx.date);
+        if (txDay.isAfter(end)) continue;
         if (tx.type != AccountTransactionType.dividends &&
-            tx.type != AccountTransactionType.interest) {
+            tx.type != AccountTransactionType.interest &&
+            tx.type != AccountTransactionType.interestCharge) {
           continue;
         }
-        final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(client, tx.amount, tx.currencyCode, tx.date, tx.units);
-        totalAll += baseAmt;
-        if (!tx.date.isBefore(ttmStart)) ttm += baseAmt;
-        if (tx.date.year == end.year) ytd += baseAmt;
+        final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
+          client,
+          tx.amount,
+          tx.currencyCode,
+          tx.date,
+          tx.units,
+        );
+        final signedAmt = tx.type == AccountTransactionType.interestCharge ? -baseAmt : baseAmt;
+        totalAll += signedAmt;
+        final inTtm = !txDay.isBefore(ttmStart);
+        if (inTtm) {
+          ttm += signedAmt;
+          if (tx.type == AccountTransactionType.dividends &&
+              tx.securityUuid != null &&
+              heldSecUuids.contains(tx.securityUuid)) {
+            ttmHeldSecDividends += baseAmt;
+          }
+        }
+        if (txDay.year == end.year) ytd += signedAmt;
 
-        byYear[tx.date.year] = (byYear[tx.date.year] ?? 0.0) + baseAmt;
-        final ymKey = '${tx.date.year}-${tx.date.month.toString().padLeft(2, '0')}';
-        byYearMonth[ymKey] = (byYearMonth[ymKey] ?? 0.0) + baseAmt;
+        byYear[txDay.year] = (byYear[txDay.year] ?? 0.0) + signedAmt;
+        final ymKey = '${txDay.year}-${txDay.month.toString().padLeft(2, '0')}';
+        byYearMonth[ymKey] = (byYearMonth[ymKey] ?? 0.0) + signedAmt;
 
         final secKey = tx.securityUuid ?? 'account:${acc.uuid}';
-        bySec[secKey] = (bySec[secKey] ?? 0.0) + baseAmt;
+        bySec[secKey] = (bySec[secKey] ?? 0.0) + signedAmt;
       }
     }
 
-    final yieldOnCost = stmt.totalCostBasisBase > 1e-6 ? ttm / stmt.totalCostBasisBase : 0.0;
+    // YoC divides only TTM dividends of currently held securities by their FIFO cost basis
+    // (excluding cash interest and dividends from already-sold securities).
+    final yieldOnCost =
+        stmt.totalCostBasisBase > 1e-6 ? ttmHeldSecDividends / stmt.totalCostBasisBase : 0.0;
 
     return DividendAnalytics(
       totalAllTime: totalAll,
@@ -81,26 +103,36 @@ class _ReportingEngine {
     final totalAssigned = sumRawValue(taxonomy.root);
     final totalBasis = totalAssigned > 1e-6 ? totalAssigned : stmt.totalWealthBase;
 
-    ClassificationReportNode buildNode(Classification cls, double parentTargetValue, {bool isRoot = false}) {
+    ClassificationReportNode buildNode(
+      Classification cls,
+      double parentTargetWeight, {
+      bool isRoot = false,
+    }) {
       final actual = sumRawValue(cls);
       // Guard against Desktop files whose taxonomy root weight is 0 (must behave as 100%)
-      final targetWeight = (isRoot && cls.targetWeightRatio <= 1e-6) ? 1.0 : cls.targetWeightRatio;
-      final targetValue = parentTargetValue * targetWeight;
-      final children = cls.children.map((c) => buildNode(c, targetValue)).toList()
+      final localTargetWeight =
+          (isRoot && cls.targetWeightRatio <= 1e-6) ? 1.0 : cls.targetWeightRatio;
+      // Compound target weight from root so both actualWeightRatio and targetWeightRatio
+      // are expressed on the exact same portfolio/taxonomy basis at every nesting depth.
+      final effectiveTargetWeight = parentTargetWeight * localTargetWeight;
+      final targetValue = totalBasis * effectiveTargetWeight;
+      final children = cls.children
+          .map((c) => buildNode(c, effectiveTargetWeight))
+          .toList()
         ..sort((a, b) => a.classification.rank.compareTo(b.classification.rank));
 
       return ClassificationReportNode(
         classification: cls,
         actualValueBase: actual,
         actualWeightRatio: totalBasis > 1e-6 ? actual / totalBasis : 0.0,
-        targetWeightRatio: targetWeight,
+        targetWeightRatio: effectiveTargetWeight,
         targetValueBase: targetValue,
         rebalanceDeltaBase: targetValue - actual,
         children: children,
       );
     }
 
-    final rootNode = buildNode(taxonomy.root, totalBasis, isRoot: true);
+    final rootNode = buildNode(taxonomy.root, 1.0, isRoot: true);
     final unassigned = max(0.0, stmt.totalWealthBase - totalAssigned);
 
     return TaxonomyReport(
@@ -165,6 +197,7 @@ class _ReportingEngine {
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
         if (linkedAccountTxUuids.contains(tx.uuid)) continue;
+        if (tx.source == PortfolioAnalyticsEngine._envelopeDividendSweepSource) continue;
         final sec = client.findSecurityByUuid(tx.securityUuid);
         final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(client, tx.amount, tx.currencyCode, tx.date, tx.units);
         result.add(

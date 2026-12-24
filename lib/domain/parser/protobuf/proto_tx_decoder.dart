@@ -182,7 +182,7 @@ class _ProtoTxDecoder {
                       (u.forexCurrencyCode == null ||
                           u.forexCurrencyCode == toAcc.currencyCode),
                 )
-                .firstOrNull;
+                .lastOrNull;
             if (fxGross != null && fxGross.forexAmountRaw != null) {
               destAmountRaw = fxGross.forexAmountRaw!;
             }
@@ -283,7 +283,7 @@ class _ProtoTxDecoder {
     String name = 'Plan';
     String? note, sec, port, acc;
     bool autoGen = false;
-    int epochDay = _ProtoWireHelpers._toEpochDay(DateTime.now()), interval = 1, amount = 0, fees = 0, taxes = 0;
+    int epochDay = 0, interval = 1, amount = 0, fees = 0, taxes = 0;
     final txs = <String>[];
     final preserved = <Uint8List>[];
     while (!r.isEof) {
@@ -436,7 +436,7 @@ class _ProtoTxDecoder {
   static ClassificationAssignment? _decodeAssignment(Uint8List bytes) {
     final r = _ProtoReader(bytes);
     String? vehicleUuid;
-    int weight = PpScale.weightFactor, rank = 0;
+    int weight = 0, rank = 0;
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;

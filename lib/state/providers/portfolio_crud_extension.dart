@@ -17,6 +17,7 @@ extension PortfolioCrudExtension on PortfolioController {
     double fees = 0.0,
     double taxes = 0.0,
     String? note,
+    TransactionUnit? grossValueUnit,
     PortfolioTransaction? existingTx,
     Portfolio? originalPortfolio,
     Account? originalAccount,
@@ -45,11 +46,14 @@ extension PortfolioCrudExtension on PortfolioController {
       }
     }
 
-    // Preserve any existing GROSS_VALUE forex units (embedded broker FX rate!)
-    final preservedGrossUnits = existingTx?.units
-            .where((u) => u.type == TransactionUnitType.grossValue)
-            .toList() ??
-        const <TransactionUnit>[];
+    // Preserve any existing GROSS_VALUE forex units (embedded broker FX rate!),
+    // or attach an explicitly constructed GROSS_VALUE unit (e.g. multi-currency DCA).
+    final preservedGrossUnits = grossValueUnit != null
+        ? <TransactionUnit>[grossValueUnit]
+        : (existingTx?.units
+                .where((u) => u.type == TransactionUnitType.grossValue)
+                .toList() ??
+            const <TransactionUnit>[]);
 
     final units = <TransactionUnit>[...preservedGrossUnits];
     if (fees > 0) {
@@ -275,7 +279,7 @@ extension PortfolioCrudExtension on PortfolioController {
   // SECURITIES, ACCOUNTS, PORTFOLIOS, TAXONOMIES, WATCHLISTS, PLANS CRUD
   // ---------------------------------------------------------------------------
 
-  Future<void> saveSecurity(Security sec) async {
+  Future<void> saveSecurity(Security sec, {bool persist = true}) async {
     final client = _s.client;
     if (client == null) return;
     final idx = client.securities.indexWhere((s) => s.uuid == sec.uuid);
@@ -284,7 +288,7 @@ extension PortfolioCrudExtension on PortfolioController {
     } else {
       client.securities.add(sec);
     }
-    await _persistMutation();
+    if (persist) await _persistMutation();
   }
 
   Future<void> upsertSecurityPrice(Security sec, DateTime date, double price) async {
@@ -397,11 +401,28 @@ extension PortfolioCrudExtension on PortfolioController {
     final txDate = customDate ?? DateTime.now();
     final amount = customAmount ?? plan.amount;
     final fees = customFees ?? plan.fees;
+    final txCurrency = acc?.currencyCode ?? sec.currencyCode;
+    final secCurrency = sec.currencyCode;
+    final isCrossCurrency = txCurrency.toUpperCase() != secCurrency.toUpperCase();
     final price = (customUnitPrice != null && customUnitPrice > 0)
         ? customUnitPrice
         : sec.latestPrice;
     final netForShares = (amount - fees - plan.taxes).clamp(0.0, double.infinity);
-    final shares = customShares ?? (price > 0 ? netForShares / price : 0.0);
+    final netInSecCurrency = isCrossCurrency
+        ? client.convertCurrency(netForShares, txCurrency, secCurrency, txDate)
+        : netForShares;
+    final shares = customShares ?? (price > 0 ? netInSecCurrency / price : 0.0);
+
+    final grossValueUnit = (isCrossCurrency && netForShares > 0 && netInSecCurrency > 0)
+        ? TransactionUnit(
+            type: TransactionUnitType.grossValue,
+            currencyCode: txCurrency,
+            amountRaw: PpScale.doubleToAmount(netForShares),
+            forexCurrencyCode: secCurrency,
+            forexAmountRaw: PpScale.doubleToAmount(netInSecCurrency),
+            exchangeRate: netForShares / netInSecCurrency,
+          )
+        : null;
 
     if (customUnitPrice != null && customUnitPrice > 0) {
       sec.upsertPrice(txDate, customUnitPrice);
@@ -415,10 +436,11 @@ extension PortfolioCrudExtension on PortfolioController {
       type: acc != null ? PortfolioTransactionType.buy : PortfolioTransactionType.deliveryInbound,
       shares: shares,
       totalAmount: amount,
-      currencyCode: acc?.currencyCode ?? sec.currencyCode,
+      currencyCode: txCurrency,
       fees: fees,
       taxes: plan.taxes,
       note: 'Plan DCA : ${plan.name}',
+      grossValueUnit: grossValueUnit,
       persist: false, // Persist ONCE after linking plan.transactionUuids!
     );
     if (port.transactions.isNotEmpty) {

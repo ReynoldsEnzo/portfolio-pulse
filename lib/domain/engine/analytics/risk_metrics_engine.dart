@@ -1,7 +1,10 @@
 part of '../portfolio_analytics.dart';
 
 class _RiskMetricsEngine {
-  /// Solves annualized XIRR using Newton-Raphson with guaranteed Bisection fallback.
+  /// Solves annualized XIRR in log-return space `x = ln(1 + r)` using damped
+  /// Newton-Raphson with dynamically expanded bracket + bisection fallback.
+  /// Handles arbitrarily extreme short-period annualized returns (e.g. +1380% or -98%)
+  /// without ever collapsing silently to 0.0%.
   static double _solveIrr(List<(DateTime, double)> cashFlows) {
     if (cashFlows.length < 2) return 0.0;
     final hasPos = cashFlows.any((e) => e.$2 > 0);
@@ -9,52 +12,80 @@ class _RiskMetricsEngine {
     if (!hasPos || !hasNeg) return 0.0;
 
     final t0 = cashFlows.first.$1;
-    final times = cashFlows.map((e) => e.$1.difference(t0).inDays / 365.25).toList();
-    final amounts = cashFlows.map((e) => e.$2).toList();
+    final times = cashFlows
+        .map((e) => PortfolioAnalyticsEngine._calendarDaysBetween(t0, e.$1) / 365.25)
+        .toList();
+    double maxT = 0.0;
+    double maxAbsAmt = 0.0;
+    for (int i = 0; i < cashFlows.length; i++) {
+      if (times[i] > maxT) maxT = times[i];
+      final a = cashFlows[i].$2.abs();
+      if (a > maxAbsAmt) maxAbsAmt = a;
+    }
+    if (maxT <= 1e-6 || maxAbsAmt <= 1e-12) return 0.0;
 
-    if (times.last <= 1e-6) return 0.0;
+    final amounts = cashFlows.map((e) => e.$2 / maxAbsAmt).toList();
 
-    double npv(double r) {
+    // Keep exp(-x * t) strictly within IEEE-754 double range (exp(±300) ~ 1e±130)
+    final xLimit = min(50.0, 300.0 / maxT);
+
+    double npv(double x) {
       double sum = 0.0;
       for (int i = 0; i < amounts.length; i++) {
-        sum += amounts[i] / pow(1.0 + r, times[i]);
+        sum += amounts[i] * exp(-x * times[i]);
       }
       return sum;
     }
 
-    double dNpv(double r) {
+    double dNpv(double x) {
       double sum = 0.0;
       for (int i = 0; i < amounts.length; i++) {
-        if (times[i] == 0) continue;
-        sum -= times[i] * amounts[i] / pow(1.0 + r, times[i] + 1.0);
+        if (times[i] == 0.0) continue;
+        sum -= times[i] * amounts[i] * exp(-x * times[i]);
       }
       return sum;
     }
 
-    // 1. Newton-Raphson from r = 0.08
-    double r = 0.08;
-    for (int iter = 0; iter < 50; iter++) {
-      final f = npv(r);
-      if (f.abs() < 1e-6) return r;
-      final df = dNpv(r);
-      if (df.abs() < 1e-12) break;
-      final next = r - f / df;
-      if (next.isNaN || next.isInfinite || next <= -0.99 || next > 50.0) break;
-      if ((next - r).abs() < 1e-7) return next;
-      r = next;
+    double toRate(double x) {
+      final r = exp(x) - 1.0;
+      return r.isFinite ? r : 0.0;
     }
 
-    // 2. Bisection fallback on [-0.95, 10.0]
-    double low = -0.95;
-    double high = 10.0;
+    // 1. Damped Newton-Raphson in log-space starting from x = 0 (r = 0%)
+    double x = 0.0;
+    for (int iter = 0; iter < 60; iter++) {
+      final f = npv(x);
+      if (!f.isFinite) break;
+      if (f.abs() < 1e-9) return toRate(x);
+      final df = dNpv(x);
+      if (!df.isFinite || df.abs() < 1e-15) break;
+      final step = (f / df).clamp(-5.0, 5.0);
+      final next = x - step;
+      if (!next.isFinite || next.abs() > xLimit) break;
+      if ((next - x).abs() < 1e-9 && npv(next).abs() < 1e-6) {
+        return toRate(next);
+      }
+      x = next;
+    }
+
+    // 2. Dynamic bracket expansion in log-space + bisection fallback
+    double low = -1.0;
+    double high = 1.0;
     double fLow = npv(low);
-    final fHigh = npv(high);
+    double fHigh = npv(high);
+    while (fLow * fHigh > 0 && (low > -xLimit || high < xLimit)) {
+      low = max(-xLimit, low * 2.0);
+      high = min(xLimit, high * 2.0);
+      fLow = npv(low);
+      fHigh = npv(high);
+      if (!fLow.isFinite || !fHigh.isFinite) return 0.0;
+    }
     if (fLow * fHigh > 0) return 0.0;
 
-    for (int i = 0; i < 80; i++) {
+    for (int i = 0; i < 100; i++) {
       final mid = (low + high) * 0.5;
       final fMid = npv(mid);
-      if (fMid.abs() < 1e-6 || (high - low) < 1e-7) return mid;
+      if (fMid.abs() < 1e-9 || (high - low) < 1e-10) return toRate(mid);
       if (fLow * fMid <= 0) {
         high = mid;
       } else {
@@ -62,7 +93,7 @@ class _RiskMetricsEngine {
         fLow = fMid;
       }
     }
-    return (low + high) * 0.5;
+    return toRate((low + high) * 0.5);
   }
 
   static double _computeAnnualizedVolatility(
@@ -82,23 +113,27 @@ class _RiskMetricsEngine {
 
   static (double, double) _computeSharpeAndSortino(
     List<double> dailyReturns, {
-    required double annualizedReturn,
     required double annualizedVolatility,
     double riskFreeRate = 0.03,
     double periodsPerYear = 252.0,
   }) {
     if (dailyReturns.length < 5) return (0.0, 0.0);
-    final excess = annualizedReturn - riskFreeRate;
-    final sharpe = annualizedVolatility > 1e-6 ? excess / annualizedVolatility : 0.0;
-
+    // Compute annualized excess return directly on the same daily time basis as
+    // volatility & downside deviation so short periods (< 30 days) never compare
+    // a non-annualized return against an annual risk-free rate.
+    final meanDaily = dailyReturns.reduce((a, b) => a + b) / dailyReturns.length;
     final dailyRf = riskFreeRate / periodsPerYear;
+    final annualizedExcess = (meanDaily - dailyRf) * periodsPerYear;
+
+    final sharpe = annualizedVolatility > 1e-6 ? annualizedExcess / annualizedVolatility : 0.0;
+
     double downsideSqSum = 0.0;
     for (final r in dailyReturns) {
       final diff = r - dailyRf;
       if (diff < 0) downsideSqSum += diff * diff;
     }
     final downsideDev = sqrt(downsideSqSum / dailyReturns.length) * sqrt(periodsPerYear);
-    final sortino = downsideDev > 1e-6 ? excess / downsideDev : 0.0;
+    final sortino = downsideDev > 1e-6 ? annualizedExcess / downsideDev : 0.0;
     return (sharpe, sortino);
   }
 
@@ -118,7 +153,7 @@ class _RiskMetricsEngine {
     }
     final rate = constantAnnualRate ?? 0.03;
     return dates.map((d) {
-      final years = d.difference(start).inDays / 365.25;
+      final years = PortfolioAnalyticsEngine._calendarDaysBetween(start, d) / 365.25;
       return pow(1.0 + rate, years).toDouble() - 1.0;
     }).toList();
   }

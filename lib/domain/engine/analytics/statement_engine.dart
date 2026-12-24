@@ -65,8 +65,26 @@ class _StatementEngine {
         tx.units,
         onFallbackCurrency: fallbackFxCurrencies.add,
       );
-      final feeBase = convertTracked(tx.fees, tx.currencyCode, tx.date);
-      final taxBase = convertTracked(tx.taxes, tx.currencyCode, tx.date);
+      final feeBase = tx.fees > 0
+          ? PortfolioAnalyticsEngine._txAmountInBase(
+              client,
+              tx.fees,
+              tx.currencyCode,
+              tx.date,
+              tx.units,
+              onFallbackCurrency: fallbackFxCurrencies.add,
+            )
+          : 0.0;
+      final taxBase = tx.taxes > 0
+          ? PortfolioAnalyticsEngine._txAmountInBase(
+              client,
+              tx.taxes,
+              tx.currencyCode,
+              tx.date,
+              tx.units,
+              onFallbackCurrency: fallbackFxCurrencies.add,
+            )
+          : 0.0;
 
       feesBySec[secUuid] = (feesBySec[secUuid] ?? 0.0) + feeBase;
       taxesBySec[secUuid] = (taxesBySec[secUuid] ?? 0.0) + taxBase;
@@ -116,24 +134,43 @@ class _StatementEngine {
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
         if (tx.date.isAfter(endOfDay)) continue;
-        final amountBase = client.convertCurrency(
+        if (tx.type != AccountTransactionType.dividends &&
+            tx.type != AccountTransactionType.interest &&
+            tx.type != AccountTransactionType.interestCharge &&
+            tx.type != AccountTransactionType.fees &&
+            tx.type != AccountTransactionType.feesRefund &&
+            tx.type != AccountTransactionType.taxes &&
+            tx.type != AccountTransactionType.taxRefund) {
+          continue;
+        }
+        final amountBase = PortfolioAnalyticsEngine._txAmountInBase(
+          client,
           tx.amount,
           tx.currencyCode,
-          client.baseCurrency,
           tx.date,
+          tx.units,
+          onFallbackCurrency: fallbackFxCurrencies.add,
         );
-        final feeBase = client.convertCurrency(
-          tx.fees,
-          tx.currencyCode,
-          client.baseCurrency,
-          tx.date,
-        );
-        final taxBase = client.convertCurrency(
-          tx.taxes,
-          tx.currencyCode,
-          client.baseCurrency,
-          tx.date,
-        );
+        final feeBase = tx.fees > 0
+            ? PortfolioAnalyticsEngine._txAmountInBase(
+                client,
+                tx.fees,
+                tx.currencyCode,
+                tx.date,
+                tx.units,
+                onFallbackCurrency: fallbackFxCurrencies.add,
+              )
+            : 0.0;
+        final taxBase = tx.taxes > 0
+            ? PortfolioAnalyticsEngine._txAmountInBase(
+                client,
+                tx.taxes,
+                tx.currencyCode,
+                tx.date,
+                tx.units,
+                onFallbackCurrency: fallbackFxCurrencies.add,
+              )
+            : 0.0;
 
         switch (tx.type) {
           case AccountTransactionType.dividends:
@@ -141,22 +178,37 @@ class _StatementEngine {
             if (tx.securityUuid != null) {
               dividendsBySec[tx.securityUuid!] =
                   (dividendsBySec[tx.securityUuid!] ?? 0.0) + amountBase;
+              feesBySec[tx.securityUuid!] = (feesBySec[tx.securityUuid!] ?? 0.0) + feeBase;
+              taxesBySec[tx.securityUuid!] = (taxesBySec[tx.securityUuid!] ?? 0.0) + taxBase;
             }
             totalTaxes += taxBase;
             totalFees += feeBase;
           case AccountTransactionType.interest:
             totalInterest += amountBase;
             totalTaxes += taxBase;
+            totalFees += feeBase;
           case AccountTransactionType.interestCharge:
             totalInterest -= amountBase;
           case AccountTransactionType.fees:
             totalFees += amountBase;
+            if (tx.securityUuid != null) {
+              feesBySec[tx.securityUuid!] = (feesBySec[tx.securityUuid!] ?? 0.0) + amountBase;
+            }
           case AccountTransactionType.feesRefund:
             totalFees -= amountBase;
+            if (tx.securityUuid != null) {
+              feesBySec[tx.securityUuid!] = (feesBySec[tx.securityUuid!] ?? 0.0) - amountBase;
+            }
           case AccountTransactionType.taxes:
             totalTaxes += amountBase;
+            if (tx.securityUuid != null) {
+              taxesBySec[tx.securityUuid!] = (taxesBySec[tx.securityUuid!] ?? 0.0) + amountBase;
+            }
           case AccountTransactionType.taxRefund:
             totalTaxes -= amountBase;
+            if (tx.securityUuid != null) {
+              taxesBySec[tx.securityUuid!] = (taxesBySec[tx.securityUuid!] ?? 0.0) - amountBase;
+            }
           default:
             break;
         }
@@ -194,17 +246,17 @@ class _StatementEngine {
       final valueNative = shares * priceNative;
       final valueBase = convertTracked(valueNative, sec.currencyCode, end);
 
-      // Compute 24h / previous trading session change
-      final (prevPriceNative, prevPriceDate) = PortfolioAnalyticsEngine._previousCloseBefore(sec, end);
-      final prevValueBase = client.convertCurrency(
-        shares * prevPriceNative,
-        sec.currencyCode,
-        client.baseCurrency,
-        prevPriceDate,
-      );
-      final dailyChangeBase = prevPriceNative > 1e-9 ? valueBase - prevValueBase : 0.0;
+      // Compute 24h / previous trading session change (both amount and ratio in baseCurrency,
+      // and strictly zeroed out if the latest or prior quote is stale > 7 calendar days).
+      final (prevPriceNative, prevPriceDate, hasFreshDailyChange) =
+          PortfolioAnalyticsEngine._previousCloseBefore(sec, end);
+      final prevValueBase = (hasFreshDailyChange && prevPriceNative > 1e-9)
+          ? convertTracked(shares * prevPriceNative, sec.currencyCode, prevPriceDate)
+          : 0.0;
+      final dailyChangeBase =
+          (hasFreshDailyChange && prevValueBase > 1e-9) ? valueBase - prevValueBase : 0.0;
       final dailyChangeRatio =
-          prevPriceNative > 1e-9 ? (priceNative - prevPriceNative) / prevPriceNative : 0.0;
+          (hasFreshDailyChange && prevValueBase > 1e-9) ? dailyChangeBase / prevValueBase : 0.0;
 
       totalSecBase += valueBase;
       totalCostBasis += costBasis;

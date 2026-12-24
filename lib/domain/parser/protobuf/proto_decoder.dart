@@ -136,7 +136,7 @@ class _ProtoDecoder {
 
   static LatestSecurityPrice _decodeFullPrice(Uint8List bytes) {
     final r = _ProtoReader(bytes);
-    int epochDay = 0, close = 0, high = -1, low = -1, vol = -1;
+    int epochDay = 0, close = 0, high = 0, low = 0, vol = 0;
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;

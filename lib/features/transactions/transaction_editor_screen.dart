@@ -29,12 +29,14 @@ class TransactionEditorScreen extends ConsumerStatefulWidget {
   final UnifiedTransaction? existing;
   final String? preselectedSecurityUuid;
   final ParsedBrokerTransaction? prefilledFromPdf;
+  final Security? pendingNewSecurity;
 
   const TransactionEditorScreen({
     super.key,
     this.existing,
     this.preselectedSecurityUuid,
     this.prefilledFromPdf,
+    this.pendingNewSecurity,
   });
 
   @override
@@ -50,6 +52,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   String? _portfolioUuid;
   String? _accountUuid;
   String? _targetAccountUuid;
+  bool _isSaving = false;
 
   final _sharesCtrl = TextEditingController();
   final _priceCtrl = TextEditingController();
@@ -65,7 +68,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     _mode = TransactionEditorMode.buy;
 
     if (client != null) {
-      if (client.securities.isNotEmpty) {
+      if (widget.pendingNewSecurity != null) {
+        _securityUuid = widget.pendingNewSecurity!.uuid;
+      } else if (client.securities.isNotEmpty) {
         _securityUuid = widget.preselectedSecurityUuid ?? client.securities.first.uuid;
       }
       if (client.portfolios.isNotEmpty) {
@@ -217,6 +222,12 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
 
     final isEdit = widget.existing != null;
     final l10n = context.l10n;
+    final pendingSec = widget.pendingNewSecurity;
+    final availableSecurities = <Security>[
+      if (pendingSec != null && !client.securities.any((s) => s.uuid == pendingSec.uuid))
+        pendingSec,
+      ...client.securities,
+    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -226,7 +237,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           if (isEdit)
             IconButton(
               icon: const Icon(Icons.delete_outline_rounded, color: AppColors.loss),
-              onPressed: _confirmDelete,
+              onPressed: _isSaving ? null : _confirmDelete,
             ),
         ],
       ),
@@ -323,7 +334,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                   firstDate: DateTime(1990),
                   lastDate: DateTime.now().add(const Duration(days: 365)),
                 );
-                if (picked != null) setState(() => _date = picked);
+                if (picked != null && mounted) setState(() => _date = picked);
               },
               child: InputDecorator(
                 decoration: InputDecoration(
@@ -338,12 +349,12 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Security Selector
             if (_needsSecurity) ...[
               DropdownButtonFormField<String>(
-                initialValue: client.securities.any((s) => s.uuid == _securityUuid)
+                initialValue: availableSecurities.any((s) => s.uuid == _securityUuid)
                     ? _securityUuid
                     : null,
                 decoration: InputDecoration(labelText: l10n.commonSecurity),
                 isExpanded: true,
-                items: client.securities
+                items: availableSecurities
                     .map(
                       (s) => DropdownMenuItem(
                         value: s.uuid,
@@ -357,7 +368,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                 onChanged: (v) {
                   setState(() {
                     _securityUuid = v;
-                    final sec = client.findSecurityByUuid(v);
+                    final sec = availableSecurities.where((s) => s.uuid == v).firstOrNull;
                     if (sec != null && sec.latestPrice > 0) {
                       _priceCtrl.text = sec.latestPrice.toStringAsFixed(2);
                       _recalcTotalFromSharesAndPrice();
@@ -509,12 +520,18 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             const SizedBox(height: 24),
 
             FilledButton.icon(
-              onPressed: _save,
+              onPressed: _isSaving ? null : _save,
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 15),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
-              icon: const Icon(Icons.check_rounded),
+              icon: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check_rounded),
               label: Text(
                 isEdit ? l10n.txSaveChanges : l10n.txAddToPortfolio,
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
@@ -527,6 +544,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   }
 
   Future<void> _save() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     final notifier = ref.read(portfolioProvider.notifier);
     final client = ref.read(portfolioProvider).client;
@@ -537,78 +555,124 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     final fees = _parseNum(_feesCtrl.text);
     final taxes = _parseNum(_taxesCtrl.text);
     final note = _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim();
+    final pendingSec = widget.pendingNewSecurity;
+    final usePendingSec = _needsSecurity &&
+        pendingSec != null &&
+        _securityUuid == pendingSec.uuid &&
+        client.findSecurityByUuid(pendingSec.uuid) == null;
 
     if (_isSecurityTrade) {
       final port = client.findPortfolioByUuid(_portfolioUuid);
-      final sec = client.findSecurityByUuid(_securityUuid);
+      final sec = usePendingSec ? pendingSec : client.findSecurityByUuid(_securityUuid);
       final acc = _needsAccount ? client.findAccountByUuid(_accountUuid) : null;
       if (port == null || sec == null) return;
 
-      final pType = switch (_mode) {
-        TransactionEditorMode.buy => PortfolioTransactionType.buy,
-        TransactionEditorMode.sell => PortfolioTransactionType.sell,
-        TransactionEditorMode.deliveryInbound => PortfolioTransactionType.deliveryInbound,
-        _ => PortfolioTransactionType.deliveryOutbound,
-      };
+      setState(() => _isSaving = true);
+      bool addedPendingSecurity = false;
+      try {
+        if (usePendingSec) {
+          await notifier.saveSecurity(pendingSec, persist: false);
+          addedPendingSecurity = true;
+        }
+        final pType = switch (_mode) {
+          TransactionEditorMode.buy => PortfolioTransactionType.buy,
+          TransactionEditorMode.sell => PortfolioTransactionType.sell,
+          TransactionEditorMode.deliveryInbound => PortfolioTransactionType.deliveryInbound,
+          _ => PortfolioTransactionType.deliveryOutbound,
+        };
 
-      await notifier.addBuyOrSell(
-        portfolio: port,
-        account: acc,
-        security: sec,
-        date: _date,
-        type: pType,
-        shares: shares,
-        totalAmount: amount,
-        currencyCode: acc?.currencyCode ?? sec.currencyCode,
-        fees: fees,
-        taxes: taxes,
-        note: note,
-        existingTx: widget.existing?.portfolioTx,
-        originalPortfolio: widget.existing?.portfolio,
-        originalAccount: widget.existing?.account,
-        originalAccountTx: widget.existing?.portfolioTx == null ? widget.existing?.accountTx : null,
-      );
+        await notifier.addBuyOrSell(
+          portfolio: port,
+          account: acc,
+          security: sec,
+          date: _date,
+          type: pType,
+          shares: shares,
+          totalAmount: amount,
+          currencyCode: acc?.currencyCode ?? sec.currencyCode,
+          fees: fees,
+          taxes: taxes,
+          note: note,
+          existingTx: widget.existing?.portfolioTx,
+          originalPortfolio: widget.existing?.portfolio,
+          originalAccount: widget.existing?.account,
+          originalAccountTx:
+              widget.existing?.portfolioTx == null ? widget.existing?.accountTx : null,
+        );
+        if (mounted) Navigator.of(context).pop(true);
+      } catch (e) {
+        if (addedPendingSecurity && pendingSec != null) {
+          client.securities.removeWhere((s) => s.uuid == pendingSec.uuid);
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$e')),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isSaving = false);
+      }
     } else {
       final acc = client.findAccountByUuid(_accountUuid);
       if (acc == null) return;
-      final aType = switch (_mode) {
-        TransactionEditorMode.dividend => AccountTransactionType.dividends,
-        TransactionEditorMode.deposit => AccountTransactionType.deposit,
-        TransactionEditorMode.removal => AccountTransactionType.removal,
-        TransactionEditorMode.interest => AccountTransactionType.interest,
-        TransactionEditorMode.interestCharge => AccountTransactionType.interestCharge,
-        TransactionEditorMode.fees => AccountTransactionType.fees,
-        TransactionEditorMode.feesRefund => AccountTransactionType.feesRefund,
-        TransactionEditorMode.taxes => AccountTransactionType.taxes,
-        TransactionEditorMode.taxRefund => AccountTransactionType.taxRefund,
-        TransactionEditorMode.accountTransfer => AccountTransactionType.transferOut,
-        _ => AccountTransactionType.deposit,
-      };
 
-      await notifier.addAccountTransaction(
-        account: acc,
-        date: _date,
-        type: aType,
-        amount: amount,
-        securityUuid: _mode == TransactionEditorMode.dividend ? _securityUuid : null,
-        shares: shares,
-        fees: fees,
-        taxes: taxes,
-        note: note,
-        transferTargetAccount: _mode == TransactionEditorMode.accountTransfer
-            ? client.findAccountByUuid(_targetAccountUuid)
-            : null,
-        existingTx: widget.existing?.accountTx,
-        originalAccount: widget.existing?.account,
-        originalPortfolio: widget.existing?.portfolio,
-        originalPortfolioTx: widget.existing?.portfolioTx,
-      );
+      setState(() => _isSaving = true);
+      bool addedPendingSecurity = false;
+      try {
+        if (usePendingSec) {
+          await notifier.saveSecurity(pendingSec, persist: false);
+          addedPendingSecurity = true;
+        }
+        final aType = switch (_mode) {
+          TransactionEditorMode.dividend => AccountTransactionType.dividends,
+          TransactionEditorMode.deposit => AccountTransactionType.deposit,
+          TransactionEditorMode.removal => AccountTransactionType.removal,
+          TransactionEditorMode.interest => AccountTransactionType.interest,
+          TransactionEditorMode.interestCharge => AccountTransactionType.interestCharge,
+          TransactionEditorMode.fees => AccountTransactionType.fees,
+          TransactionEditorMode.feesRefund => AccountTransactionType.feesRefund,
+          TransactionEditorMode.taxes => AccountTransactionType.taxes,
+          TransactionEditorMode.taxRefund => AccountTransactionType.taxRefund,
+          TransactionEditorMode.accountTransfer => AccountTransactionType.transferOut,
+          _ => AccountTransactionType.deposit,
+        };
+
+        await notifier.addAccountTransaction(
+          account: acc,
+          date: _date,
+          type: aType,
+          amount: amount,
+          securityUuid: _mode == TransactionEditorMode.dividend ? _securityUuid : null,
+          shares: shares,
+          fees: fees,
+          taxes: taxes,
+          note: note,
+          transferTargetAccount: _mode == TransactionEditorMode.accountTransfer
+              ? client.findAccountByUuid(_targetAccountUuid)
+              : null,
+          existingTx: widget.existing?.accountTx,
+          originalAccount: widget.existing?.account,
+          originalPortfolio: widget.existing?.portfolio,
+          originalPortfolioTx: widget.existing?.portfolioTx,
+        );
+        if (mounted) Navigator.of(context).pop(true);
+      } catch (e) {
+        if (addedPendingSecurity && pendingSec != null) {
+          client.securities.removeWhere((s) => s.uuid == pendingSec.uuid);
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$e')),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isSaving = false);
+      }
     }
-
-    if (mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _confirmDelete() async {
+    if (_isSaving) return;
     final ex = widget.existing;
     if (ex == null) return;
     final l10n = context.l10n;
@@ -627,14 +691,25 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
 
-    final notifier = ref.read(portfolioProvider.notifier);
-    if (ex.portfolio != null && ex.portfolioTx != null) {
-      await notifier.deletePortfolioTransaction(ex.portfolio!, ex.portfolioTx!);
-    } else if (ex.account != null && ex.accountTx != null) {
-      await notifier.deleteAccountTransaction(ex.account!, ex.accountTx!);
+    setState(() => _isSaving = true);
+    try {
+      final notifier = ref.read(portfolioProvider.notifier);
+      if (ex.portfolio != null && ex.portfolioTx != null) {
+        await notifier.deletePortfolioTransaction(ex.portfolio!, ex.portfolioTx!);
+      } else if (ex.account != null && ex.accountTx != null) {
+        await notifier.deleteAccountTransaction(ex.account!, ex.accountTx!);
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
     }
-    if (mounted) Navigator.of(context).pop(true);
   }
 }

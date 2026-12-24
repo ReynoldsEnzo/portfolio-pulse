@@ -1,4 +1,3 @@
-import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,36 +48,63 @@ class PriceAlertRule {
 
 class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
   static const _key = 'pp_price_alerts_v1';
+  late final Future<void> _loadFuture;
+  Future<void> _opQueue = Future<void>.value();
 
   PriceAlertsNotifier() : super(const []) {
-    unawaited(_load());
+    _loadFuture = _load();
   }
 
   Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final raw = prefs.getString(_key);
+      if (raw == null) return;
+      final list = (jsonDecode(raw) as List<dynamic>)
+          .map((e) => PriceAlertRule.fromJson(e as Map<String, dynamic>))
+          .toList();
+      if (!mounted) return;
+      state = list;
+    } catch (_) {
+      // Ignore malformed stored alerts rather than crashing initialization.
+    }
+  }
+
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final next = _opQueue.then((_) async {
+      await _loadFuture;
+      return action();
+    });
+    _opQueue = next.then<void>((_) {}, onError: (_, _) {});
+    return next;
+  }
+
+  Future<void> _save(List<PriceAlertRule> rules) async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
-    if (raw == null) return;
-    final list = (jsonDecode(raw) as List<dynamic>)
-        .map((e) => PriceAlertRule.fromJson(e as Map<String, dynamic>))
-        .toList();
-    state = list;
+    await prefs.setString(_key, jsonEncode(rules.map((e) => e.toJson()).toList()));
   }
 
-  Future<void> _save() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_key, jsonEncode(state.map((e) => e.toJson()).toList()));
+  Future<void> addRule(PriceAlertRule rule, {PortfolioClient? client}) {
+    return _enqueue(() async {
+      if (!mounted) return;
+      final next = [...state, rule];
+      state = next;
+      await _save(next);
+      if (!mounted) return;
+      if (client != null) await syncBackgroundSchedule(client);
+    });
   }
 
-  Future<void> addRule(PriceAlertRule rule, {PortfolioClient? client}) async {
-    state = [...state, rule];
-    await _save();
-    if (client != null) await syncBackgroundSchedule(client);
-  }
-
-  Future<void> removeRule(String id, {PortfolioClient? client}) async {
-    state = state.where((r) => r.id != id).toList();
-    await _save();
-    if (client != null) await syncBackgroundSchedule(client);
+  Future<void> removeRule(String id, {PortfolioClient? client}) {
+    return _enqueue(() async {
+      if (!mounted) return;
+      final next = state.where((r) => r.id != id).toList();
+      state = next;
+      await _save(next);
+      if (!mounted) return;
+      if (client != null) await syncBackgroundSchedule(client);
+    });
   }
 
   /// Syncs enabled price alerts & recurring DCA plans into Android WorkManager (every 6h).
@@ -88,11 +114,15 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
 
   /// Evaluates all enabled rules against latest prices and sends local Android notifications.
   Future<int> evaluateAndNotify(PortfolioClient client) async {
+    await _loadFuture;
+    if (!mounted) return 0;
+    final rules = List<PriceAlertRule>.of(state);
     await syncBackgroundSchedule(client);
+    if (!mounted) return 0;
     final l10n = currentAppL10n;
     int triggered = 0;
-    for (int i = 0; i < state.length; i++) {
-      final r = state[i];
+    for (int i = 0; i < rules.length; i++) {
+      final r = rules[i];
       if (!r.enabled) continue;
       final sec = client.findSecurityByUuid(r.securityUuid);
       if (sec == null || sec.latestPrice <= 0) continue;
@@ -139,11 +169,18 @@ DateTime computeNextDcaDate(DateTime startDate, int intervalMonths, {DateTime? n
   return candidate;
 }
 
-class AlertsScreen extends ConsumerWidget {
+class AlertsScreen extends ConsumerStatefulWidget {
   const AlertsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AlertsScreen> createState() => _AlertsScreenState();
+}
+
+class _AlertsScreenState extends ConsumerState<AlertsScreen> {
+  final Set<int> _executingPlanIndices = <int>{};
+
+  @override
+  Widget build(BuildContext context) {
     final client = ref.watch(portfolioProvider).client;
     final alerts = ref.watch(priceAlertsProvider);
     final theme = Theme.of(context);
@@ -163,21 +200,20 @@ class AlertsScreen extends ConsumerWidget {
             icon: const Icon(Icons.notifications_active_rounded),
             onPressed: () async {
               final count = await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(client);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      count > 0 ? l10n.alertTriggeredCount(count) : l10n.alertNoneTriggered,
-                    ),
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    count > 0 ? l10n.alertTriggeredCount(count) : l10n.alertNoneTriggered,
                   ),
-                );
-              }
+                ),
+              );
             },
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _addAlertDialog(context, ref, client),
+        onPressed: () => _addAlertDialog(client),
         icon: const Icon(Icons.add_alert_rounded),
         label: Text(l10n.alertNewFab),
       ),
@@ -249,123 +285,199 @@ class AlertsScreen extends ConsumerWidget {
           if (client.plans.isEmpty)
             FintechCard(child: Text(l10n.alertNoSavingsPlans))
           else
-            ...client.plans.map((plan) {
-              final sec = client.findSecurityByUuid(plan.securityUuid);
-              final nextDate = computeNextDcaDate(plan.startDate, plan.intervalMonths);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: FintechCard(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const CircleAvatar(
-                      backgroundColor: AppColors.gainSoft,
-                      child: Icon(Icons.event_repeat_rounded, color: AppColors.gain),
-                    ),
-                    title: Text(plan.name, style: theme.textTheme.titleMedium),
-                    subtitle: Text(
-                      l10n.alertNextDcaDue(sec?.name ?? '', AppFormatters.dateShort(nextDate)),
-                    ),
-                    trailing: FilledButton(
-                      onPressed: () async {
-                        await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(plan);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(l10n.alertPlanExecutedSnack(plan.name))),
-                          );
-                        }
-                      },
-                      child: Text(l10n.commonExecute),
+            for (int i = 0; i < client.plans.length; i++) ...[
+              Builder(builder: (context) {
+                final plan = client.plans[i];
+                final sec = client.findSecurityByUuid(plan.securityUuid);
+                final nextDate = computeNextDcaDate(plan.startDate, plan.intervalMonths);
+                final isBusy = _executingPlanIndices.contains(i);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: FintechCard(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const CircleAvatar(
+                        backgroundColor: AppColors.gainSoft,
+                        child: Icon(Icons.event_repeat_rounded, color: AppColors.gain),
+                      ),
+                      title: Text(plan.name, style: theme.textTheme.titleMedium),
+                      subtitle: Text(
+                        l10n.alertNextDcaDue(sec?.name ?? '', AppFormatters.dateShort(nextDate)),
+                      ),
+                      trailing: FilledButton(
+                        onPressed: isBusy ? null : () => _confirmAndExecutePlan(client, plan, i),
+                        child: isBusy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Text(l10n.commonExecute),
+                      ),
                     ),
                   ),
-                ),
-              );
-            }),
+                );
+              }),
+            ],
         ],
       ),
     );
   }
 
-  Future<void> _addAlertDialog(
-    BuildContext context,
-    WidgetRef ref,
+  Future<void> _confirmAndExecutePlan(
     PortfolioClient client,
+    InvestmentPlan plan,
+    int index,
   ) async {
-    if (client.securities.isEmpty) return;
+    if (_executingPlanIndices.contains(index)) return;
     final l10n = context.l10n;
-    String secUuid = client.securities.first.uuid;
-    bool triggerAbove = true;
-    final priceCtrl = TextEditingController(
-      text: client.securities.first.latestPrice.toStringAsFixed(2),
-    );
-
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            title: Text(l10n.alertCreateDialogTitle),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: secUuid,
-                  isExpanded: true,
-                  decoration: InputDecoration(labelText: l10n.commonSecurity),
-                  items: client.securities
-                      .map((s) => DropdownMenuItem(
-                            value: s.uuid,
-                            child: Text(s.name, overflow: TextOverflow.ellipsis),
-                          ))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v == null) return;
-                    setLocal(() {
-                      secUuid = v;
-                      final s = client.findSecurityByUuid(v);
-                      if (s != null) priceCtrl.text = s.latestPrice.toStringAsFixed(2);
-                    });
-                  },
-                ),
-                const SizedBox(height: 10),
-                SegmentedButton<bool>(
-                  segments: [
-                    ButtonSegment(value: true, label: Text(l10n.alertTriggerAbove)),
-                    ButtonSegment(value: false, label: Text(l10n.alertTriggerBelow)),
-                  ],
-                  selected: {triggerAbove},
-                  onSelectionChanged: (v) => setLocal(() => triggerAbove = v.first),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: priceCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(labelText: l10n.alertTargetPriceLabel),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonCreate)),
-            ],
-          ),
+    final sec = client.findSecurityByUuid(plan.securityUuid);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.dashExecutePlanTitle(plan.name)),
+        content: Text(
+          '${sec?.name ?? l10n.commonSecurity} • '
+          '${AppFormatters.currency(plan.amount, currencyCode: client.baseCurrency)}',
         ),
-      );
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.dashConfirmBuy),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (_executingPlanIndices.contains(index)) return;
 
-      if (ok == true) {
-        final price = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
-        if (price != null && price > 0) {
-          await ref.read(priceAlertsProvider.notifier).addRule(
-                PriceAlertRule(
-                  securityUuid: secUuid,
-                  targetPrice: price,
-                  triggerAbove: triggerAbove,
-                ),
-                client: client,
-              );
-        }
+    setState(() => _executingPlanIndices.add(index));
+    try {
+      await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(plan);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.alertPlanExecutedSnack(plan.name))),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
       }
     } finally {
-      priceCtrl.dispose();
+      if (mounted) {
+        setState(() => _executingPlanIndices.remove(index));
+      }
     }
+  }
+
+  Future<void> _addAlertDialog(PortfolioClient client) async {
+    if (client.securities.isEmpty) return;
+    final rule = await showDialog<PriceAlertRule>(
+      context: context,
+      builder: (_) => _AddPriceAlertDialog(client: client),
+    );
+    if (rule == null || !mounted) return;
+    await ref.read(priceAlertsProvider.notifier).addRule(rule, client: client);
+  }
+}
+
+class _AddPriceAlertDialog extends StatefulWidget {
+  final PortfolioClient client;
+
+  const _AddPriceAlertDialog({required this.client});
+
+  @override
+  State<_AddPriceAlertDialog> createState() => _AddPriceAlertDialogState();
+}
+
+class _AddPriceAlertDialogState extends State<_AddPriceAlertDialog> {
+  late String _secUuid;
+  bool _triggerAbove = true;
+  late final TextEditingController _priceCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final first = widget.client.securities.first;
+    _secUuid = first.uuid;
+    _priceCtrl = TextEditingController(text: first.latestPrice.toStringAsFixed(2));
+  }
+
+  @override
+  void dispose() {
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final client = widget.client;
+    return AlertDialog(
+      title: Text(l10n.alertCreateDialogTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _secUuid,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: l10n.commonSecurity),
+            items: client.securities
+                .map((s) => DropdownMenuItem(
+                      value: s.uuid,
+                      child: Text(s.name, overflow: TextOverflow.ellipsis),
+                    ))
+                .toList(),
+            onChanged: (v) {
+              if (v == null) return;
+              setState(() {
+                _secUuid = v;
+                final s = client.findSecurityByUuid(v);
+                if (s != null) _priceCtrl.text = s.latestPrice.toStringAsFixed(2);
+              });
+            },
+          ),
+          const SizedBox(height: 10),
+          SegmentedButton<bool>(
+            segments: [
+              ButtonSegment(value: true, label: Text(l10n.alertTriggerAbove)),
+              ButtonSegment(value: false, label: Text(l10n.alertTriggerBelow)),
+            ],
+            selected: {_triggerAbove},
+            onSelectionChanged: (v) => setState(() => _triggerAbove = v.first),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _priceCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: l10n.alertTargetPriceLabel),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () {
+            final price = double.tryParse(_priceCtrl.text.replaceAll(',', '.').trim());
+            if (price == null || price <= 0) {
+              Navigator.pop(context);
+              return;
+            }
+            Navigator.pop(
+              context,
+              PriceAlertRule(
+                securityUuid: _secUuid,
+                targetPrice: price,
+                triggerAbove: _triggerAbove,
+              ),
+            );
+          },
+          child: Text(l10n.commonCreate),
+        ),
+      ],
+    );
   }
 }

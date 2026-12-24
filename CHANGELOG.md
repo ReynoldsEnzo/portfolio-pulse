@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.10.5 — Deep Audit Hardening (Codec Integrity, Analytics Accuracy, Security/Sync & Flutter UI Lifecycle)
+
+- **Codec & Storage Integrity**: Fixed XML/Protobuf round-trip edge cases (transaction units, cross-entries, preserved fields), hardened queued storage writes and backup/restore race conditions, and improved portfolio controller sync & file mutation safety.
+- **Financial Analytics Accuracy**: Hardened envelope filtering, TTWROR/IRR/risk/statement/reporting/FIRE calculations, and single-isolate analytics provider state handling.
+- **Security, Sync & Android Background Hardening**: Strengthened `BiometricLockGate`, Google Drive sync, GitHub APK updater & FileProvider paths (`file_paths.xml`), `MainActivity` native bridge, and `PortfolioPulseBackgroundWorker` DCA/alert execution.
+- **Flutter UI Lifecycle & UX Stability**:
+  - Eliminated premature `TextEditingController.dispose()` after `showDialog` / `showModalBottomSheet` across all modal forms (`dashboard_dialogs`, `settings_dialogs`, `settings_sync_actions`, `security_detail_screen`, `alerts_screen`, `accounts_and_plans_screen`, `taxonomies_screen`) by encapsulating them in dedicated `StatefulWidget`s.
+  - Fixed `DropdownButtonFormField` `AssertionError` in `PerformanceScreen` when switching portfolios or when the selected benchmark security is no longer in the top 8.
+  - Added `_isSaving` anti-double-tap lock & `try/catch` error handling in `TransactionEditorScreen`, prevented orphan securities on cancelled PDF imports (atomic save + rollback on error), and added confirmation + anti-double-tap guard for DCA execution in `AlertsScreen`.
+  - Fixed missing `mounted` checks after `await` across Settings, Transaction Editor, and Alerts screens, and eliminated the `_load()` / `addRule()` race condition in `PriceAlertsNotifier`.
+
+---
+
 ## v1.10.4 — Lossless XML Parity, SAF Queue Safety, Quote Hygiene, Fail-Closed Signing & True FOSS Build
 
 - **Full-document lossless XML round-trip & strict XStream resolution**: Preserves unknown XML children, entity/root attributes, `exDate`, and cross-section XStream references across every entity type (`client69.xml`, `kommer.xml`, ID & relative XPath fixtures), and throws `FormatException` instead of silently dropping transactions when a required XStream reference cannot be resolved.

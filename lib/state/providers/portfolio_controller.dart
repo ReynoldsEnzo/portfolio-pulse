@@ -98,6 +98,8 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   final GoogleDriveSyncService _drive;
   final SecureVaultService _vault;
   String? _activePassword;
+  int _portfolioEpoch = 0;
+  int _mutationSeq = 0;
 
   PortfolioController(
     this._storage,
@@ -157,6 +159,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   }
 
   Future<void> initialize({String? password}) async {
+    final epoch = ++_portfolioEpoch;
     state = state.copyWith(isLoading: true, clearError: true);
     List<PortfolioFileEntry> entries = const [];
     PortfolioFileEntry? selected;
@@ -164,11 +167,14 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     DateTime? savedCustomDate = state.customStartDate;
     try {
       final prefs = await _loadSavedPeriodPrefs();
+      if (epoch != _portfolioEpoch) return;
       savedPeriod = prefs.$1;
       savedCustomDate = prefs.$2;
       entries = await _storage.listEntries();
+      if (epoch != _portfolioEpoch) return;
       if (entries.isEmpty) {
         final (demoEntry, demoClient) = await _storage.createDemoPortfolio();
+        if (epoch != _portfolioEpoch) return;
         entries = [demoEntry];
         state = state.copyWith(
           isLoading: false,
@@ -184,6 +190,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       }
 
       final activeId = await _storage.getActivePortfolioId();
+      if (epoch != _portfolioEpoch) return;
       selected = entries.firstWhere(
         (e) => e.id == activeId,
         orElse: () => entries.first,
@@ -192,7 +199,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           (selected.format.isEncrypted
               ? await _vault.readPortfolioPassword(selected.id)
               : null);
-      _activePassword = savedPwd;
+      if (epoch != _portfolioEpoch) return;
       DecodedPortfolio decoded;
       String? safConflictMessage;
       try {
@@ -206,14 +213,18 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           skipSafRead: true,
         );
       }
+      if (epoch != _portfolioEpoch) return;
       if (password != null && decoded.format.isEncrypted) {
         await _vault.savePortfolioPassword(selected.id, password);
+        if (epoch != _portfolioEpoch) return;
       }
       final refreshedEntries = await _storage.listEntries();
+      if (epoch != _portfolioEpoch) return;
       final refreshedSelected = refreshedEntries.firstWhere(
         (e) => e.id == selected!.id,
         orElse: () => selected!,
       );
+      _activePassword = decoded.format.isEncrypted ? savedPwd : null;
       state = state.copyWith(
         isLoading: false,
         client: decoded.client,
@@ -228,9 +239,10 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       );
       unawaited(_syncHomeWidget(decoded.client, refreshedSelected));
       unawaited(BackgroundAlertsScheduler.syncForClient(decoded.client));
-      unawaited(_maybeAutoSyncDriveOnLaunch(refreshedSelected));
+      unawaited(_maybeAutoSyncDriveOnLaunch(refreshedSelected, epoch));
     } catch (e) {
       AppLogger.error('PortfolioController', 'initialize failed', e);
+      if (epoch != _portfolioEpoch) return;
       state = state.copyWith(
         isLoading: false,
         clearClient: true,
@@ -255,13 +267,15 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     }
   }
 
-  Future<void> _maybeAutoSyncDriveOnLaunch(PortfolioFileEntry entry) async {
+  Future<void> _maybeAutoSyncDriveOnLaunch(PortfolioFileEntry entry, int epoch) async {
     if (entry.driveFileId == null || !_drive.isPlatformSupported) return;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (epoch != _portfolioEpoch || state.activeEntry?.id != entry.id) return;
       final autoSync = prefs.getBool('app_auto_sync_drive') ?? true;
       if (!autoSync) return;
       final res = await syncWithGoogleDrive();
+      if (epoch != _portfolioEpoch || state.activeEntry?.id != entry.id) return;
       if (res.status == SyncStatus.conflict) {
         state = state.copyWith(pendingDriveConflict: res);
       }
@@ -366,21 +380,27 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   Future<void> restoreSnapshot(File backupFile, {String? password}) async {
     final entry = state.activeEntry;
     if (entry == null) return;
+    final epoch = ++_portfolioEpoch;
+    final capturedPwd = _activePassword;
     final pwd = password ??
-        _activePassword ??
+        capturedPwd ??
         (entry.format.isEncrypted ? await _vault.readPortfolioPassword(entry.id) : null);
+    if (epoch != _portfolioEpoch) return;
     final (updated, decoded) = await _storage.restoreBackup(
       entry,
       backupFile,
       password: pwd,
     );
+    if (epoch != _portfolioEpoch) return;
     if (pwd != null && decoded.format.isEncrypted) {
       _activePassword = pwd;
       await _vault.savePortfolioPassword(updated.id, pwd);
+      if (epoch != _portfolioEpoch) return;
     } else if (!decoded.format.isEncrypted) {
       _activePassword = null;
     }
     final entries = await _storage.listEntries();
+    if (epoch != _portfolioEpoch) return;
     state = state.copyWith(
       isLoading: false,
       client: decoded.client,
@@ -404,17 +424,25 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     final client = state.client;
     final entry = state.activeEntry;
     if (client == null || entry == null) return;
+    final epoch = _portfolioEpoch;
+    final entryId = entry.id;
+    final capturedPwd = _activePassword;
+    _mutationSeq++;
     try {
       final writeCachedQuotes = includeCachedQuotes ?? await _shouldPersistQuotesToFile();
       final updatedEntry = await _storage.saveClient(
         entry,
         client,
-        password: _activePassword,
+        password: capturedPwd,
         markUnsynced: markUnsynced,
         forceOverwriteSaf: forceOverwriteSaf,
         includeCachedQuotes: writeCachedQuotes,
       );
       final entries = await _storage.listEntries();
+      if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
+        state = state.copyWith(entries: entries);
+        return;
+      }
       state = state.copyWith(
         activeEntry: updatedEntry,
         entries: entries,
@@ -426,6 +454,10 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     } on SafConflictException catch (e) {
       AppLogger.warn('SAF', 'External modification conflict detected', e);
       final entries = await _storage.listEntries();
+      if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
+        state = state.copyWith(entries: entries);
+        return;
+      }
       state = state.copyWith(
         activeEntry: e.entry,
         entries: entries,
@@ -435,10 +467,12 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       unawaited(_syncHomeWidget(client, e.entry));
     } catch (e) {
       AppLogger.error('Storage', 'Save mutation failed', e);
-      state = state.copyWith(
-        errorMessage: currentAppL10n.ctrlSaveFailedError('$e'),
-        revision: state.revision + 1,
-      );
+      if (epoch == _portfolioEpoch && state.activeEntry?.id == entryId) {
+        state = state.copyWith(
+          errorMessage: currentAppL10n.ctrlSaveFailedError('$e'),
+          revision: state.revision + 1,
+        );
+      }
       rethrow;
     }
   }
@@ -451,20 +485,24 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   Future<void> resolveSafConflictKeepExternal({String? password}) async {
     final entry = state.activeEntry;
     if (entry == null || entry.safUri == null) return;
+    final epoch = ++_portfolioEpoch;
+    final pwd = password ?? _activePassword;
     state = state.copyWith(isSyncing: true, clearError: true);
     try {
-      final pwd = password ?? _activePassword;
       final decoded = await _storage.loadFromEntry(
         entry,
         password: pwd,
         createBackupBeforeSafOverwrite: true,
         resetUnsyncedOnSafReload: true,
       );
+      if (epoch != _portfolioEpoch) return;
       final entries = await _storage.listEntries();
+      if (epoch != _portfolioEpoch) return;
       final updated = entries.firstWhere((e) => e.id == entry.id, orElse: () => entry);
       if (pwd != null && decoded.format.isEncrypted) {
         _activePassword = pwd;
         await _vault.savePortfolioPassword(updated.id, pwd);
+        if (epoch != _portfolioEpoch) return;
       }
       state = state.copyWith(
         isSyncing: false,
@@ -477,7 +515,9 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       unawaited(_syncHomeWidget(decoded.client, updated));
     } catch (e) {
       AppLogger.error('SAF', 'Reload external SAF document failed', e);
-      state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlSafError('$e'));
+      if (epoch == _portfolioEpoch) {
+        state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlSafError('$e'));
+      }
       rethrow;
     }
   }
@@ -494,17 +534,30 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   }) async {
     final entry = state.activeEntry;
     if (entry == null) return;
+    final epoch = _portfolioEpoch;
+    final entryId = entry.id;
+    final startRevision = state.revision;
+    final startMutationSeq = _mutationSeq;
     final updated = await _storage.updateEntryMetadata(
-      entry.id,
-      (curr) => curr.copyWith(
-        webdavHref: href,
-        webdavEtag: etag,
-        clearWebdavEtag: etag == null,
-        hasUnsyncedChanges: false,
-      ),
+      entryId,
+      (curr) {
+        final sameContext = epoch == _portfolioEpoch && state.activeEntry?.id == entryId;
+        final mutated = sameContext &&
+            (state.revision != startRevision || _mutationSeq != startMutationSeq);
+        return curr.copyWith(
+          webdavHref: href,
+          webdavEtag: etag,
+          clearWebdavEtag: etag == null,
+          hasUnsyncedChanges: sameContext ? mutated : curr.hasUnsyncedChanges,
+        );
+      },
     );
     if (updated != null) {
       final entries = await _storage.listEntries();
+      if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
+        state = state.copyWith(entries: entries);
+        return;
+      }
       state = state.copyWith(activeEntry: updated, entries: entries);
     }
   }
@@ -521,12 +574,15 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   }) async {
     final entry = state.activeEntry;
     if (entry == null) return;
+    final epoch = ++_portfolioEpoch;
+    final pwd = password ?? _activePassword;
     state = state.copyWith(isSyncing: true, clearError: true);
     try {
-      final pwd = password ?? _activePassword;
       final decoded = await decodePortfolioInIsolate(bytes, password: pwd);
+      if (epoch != _portfolioEpoch) return;
       await _storage.hydrateFxRatesCache(decoded.client);
       await _storage.hydrateQuotesCache(decoded.client);
+      if (epoch != _portfolioEpoch) return;
       final updated = await _storage.replaceFileBytesAtomic(
         entry,
         bytes,
@@ -538,11 +594,14 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         lastSyncedRemoteModified: driveModifiedTime,
         hasUnsyncedChanges: false,
       );
+      if (epoch != _portfolioEpoch) return;
       if (pwd != null && decoded.format.isEncrypted) {
         _activePassword = pwd;
         await _vault.savePortfolioPassword(updated.id, pwd);
+        if (epoch != _portfolioEpoch) return;
       }
       final entries = await _storage.listEntries();
+      if (epoch != _portfolioEpoch) return;
       state = state.copyWith(
         isSyncing: false,
         client: decoded.client,
@@ -555,7 +614,9 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       unawaited(_syncHomeWidget(decoded.client, updated));
     } catch (e) {
       AppLogger.error('Storage', 'In-place portfolio replace failed', e);
-      state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlReplaceError('$e'));
+      if (epoch == _portfolioEpoch) {
+        state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlReplaceError('$e'));
+      }
       rethrow;
     }
   }
@@ -575,6 +636,8 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     final client = state.client;
     final entry = state.activeEntry;
     if (client == null || entry == null) return;
+    final epoch = _portfolioEpoch;
+    final entryId = entry.id;
 
     if (targetFormat.isEncrypted && (password == null || password.isEmpty)) {
       throw ArgumentError('Password required for AES-256 encryption');
@@ -594,6 +657,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
     final targetPassword = targetFormat.isEncrypted ? password : null;
     final writeCachedQuotes = await _shouldPersistQuotesToFile();
+    if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) return;
     final PortfolioFileEntry saved;
     try {
       saved = await _storage.convertEntryFormat(
@@ -605,15 +669,16 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       );
     } on SafConflictException catch (e) {
       AppLogger.warn('SAF', 'External modification conflict detected during format conversion', e);
-      state = state.copyWith(
-        pendingSafConflict: e.message,
-        revision: state.revision + 1,
-      );
+      if (epoch == _portfolioEpoch && state.activeEntry?.id == entryId) {
+        state = state.copyWith(
+          pendingSafConflict: e.message,
+          revision: state.revision + 1,
+        );
+      }
       rethrow;
     }
 
-    // Only update in-memory password & hardware Keystore/Keychain AFTER persistence succeeded.
-    _activePassword = targetPassword;
+    // Only update hardware Keystore/Keychain AFTER persistence succeeded.
     try {
       if (targetFormat.isEncrypted) {
         await _vault.savePortfolioPassword(saved.id, targetPassword!);
@@ -625,6 +690,11 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     }
 
     final entries = await _storage.listEntries();
+    if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
+      state = state.copyWith(entries: entries);
+      return;
+    }
+    _activePassword = targetPassword;
     state = state.copyWith(
       activeEntry: saved,
       entries: entries,

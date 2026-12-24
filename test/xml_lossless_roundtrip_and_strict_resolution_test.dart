@@ -98,17 +98,12 @@ void _validateAllXStreamRefs(XmlDocument doc) {
     if (ref == null) continue;
     expect(RegExp(r'^\d+$').hasMatch(ref), isFalse);
     final target = _resolveRef(el, emptyIdMap);
-    final inCrossEntry = el.ancestors.any(
-      (a) => a is XmlElement && a.name.local == 'crossEntry',
+    expect(
+      docOrder[target]!,
+      lessThan(docOrder[el]!),
+      reason:
+          'Forward XStream reference "$ref" from <${el.name.qualified}> to <${target.name.qualified}>',
     );
-    if (!inCrossEntry) {
-      expect(
-        docOrder[target]!,
-        lessThan(docOrder[el]!),
-        reason:
-            'Forward XStream reference "$ref" from <${el.name.qualified}> to <${target.name.qualified}>',
-      );
-    }
   }
 }
 
@@ -438,13 +433,15 @@ void main() {
       final accounts = doc.rootElement.getElement('accounts')!.findElements('account').toList();
       expect(accounts, hasLength(4));
       for (final acc in accounts) {
-        expect(acc.getElement('attributes')?.getElement('map'), isNotNull);
+        final resolved = _resolveRef(acc, const {});
+        expect(resolved.getElement('attributes')?.getElement('map'), isNotNull);
       }
 
       final portfolios = doc.rootElement.getElement('portfolios')!.findElements('portfolio').toList();
       expect(portfolios, hasLength(2));
       for (final port in portfolios) {
-        expect(port.getElement('attributes')?.getElement('map'), isNotNull);
+        final resolved = _resolveRef(port, const {});
+        expect(resolved.getElement('attributes')?.getElement('map'), isNotNull);
       }
 
       final rootDataCount = doc.rootElement

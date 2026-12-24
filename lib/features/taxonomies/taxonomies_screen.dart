@@ -263,83 +263,34 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
   }
 
   Future<void> _showCreateTaxonomyDialog(BuildContext context, WidgetRef ref) async {
-    final l10n = context.l10n;
-    final nameCtrl = TextEditingController();
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.taxoNewTaxonomy),
-          content: TextField(
-            controller: nameCtrl,
-            decoration: InputDecoration(labelText: l10n.taxoNameHintLabel),
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _CreateTaxonomyDialog(),
+    );
+    if (name == null || name.isEmpty || !context.mounted) return;
+    await ref.read(portfolioProvider.notifier).saveTaxonomy(
+          Taxonomy(
+            name: name,
+            dimensions: [name],
+            root: Classification(name: name, weight: 10000),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonCreate)),
-          ],
-        ),
-      );
-      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-        final name = nameCtrl.text.trim();
-        await ref.read(portfolioProvider.notifier).saveTaxonomy(
-              Taxonomy(
-                name: name,
-                dimensions: [name],
-                root: Classification(name: name, weight: 10000),
-              ),
-            );
-      }
-    } finally {
-      nameCtrl.dispose();
-    }
+        );
   }
 
   Future<void> _showAddCategoryDialog(BuildContext context, WidgetRef ref, Taxonomy tax) async {
-    final l10n = context.l10n;
-    final nameCtrl = TextEditingController();
-    final targetCtrl = TextEditingController(text: '20');
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.taxoNewCategoryTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(labelText: l10n.taxoCategoryNameLabel),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: targetCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(labelText: l10n.taxoTargetWeightLabel),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonAdd)),
-          ],
-        ),
-      );
-      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-        final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
-        tax.root.children.add(
-          Classification(
-            name: nameCtrl.text.trim(),
-            weight: (pct * 100).round().clamp(0, 10000),
-            rank: tax.root.children.length,
-          ),
-        );
-        await ref.read(portfolioProvider.notifier).saveTaxonomy(tax);
-      }
-    } finally {
-      nameCtrl.dispose();
-      targetCtrl.dispose();
-    }
+    final result = await showDialog<({String name, double targetPct})>(
+      context: context,
+      builder: (_) => const _AddCategoryDialog(),
+    );
+    if (result == null || result.name.isEmpty || !context.mounted) return;
+    tax.root.children.add(
+      Classification(
+        name: result.name,
+        weight: (result.targetPct * 100).round().clamp(0, 10000),
+        rank: tax.root.children.length,
+      ),
+    );
+    await ref.read(portfolioProvider.notifier).saveTaxonomy(tax);
   }
 
   Future<void> _showEditCategorySheet(
@@ -349,93 +300,208 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
   ) async {
     final client = ref.read(portfolioProvider).client;
     if (client == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _EditCategorySheet(client: client, cls: cls),
+    );
+  }
+}
+
+class _CreateTaxonomyDialog extends StatefulWidget {
+  const _CreateTaxonomyDialog();
+
+  @override
+  State<_CreateTaxonomyDialog> createState() => _CreateTaxonomyDialogState();
+}
+
+class _CreateTaxonomyDialogState extends State<_CreateTaxonomyDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final targetCtrl =
-        TextEditingController(text: (cls.targetWeightRatio * 100).toStringAsFixed(1));
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) => DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.7,
-            builder: (_, scrollCtrl) => Padding(
-              padding: const EdgeInsets.all(16),
-              child: ListView(
-                controller: scrollCtrl,
-                children: [
-                  Text(cls.name, style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: targetCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(labelText: l10n.taxoTargetAllocationLabel),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      FilledButton(
-                        onPressed: () async {
-                          final pct = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
-                          await ref
-                              .read(portfolioProvider.notifier)
-                              .updateClassificationTargetWeight(cls, (pct * 100).round());
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        },
-                        child: Text(l10n.taxoApplyPercentButton),
-                      ),
-                    ],
+    return AlertDialog(
+      title: Text(l10n.taxoNewTaxonomy),
+      content: TextField(
+        controller: _nameCtrl,
+        decoration: InputDecoration(labelText: l10n.taxoNameHintLabel),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _nameCtrl.text.trim()),
+          child: Text(l10n.commonCreate),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddCategoryDialog extends StatefulWidget {
+  const _AddCategoryDialog();
+
+  @override
+  State<_AddCategoryDialog> createState() => _AddCategoryDialogState();
+}
+
+class _AddCategoryDialogState extends State<_AddCategoryDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _targetCtrl = TextEditingController(text: '20');
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _targetCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.taxoNewCategoryTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            decoration: InputDecoration(labelText: l10n.taxoCategoryNameLabel),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _targetCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: l10n.taxoTargetWeightLabel),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text.trim(),
+            targetPct: double.tryParse(_targetCtrl.text.replaceAll(',', '.')) ?? 0.0,
+          )),
+          child: Text(l10n.commonAdd),
+        ),
+      ],
+    );
+  }
+}
+
+class _EditCategorySheet extends ConsumerStatefulWidget {
+  final PortfolioClient client;
+  final Classification cls;
+
+  const _EditCategorySheet({required this.client, required this.cls});
+
+  @override
+  ConsumerState<_EditCategorySheet> createState() => _EditCategorySheetState();
+}
+
+class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
+  late final TextEditingController _targetCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetCtrl = TextEditingController(
+      text: (widget.cls.targetWeightRatio * 100).toStringAsFixed(1),
+    );
+  }
+
+  @override
+  void dispose() {
+    _targetCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final cls = widget.cls;
+    final client = widget.client;
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.7,
+      builder: (_, scrollCtrl) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: ListView(
+          controller: scrollCtrl,
+          children: [
+            Text(cls.name, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _targetCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: l10n.taxoTargetAllocationLabel),
                   ),
-                  const SizedBox(height: 18),
-                  Text(l10n.taxoAssignedSecurities, style: Theme.of(context).textTheme.titleMedium),
-                  ...client.securities.map((s) {
-                    final assigned = cls.assignments.any(
-                      (a) => a.vehicleType == InvestmentVehicleType.security && a.vehicleUuid == s.uuid,
-                    );
-                    return CheckboxListTile(
-                      value: assigned,
-                      title: Text(s.name),
-                      onChanged: (_) async {
-                        await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
-                              cls,
-                              InvestmentVehicleType.security,
-                              s.uuid,
-                            );
-                        setLocal(() {});
-                      },
-                    );
-                  }),
-                  const SizedBox(height: 10),
-                  Text(l10n.taxoAssignedAccounts, style: Theme.of(context).textTheme.titleMedium),
-                ...client.accounts.map((a) {
-                  final assigned = cls.assignments.any(
-                    (x) => x.vehicleType == InvestmentVehicleType.account && x.vehicleUuid == a.uuid,
-                  );
-                  return CheckboxListTile(
-                    value: assigned,
-                    title: Text(a.name),
-                    onChanged: (_) async {
-                      await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
-                            cls,
-                            InvestmentVehicleType.account,
-                            a.uuid,
-                          );
-                      setLocal(() {});
-                    },
-                  );
-                }),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final pct = double.tryParse(_targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
+                    await ref
+                        .read(portfolioProvider.notifier)
+                        .updateClassificationTargetWeight(cls, (pct * 100).round());
+                    if (context.mounted) Navigator.pop(context);
+                  },
+                  child: Text(l10n.taxoApplyPercentButton),
+                ),
               ],
             ),
-          ),
+            const SizedBox(height: 18),
+            Text(l10n.taxoAssignedSecurities, style: Theme.of(context).textTheme.titleMedium),
+            ...client.securities.map((s) {
+              final assigned = cls.assignments.any(
+                (a) => a.vehicleType == InvestmentVehicleType.security && a.vehicleUuid == s.uuid,
+              );
+              return CheckboxListTile(
+                value: assigned,
+                title: Text(s.name),
+                onChanged: (_) async {
+                  await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
+                        cls,
+                        InvestmentVehicleType.security,
+                        s.uuid,
+                      );
+                  if (mounted) setState(() {});
+                },
+              );
+            }),
+            const SizedBox(height: 10),
+            Text(l10n.taxoAssignedAccounts, style: Theme.of(context).textTheme.titleMedium),
+            ...client.accounts.map((a) {
+              final assigned = cls.assignments.any(
+                (x) => x.vehicleType == InvestmentVehicleType.account && x.vehicleUuid == a.uuid,
+              );
+              return CheckboxListTile(
+                value: assigned,
+                title: Text(a.name),
+                onChanged: (_) async {
+                  await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
+                        cls,
+                        InvestmentVehicleType.account,
+                        a.uuid,
+                      );
+                  if (mounted) setState(() {});
+                },
+              );
+            }),
+          ],
         ),
       ),
     );
-    } finally {
-      targetCtrl.dispose();
-    }
   }
 }
 

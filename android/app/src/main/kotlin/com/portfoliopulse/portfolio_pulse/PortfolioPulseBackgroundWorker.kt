@@ -47,6 +47,50 @@ class PortfolioPulseBackgroundWorker(
         private const val NOTIF_CHANNEL_ID = "portfolio_pulse_alerts"
         private const val COOLDOWN_MS = 12L * 60L * 60L * 1000L
 
+        /**
+         * Minor-unit currency codes mapped to (majorIsoCode, minorUnitsPerMajor).
+         * Mirrors Dart's LiveQuoteService._minorUnitCurrencies so GBp/GBX/ZAc/ILA
+         * quotes are normalized to major units before comparing against alert targets.
+         */
+        private val MINOR_UNIT_CURRENCIES: Map<String, Pair<String, Double>> = mapOf(
+            "GBp" to ("GBP" to 100.0),
+            "GBX" to ("GBP" to 100.0),
+            "GBx" to ("GBP" to 100.0),
+            "ZAc" to ("ZAR" to 100.0),
+            "ZAC" to ("ZAR" to 100.0),
+            "ILA" to ("ILS" to 100.0),
+            "ILa" to ("ILS" to 100.0),
+            "ILX" to ("ILS" to 100.0),
+            "USc" to ("USD" to 100.0),
+            "USX" to ("USD" to 100.0),
+            "EUc" to ("EUR" to 100.0),
+            "EUX" to ("EUR" to 100.0),
+        )
+
+        /**
+         * Computes the multiplicative scale factor to convert a Yahoo Finance price in
+         * [yahooCurrency] into [securityCurrency], or returns null when the underlying
+         * major currencies differ (e.g. Yahoo returned USD for an EUR security).
+         */
+        internal fun resolveYahooCurrencyScale(
+            yahooCurrency: String?,
+            securityCurrency: String
+        ): Double? {
+            val yRaw = yahooCurrency?.trim()
+            val sRaw = securityCurrency.trim()
+            if (yRaw.isNullOrEmpty() || sRaw.isEmpty()) return 1.0
+
+            val yMinor = MINOR_UNIT_CURRENCIES[yRaw]
+            val sMinor = MINOR_UNIT_CURRENCIES[sRaw]
+            val yMajor = yMinor?.first ?: yRaw.uppercase(Locale.US)
+            val yDiv = yMinor?.second ?: 1.0
+            val sMajor = sMinor?.first ?: sRaw.uppercase(Locale.US)
+            val sDiv = sMinor?.second ?: 1.0
+
+            if (yMajor != sMajor) return null
+            return sDiv / yDiv
+        }
+
         fun scheduleOrCancel(
             context: Context,
             alertsJson: String,
@@ -197,7 +241,7 @@ class PortfolioPulseBackgroundWorker(
                     cgPrices["${ticker.lowercase(Locale.US)}:${currency.lowercase(Locale.US)}"]
                 } else {
                     try {
-                        fetchYahooPrice(ticker)
+                        fetchYahooPrice(ticker, currency)
                     } catch (_: IOException) {
                         hadTransientNetworkError = true
                         null
@@ -284,7 +328,7 @@ class PortfolioPulseBackgroundWorker(
     )
 
     @Throws(IOException::class)
-    private fun fetchYahooPrice(ticker: String): Double? {
+    private fun fetchYahooPrice(ticker: String, securityCurrency: String): Double? {
         // Encode path segment properly (%20 instead of +)
         val enc = URLEncoder.encode(ticker, "UTF-8").replace("+", "%20")
         val url = URL("https://query1.finance.yahoo.com/v8/finance/chart/$enc?range=5d&interval=1d")
@@ -306,8 +350,10 @@ class PortfolioPulseBackgroundWorker(
                 .getJSONArray("result")
                 .getJSONObject(0)
                 .getJSONObject("meta")
+            val yahooCurrency = meta.optString("currency", "").ifEmpty { null }
+            val scale = resolveYahooCurrencyScale(yahooCurrency, securityCurrency) ?: return null
             val price = meta.optDouble("regularMarketPrice", Double.NaN)
-            if (price.isNaN() || price <= 0.0) null else price
+            if (price.isNaN() || price <= 0.0) null else price * scale
         } finally {
             conn.disconnect()
         }

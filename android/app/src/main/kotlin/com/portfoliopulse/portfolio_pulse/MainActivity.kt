@@ -451,7 +451,15 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             throw IllegalStateException("Autorisez l'installation depuis cette source dans les paramètres Android, puis réessayez.")
         }
 
-        val file = File(filePath)
+        val updatesDir = File(cacheDir, "apk_updates").canonicalFile
+        val file = File(filePath).canonicalFile
+        val updatesPrefix = updatesDir.path.trimEnd(File.separatorChar) + File.separator
+        if (!file.path.startsWith(updatesPrefix) ||
+            !file.isFile ||
+            !file.name.lowercase().endsWith(".apk")
+        ) {
+            throw SecurityException("Chemin APK non autorisé.")
+        }
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")

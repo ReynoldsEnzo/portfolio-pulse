@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -40,7 +41,7 @@ class GitHubReleaseInfo {
 class GitHubUpdateService {
   /// Fallback version (used on non-Android platforms or tests); on Android,
   /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
-  static const String currentVersion = '1.10.4';
+  static const String currentVersion = '1.10.5';
   static const String repoOwner = String.fromEnvironment(
     'GITHUB_REPO_OWNER',
     defaultValue: 'ReynoldsEnzo',
@@ -49,10 +50,27 @@ class GitHubUpdateService {
     'GITHUB_REPO_NAME',
     defaultValue: 'portfolio-pulse',
   );
+  static const String apkSubdirName = 'apk_updates';
+  static const int maxApkBytes = 250 * 1024 * 1024; // 250 MB safety cap
+  static const Duration streamChunkTimeout = Duration(seconds: 30);
+  static const Duration totalDownloadTimeout = Duration(minutes: 5);
 
   final http.Client _http;
+  final Directory? cacheDirOverride;
+  final int _maxApkBytes;
+  final Duration _streamChunkTimeout;
+  final Duration _totalDownloadTimeout;
 
-  GitHubUpdateService({http.Client? httpClient}) : _http = httpClient ?? http.Client();
+  GitHubUpdateService({
+    http.Client? httpClient,
+    this.cacheDirOverride,
+    int? maxApkBytes,
+    Duration? streamChunkTimeout,
+    Duration? totalDownloadTimeout,
+  })  : _http = httpClient ?? http.Client(),
+        _maxApkBytes = maxApkBytes ?? GitHubUpdateService.maxApkBytes,
+        _streamChunkTimeout = streamChunkTimeout ?? GitHubUpdateService.streamChunkTimeout,
+        _totalDownloadTimeout = totalDownloadTimeout ?? GitHubUpdateService.totalDownloadTimeout;
 
   void close() => _http.close();
 
@@ -221,19 +239,39 @@ class GitHubUpdateService {
     }
 
     final totalBytes = streamed.contentLength ?? release.apkSizeBytes ?? 0;
-    final cacheDir = await getTemporaryDirectory();
+    if (totalBytes > _maxApkBytes) {
+      throw Exception(
+        'APK trop volumineux (> ${(_maxApkBytes / (1024 * 1024)).toStringAsFixed(0)} Mo).',
+      );
+    }
+
+    final cacheDir = cacheDirOverride ?? await getTemporaryDirectory();
+    final updatesDir = Directory(p.join(cacheDir.path, apkSubdirName));
+    if (!await updatesDir.exists()) {
+      await updatesDir.create(recursive: true);
+    }
     final safeVer = sanitizeVersionForFilename(release.version);
-    final apkFile = File(p.join(cacheDir.path, 'update_$safeVer.apk'));
+    final apkFile = File(p.join(updatesDir.path, 'update_$safeVer.apk'));
     final fileSink = apkFile.openWrite();
     final digestCapture = _SingleDigestSink();
     final shaSink = sha256.startChunkedConversion(digestCapture);
+    final deadline = DateTime.now().add(_totalDownloadTimeout);
 
     int received = 0;
+    bool downloadSucceeded = false;
     try {
-      await for (final chunk in streamed.stream) {
+      await for (final chunk in streamed.stream.timeout(_streamChunkTimeout)) {
+        if (DateTime.now().isAfter(deadline)) {
+          throw TimeoutException('Téléchargement APK expiré.', _totalDownloadTimeout);
+        }
+        received += chunk.length;
+        if (received > _maxApkBytes) {
+          throw Exception(
+            'APK trop volumineux (> ${(_maxApkBytes / (1024 * 1024)).toStringAsFixed(0)} Mo).',
+          );
+        }
         fileSink.add(chunk);
         shaSink.add(chunk);
-        received += chunk.length;
         if (totalBytes > 0) {
           final frac = (received / totalBytes).clamp(0.0, 1.0);
           onProgress(
@@ -247,8 +285,14 @@ class GitHubUpdateService {
       }
       await fileSink.flush();
       shaSink.close();
+      downloadSucceeded = true;
     } finally {
       await fileSink.close();
+      if (!downloadSucceeded && await apkFile.exists()) {
+        try {
+          await apkFile.delete();
+        } catch (_) {}
+      }
     }
 
     // 3. Strict fail-closed SHA-256 comparison

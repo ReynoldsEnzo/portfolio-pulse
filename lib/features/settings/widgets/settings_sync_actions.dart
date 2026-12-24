@@ -4,6 +4,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   Future<void> _uploadToWebDav({bool ignoreEtag = false}) async {
     final l10n = context.l10n;
     final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
+    if (!mounted) return;
     final entry = ref.read(portfolioProvider).activeEntry;
     if (creds == null || entry == null) return;
     final ext = entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
@@ -11,6 +12,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         WebDavSyncService.normalizeRemoteFileName(entry.name, extension: ext);
     try {
       final bytes = await File(entry.localPath).readAsBytes();
+      if (!mounted) return;
       final newEtag = await ref.read(webDavSyncServiceProvider).uploadFile(
             baseUrl: creds.$1,
             fileName: targetHref,
@@ -19,6 +21,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
             password: creds.$3,
             expectedEtag: ignoreEtag ? null : entry.webdavEtag,
           );
+      if (!mounted) return;
       await ref.read(portfolioProvider.notifier).updateActiveEntryWebDav(
             href: targetHref,
             etag: newEtag,
@@ -44,6 +47,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
           ],
         ),
       );
+      if (!mounted) return;
       if (choice == 'force') {
         await _uploadToWebDav(ignoreEtag: true);
       } else if (choice == 'remote') {
@@ -55,10 +59,11 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
                     username: creds.$2,
                     password: creds.$3,
                   );
+          if (!mounted) return;
           String? pwd;
           if (PortfolioXmlCodec.isEncrypted(remoteBytes)) {
             pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
-            if (pwd == null) return;
+            if (pwd == null || !mounted) return;
           }
           await ref.read(portfolioProvider.notifier).replaceActivePortfolioBytes(
                 bytes: remoteBytes,
@@ -79,7 +84,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   Future<void> _browseWebDavFiles() async {
     final l10n = context.l10n;
     final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
-    if (creds == null) return;
+    if (creds == null || !mounted) return;
     try {
       final files = await ref.read(webDavSyncServiceProvider).listPortfolioFiles(
             baseUrl: creds.$1,
@@ -104,13 +109,14 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
           ),
         ),
       );
-      if (picked != null) {
+      if (picked != null && mounted) {
         final (bytes, etag) = await ref.read(webDavSyncServiceProvider).downloadFile(
               baseUrl: creds.$1,
               fileHrefOrName: picked.href,
               username: creds.$2,
               password: creds.$3,
             );
+        if (!mounted) return;
         await _importBytesWithOptionalPassword(
           p.basenameWithoutExtension(picked.name),
           bytes,
@@ -129,14 +135,17 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     if (!enable) {
       // Fintech security: require biometric re-authentication before disabling lock!
       if (bio.isPlatformSupported && await bio.isBiometricAvailable()) {
+        if (!mounted) return;
         final verified = await bio.authenticate(
           reason: l10n.setBiometricDisableReason,
         );
+        if (!mounted) return;
         if (!verified) {
           _snack(l10n.setBiometricDisableCancelledSnack);
           return;
         }
       }
+      if (!mounted) return;
       await ref.read(appSettingsProvider.notifier).setBiometricLockEnabled(false);
       _snack(l10n.setBiometricDisabledSnack);
       return;
@@ -146,6 +155,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       return;
     }
     final available = await bio.isBiometricAvailable();
+    if (!mounted) return;
     if (!available) {
       _snack(l10n.setBiometricNotConfiguredSnack);
       return;
@@ -153,6 +163,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     final verified = await bio.authenticate(
       reason: l10n.setBiometricEnableReason,
     );
+    if (!mounted) return;
     if (verified) {
       await ref.read(appSettingsProvider.notifier).setBiometricLockEnabled(true);
       _snack(l10n.setBiometricEnabledSnack);
@@ -169,6 +180,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       return;
     }
     final user = await drive.signIn();
+    if (!mounted) return;
     if (user != null) {
       _updateUi(() => _driveUserEmail = user.email);
       _snack(l10n.setDriveConnectedSnack(user.email));
@@ -205,8 +217,9 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
           ),
         ),
       );
-      if (picked != null) {
+      if (picked != null && mounted) {
         final (summary, bytes) = await drive.downloadFile(picked.id);
+        if (!mounted) return;
         await _importBytesWithOptionalPassword(
           summary.name.replaceAll(RegExp(r'\.(portfolio|xml)$', caseSensitive: false), ''),
           bytes,
@@ -257,6 +270,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       ),
     );
 
+    if (!mounted) return;
     if (action == 'local') {
       await _runSync(forceOverwriteRemote: true);
     } else if (action == 'remote' && res.remoteInfo != null) {
@@ -266,8 +280,9 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         try {
           out = await notifier.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
         } on IncorrectPortfolioPasswordException {
+          if (!mounted) return;
           final pwd = await _askPasswordDialog(title: l10n.dashEncryptedDriveFileTitle);
-          if (pwd == null || pwd.isEmpty) return;
+          if (pwd == null || pwd.isEmpty || !mounted) return;
           out = await notifier.resolveDriveConflictKeepRemote(
             res.remoteInfo!.id,
             password: pwd,
@@ -281,6 +296,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       final entry = ref.read(portfolioProvider).activeEntry;
       if (entry != null) {
         final bytes = await File(entry.localPath).readAsBytes();
+        if (!mounted) return;
         final drive = ref.read(driveSyncServiceProvider);
         final ts = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
         await drive.saveAsNewCopyOnDrive('${entry.name}_mobile_$ts.portfolio', bytes);
@@ -297,10 +313,11 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       type: FileType.any,
       withData: true,
     );
-    if (result == null || result.files.isEmpty) return;
+    if (!mounted || result == null || result.files.isEmpty) return;
     final picked = result.files.first;
     final bytes = picked.bytes ??
         (picked.path != null ? await File(picked.path!).readAsBytes() : null);
+    if (!mounted) return;
     if (bytes == null) {
       _snack(l10n.setImportReadErrorSnack);
       return;
@@ -312,7 +329,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
 
   Future<void> _openViaAndroidSaf() async {
     final doc = await NativeBridge.openSafDocument();
-    if (doc == null) return;
+    if (doc == null || !mounted) return;
     final name = p.basenameWithoutExtension(doc.name);
     await _importBytesWithOptionalPassword(
       name,
@@ -335,7 +352,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     String? password;
     if (PortfolioXmlCodec.isEncrypted(bytes)) {
       password = await _askPasswordDialog(title: l10n.setEncryptedPortfolioTitle);
-      if (password == null) return;
+      if (password == null || !mounted) return;
     }
     try {
       await ref.read(portfolioProvider.notifier).importPortfolioBytes(
@@ -371,71 +388,27 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
 
   Future<void> _renamePortfolioDialog(PortfolioFileEntry entry) async {
     final l10n = context.l10n;
-    final ctrl = TextEditingController(text: entry.name);
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.setRenamePortfolioTitle),
-          content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            decoration: InputDecoration(
-              labelText: l10n.setNewNameLabel,
-              hintText: l10n.setNewNameHint,
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonRename)),
-          ],
-        ),
-      );
-      if (ok == true && ctrl.text.trim().isNotEmpty) {
-        await ref.read(portfolioProvider.notifier).renamePortfolioFile(entry, ctrl.text.trim());
-        _snack(l10n.setRenamedSnack(ctrl.text.trim()));
-      }
-    } finally {
-      ctrl.dispose();
-    }
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenamePortfolioDialog(initialName: entry.name),
+    );
+    if (newName == null || !mounted) return;
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    await ref.read(portfolioProvider.notifier).renamePortfolioFile(entry, trimmed);
+    _snack(l10n.setRenamedSnack(trimmed));
   }
 
   Future<void> _createBlankPortfolioDialog() async {
-    final l10n = context.l10n;
-    final nameCtrl = TextEditingController();
-    final currCtrl = TextEditingController(text: 'EUR');
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.setNewPortfolioDialogTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
-              const SizedBox(height: 10),
-              TextField(
-                controller: currCtrl,
-                decoration: InputDecoration(labelText: l10n.setBaseCurrencyLabel),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonCreate)),
-          ],
-        ),
-      );
-      if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-        await ref.read(portfolioProvider.notifier).createBlankPortfolio(
-              nameCtrl.text.trim(),
-              currCtrl.text.trim().isEmpty ? 'EUR' : currCtrl.text.trim().toUpperCase(),
-            );
-      }
-    } finally {
-      nameCtrl.dispose();
-      currCtrl.dispose();
-    }
+    final result = await showDialog<({String name, String currency})>(
+      context: context,
+      builder: (_) => const _CreateBlankPortfolioDialog(),
+    );
+    if (result == null || !mounted) return;
+    final name = result.name.trim();
+    if (name.isEmpty) return;
+    final currency = result.currency.trim().isEmpty ? 'EUR' : result.currency.trim().toUpperCase();
+    await ref.read(portfolioProvider.notifier).createBlankPortfolio(name, currency);
   }
 
   Future<void> _checkGitHubUpdate() async {
@@ -490,5 +463,100 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       _snack('$e');
     }
   }
+}
 
+class _RenamePortfolioDialog extends StatefulWidget {
+  final String initialName;
+
+  const _RenamePortfolioDialog({required this.initialName});
+
+  @override
+  State<_RenamePortfolioDialog> createState() => _RenamePortfolioDialogState();
+}
+
+class _RenamePortfolioDialogState extends State<_RenamePortfolioDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.setRenamePortfolioTitle),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: l10n.setNewNameLabel,
+          hintText: l10n.setNewNameHint,
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text),
+          child: Text(l10n.commonRename),
+        ),
+      ],
+    );
+  }
+}
+
+class _CreateBlankPortfolioDialog extends StatefulWidget {
+  const _CreateBlankPortfolioDialog();
+
+  @override
+  State<_CreateBlankPortfolioDialog> createState() => _CreateBlankPortfolioDialogState();
+}
+
+class _CreateBlankPortfolioDialogState extends State<_CreateBlankPortfolioDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _currCtrl = TextEditingController(text: 'EUR');
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _currCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.setNewPortfolioDialogTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _currCtrl,
+            decoration: InputDecoration(labelText: l10n.setBaseCurrencyLabel),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            name: _nameCtrl.text,
+            currency: _currCtrl.text,
+          )),
+          child: Text(l10n.commonCreate),
+        ),
+      ],
+    );
+  }
 }

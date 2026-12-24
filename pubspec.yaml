@@ -1,7 +1,7 @@
 name: portfolio_pulse
 description: "Mobile companion for Portfolio Performance (.portfolio) with full read/write, financial analytics, and Google Drive sync."
 publish_to: 'none'
-version: 1.10.4+25
+version: 1.10.5+26
 
 environment:
   sdk: ^3.14.3

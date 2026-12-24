@@ -122,14 +122,12 @@ class PortfolioAnalyticsEngine {
 
   static (double, double) _computeSharpeAndSortino(
     List<double> dailyReturns, {
-    required double annualizedReturn,
     required double annualizedVolatility,
     double riskFreeRate = 0.03,
     double periodsPerYear = 252.0,
   }) =>
       _RiskMetricsEngine._computeSharpeAndSortino(
         dailyReturns,
-        annualizedReturn: annualizedReturn,
         annualizedVolatility: annualizedVolatility,
         riskFreeRate: riskFreeRate,
         periodsPerYear: periodsPerYear,
@@ -231,10 +229,18 @@ class PortfolioAnalyticsEngine {
         statement: statement,
       );
 
-  static (double, DateTime) _previousCloseBefore(Security sec, DateTime asOfDate) {
+  /// Internal marker on synthetic offsetting sweep transactions injected by
+  /// [_EnvelopeFilterEngine] so dividends/taxes on shared or secondary accounts
+  /// are reflected in TTWROR, IRR, and absolute gain without inflating cash balances.
+  static const String _envelopeDividendSweepSource = '__envelope_dividend_sweep__';
+
+  /// Maximum calendar-day gap for a quote to be considered a fresh 24h / prior-session move.
+  static const int _maxDailyChangeStaleDays = 7;
+
+  static (double, DateTime, bool) _previousCloseBefore(Security sec, DateTime asOfDate) {
     final target = _dayOnly(asOfDate);
     DateTime? latestDate;
-    double latestPrice = sec.getPriceOn(target);
+    final double latestPrice = sec.getPriceOn(target);
 
     // Find the date of the latest quote <= target
     for (int i = sec.prices.length - 1; i >= 0; i--) {
@@ -251,20 +257,31 @@ class PortfolioAnalyticsEngine {
       }
     }
 
-    if (latestDate == null) return (latestPrice, target);
+    if (latestDate == null) return (latestPrice, target, false);
+    if (_calendarDaysBetween(latestDate, target) > _maxDailyChangeStaleDays) {
+      return (latestPrice, latestDate, false);
+    }
 
     // Find the most recent historical price strictly before latestDate
     for (int i = sec.prices.length - 1; i >= 0; i--) {
       final d = _dayOnly(sec.prices[i].date);
       if (d.isBefore(latestDate)) {
-        return (sec.prices[i].value, d);
+        final isFresh = _calendarDaysBetween(d, latestDate) <= _maxDailyChangeStaleDays;
+        return (sec.prices[i].value, d, isFresh);
       }
     }
-    return (latestPrice, latestDate);
+    return (latestPrice, latestDate, false);
   }
 
   static DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
   static int _dayKey(DateTime dt) => dt.year * 10000 + dt.month * 100 + dt.day;
+
+  /// DST-safe calendar day difference (strictly UTC, never loses a day on spring-forward).
+  static int _calendarDaysBetween(DateTime start, DateTime end) {
+    final s = DateTime.utc(start.year, start.month, start.day);
+    final e = DateTime.utc(end.year, end.month, end.day);
+    return e.difference(s).inDays;
+  }
 
   /// Converts a transaction amount to [client.baseCurrency], honoring broker-embedded
   /// `GROSS_VALUE` forex units when present.

@@ -91,7 +91,7 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
           : l10n.setEncryptXmlDialogTitle,
       confirm: true,
     );
-    if (pwd == null || pwd.isEmpty) return;
+    if (pwd == null || pwd.isEmpty || !mounted) return;
 
     try {
       await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
@@ -99,6 +99,7 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
             password: pwd,
             allowLossyCrossFormatConversion: allowLossy,
           );
+      if (!mounted) return;
       await _loadSnapshots();
       _snack(l10n.setEncryptedKeystoreSnack);
     } catch (e) {
@@ -110,128 +111,39 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
     required String title,
     bool confirm = false,
   }) async {
-    final l10n = context.l10n;
-    final pwdCtrl = TextEditingController();
-    final confirmCtrl = TextEditingController();
-    String? err;
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            title: Text(title),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: pwdCtrl,
-                  obscureText: true,
-                  decoration: InputDecoration(labelText: l10n.setPasswordLabel),
-                ),
-                if (confirm) ...[
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: confirmCtrl,
-                    obscureText: true,
-                    decoration: InputDecoration(labelText: l10n.setConfirmPasswordLabel),
-                  ),
-                ],
-                if (err != null) ...[
-                  const SizedBox(height: 8),
-                  Text(err!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
-                ],
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
-              FilledButton(
-                onPressed: () {
-                  final p1 = pwdCtrl.text;
-                  if (p1.length < 4) {
-                    setLocal(() => err = l10n.setPasswordMinLengthError);
-                    return;
-                  }
-                  if (confirm && p1 != confirmCtrl.text) {
-                    setLocal(() => err = l10n.setPasswordMismatchError);
-                    return;
-                  }
-                  Navigator.pop(ctx, p1);
-                },
-                child: Text(l10n.commonConfirm),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      pwdCtrl.dispose();
-      confirmCtrl.dispose();
-    }
+    return showDialog<String>(
+      context: context,
+      builder: (_) => _SettingsPasswordDialog(title: title, confirm: confirm),
+    );
   }
 
   Future<void> _configureWebDavDialog() async {
     final existing = await ref.read(secureVaultProvider).readWebDavCredentials();
     if (!mounted) return;
     final l10n = context.l10n;
-    final urlCtrl = TextEditingController(text: existing?.$1 ?? 'https://');
-    final userCtrl = TextEditingController(text: existing?.$2 ?? '');
-    final passCtrl = TextEditingController(text: existing?.$3 ?? '');
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.setWebDavDialogTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: urlCtrl,
-                  decoration: InputDecoration(
-                    labelText: l10n.setWebDavUrlLabel,
-                    hintText: l10n.setWebDavUrlHint,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: userCtrl,
-                  decoration: InputDecoration(labelText: l10n.setWebDavUserLabel),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: passCtrl,
-                  obscureText: true,
-                  decoration: InputDecoration(labelText: l10n.setWebDavPasswordLabel),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.save)),
-          ],
-        ),
-      );
+    final result = await showDialog<({String url, String username, String password})>(
+      context: context,
+      builder: (_) => _WebDavConfigDialog(
+        initialUrl: existing?.$1 ?? 'https://',
+        initialUsername: existing?.$2 ?? '',
+        initialPassword: existing?.$3 ?? '',
+      ),
+    );
 
-      if (ok == true) {
-        final url = urlCtrl.text.trim();
-        if (!url.toLowerCase().startsWith('https://')) {
-          _snack(l10n.setWebDavHttpsRequiredSnack);
-          return;
-        }
-        await ref.read(secureVaultProvider).saveWebDavCredentials(
-              url: url,
-              username: userCtrl.text.trim(),
-              password: passCtrl.text,
-            );
-        _updateUi(() => _webDavUrl = url);
-        _snack(l10n.setWebDavSavedSnack);
-      }
-    } finally {
-      urlCtrl.dispose();
-      userCtrl.dispose();
-      passCtrl.dispose();
+    if (result == null || !mounted) return;
+    final url = result.url.trim();
+    if (!url.toLowerCase().startsWith('https://')) {
+      _snack(l10n.setWebDavHttpsRequiredSnack);
+      return;
     }
+    await ref.read(secureVaultProvider).saveWebDavCredentials(
+          url: url,
+          username: result.username.trim(),
+          password: result.password,
+        );
+    if (!mounted) return;
+    _updateUi(() => _webDavUrl = url);
+    _snack(l10n.setWebDavSavedSnack);
   }
 
 
@@ -253,7 +165,7 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
         ],
       ),
     );
-    if (ok == true) {
+    if (ok == true && mounted) {
       try {
         final notifier = ref.read(portfolioProvider.notifier);
         try {
@@ -264,11 +176,164 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
           if (pwd == null || pwd.isEmpty || !mounted) return;
           await notifier.restoreSnapshot(snap, password: pwd);
         }
+        if (!mounted) return;
         await _loadSnapshots();
         _snack(l10n.setSnapshotRestoredSnack(label));
       } catch (e) {
         _snack(l10n.setSnapshotRestoreErrorSnack('$e'));
       }
     }
+  }
+}
+
+class _SettingsPasswordDialog extends StatefulWidget {
+  final String title;
+  final bool confirm;
+
+  const _SettingsPasswordDialog({required this.title, required this.confirm});
+
+  @override
+  State<_SettingsPasswordDialog> createState() => _SettingsPasswordDialogState();
+}
+
+class _SettingsPasswordDialogState extends State<_SettingsPasswordDialog> {
+  final TextEditingController _pwdCtrl = TextEditingController();
+  final TextEditingController _confirmCtrl = TextEditingController();
+  String? _err;
+
+  @override
+  void dispose() {
+    _pwdCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _pwdCtrl,
+            obscureText: true,
+            decoration: InputDecoration(labelText: l10n.setPasswordLabel),
+          ),
+          if (widget.confirm) ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: _confirmCtrl,
+              obscureText: true,
+              decoration: InputDecoration(labelText: l10n.setConfirmPasswordLabel),
+            ),
+          ],
+          if (_err != null) ...[
+            const SizedBox(height: 8),
+            Text(_err!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () {
+            final p1 = _pwdCtrl.text;
+            if (p1.length < 4) {
+              setState(() => _err = l10n.setPasswordMinLengthError);
+              return;
+            }
+            if (widget.confirm && p1 != _confirmCtrl.text) {
+              setState(() => _err = l10n.setPasswordMismatchError);
+              return;
+            }
+            Navigator.pop(context, p1);
+          },
+          child: Text(l10n.commonConfirm),
+        ),
+      ],
+    );
+  }
+}
+
+class _WebDavConfigDialog extends StatefulWidget {
+  final String initialUrl;
+  final String initialUsername;
+  final String initialPassword;
+
+  const _WebDavConfigDialog({
+    required this.initialUrl,
+    required this.initialUsername,
+    required this.initialPassword,
+  });
+
+  @override
+  State<_WebDavConfigDialog> createState() => _WebDavConfigDialogState();
+}
+
+class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
+  late final TextEditingController _urlCtrl;
+  late final TextEditingController _userCtrl;
+  late final TextEditingController _passCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlCtrl = TextEditingController(text: widget.initialUrl);
+    _userCtrl = TextEditingController(text: widget.initialUsername);
+    _passCtrl = TextEditingController(text: widget.initialPassword);
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    _userCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.setWebDavDialogTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _urlCtrl,
+              decoration: InputDecoration(
+                labelText: l10n.setWebDavUrlLabel,
+                hintText: l10n.setWebDavUrlHint,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _userCtrl,
+              decoration: InputDecoration(labelText: l10n.setWebDavUserLabel),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _passCtrl,
+              obscureText: true,
+              decoration: InputDecoration(labelText: l10n.setWebDavPasswordLabel),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            url: _urlCtrl.text,
+            username: _userCtrl.text,
+            password: _passCtrl.text,
+          )),
+          child: Text(l10n.save),
+        ),
+      ],
+    );
   }
 }

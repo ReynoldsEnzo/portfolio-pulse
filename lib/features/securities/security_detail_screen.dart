@@ -270,61 +270,87 @@ class SecurityDetailScreen extends ConsumerWidget {
   }
 
   Future<void> _showManualPriceDialog(BuildContext context, WidgetRef ref, Security sec) async {
-    final l10n = context.l10n;
-    final priceCtrl = TextEditingController(text: sec.latestPrice.toStringAsFixed(2));
-    DateTime date = DateTime.now();
-    try {
-      final saved = await showDialog<bool>(
+    final result = await showDialog<({DateTime date, double price})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(l10n.secManualPriceTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(l10n.commonDate),
-                trailing: Text(AppFormatters.dateShort(date)),
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: ctx,
-                    initialDate: date,
-                    firstDate: DateTime(1990),
-                    lastDate: DateTime.now().add(const Duration(days: 7)),
-                  );
-                  if (picked != null) setLocal(() => date = picked);
-                },
-              ),
-              TextField(
-                controller: priceCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: l10n.dashPriceWithCurrency(sec.currencyCode),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.save),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ManualPriceDialog(security: sec),
     );
-
-      if (saved == true) {
-        final val = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
-        if (val != null && val > 0) {
-          await ref.read(portfolioProvider.notifier).upsertSecurityPrice(sec, date, val);
-        }
-      }
-    } finally {
-      priceCtrl.dispose();
+    if (result != null && result.price > 0 && context.mounted) {
+      await ref.read(portfolioProvider.notifier).upsertSecurityPrice(sec, result.date, result.price);
     }
+  }
+}
+
+class _ManualPriceDialog extends StatefulWidget {
+  final Security security;
+
+  const _ManualPriceDialog({required this.security});
+
+  @override
+  State<_ManualPriceDialog> createState() => _ManualPriceDialogState();
+}
+
+class _ManualPriceDialogState extends State<_ManualPriceDialog> {
+  late final TextEditingController _priceCtrl;
+  DateTime _date = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _priceCtrl = TextEditingController(text: widget.security.latestPrice.toStringAsFixed(2));
+  }
+
+  @override
+  void dispose() {
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.secManualPriceTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.commonDate),
+            trailing: Text(AppFormatters.dateShort(_date)),
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _date,
+                firstDate: DateTime(1990),
+                lastDate: DateTime.now().add(const Duration(days: 7)),
+              );
+              if (picked != null && mounted) setState(() => _date = picked);
+            },
+          ),
+          TextField(
+            controller: _priceCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: l10n.dashPriceWithCurrency(widget.security.currencyCode),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () {
+            final val = double.tryParse(_priceCtrl.text.replaceAll(',', '.').trim());
+            if (val == null || val <= 0) {
+              Navigator.pop(context);
+              return;
+            }
+            Navigator.pop(context, (date: _date, price: val));
+          },
+          child: Text(l10n.save),
+        ),
+      ],
+    );
   }
 }
 
@@ -691,123 +717,173 @@ Future<void> showSecurityEditorDialog(
   WidgetRef ref, {
   Security? existing,
 }) async {
-  final l10n = context.l10n;
-  final nameCtrl = TextEditingController(text: existing?.name ?? '');
-  final tickerCtrl = TextEditingController(text: existing?.tickerSymbol ?? '');
-  final isinCtrl = TextEditingController(text: existing?.isin ?? '');
-  final currCtrl = TextEditingController(text: existing?.currencyCode ?? 'EUR');
-  final noteCtrl = TextEditingController(text: existing?.note ?? '');
-  final priceCtrl = TextEditingController(
-    text: existing != null && existing.latestPrice > 0 ? existing.latestPrice.toStringAsFixed(2) : '',
-  );
-  String feed = existing?.feed ?? 'YAHOO';
-  try {
-    final saved = await showDialog<bool>(
+  final result = await showDialog<
+      ({
+        String name,
+        String? ticker,
+        String? isin,
+        String currency,
+        String feed,
+        String? note,
+        double? initPrice,
+      })>(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setLocal) => AlertDialog(
-        title: Text(existing == null ? l10n.newSecurity : l10n.secEditTitle),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(labelText: l10n.secNameRequiredLabel),
+    builder: (_) => _SecurityEditorDialog(existing: existing),
+  );
+
+  if (result == null || !context.mounted) return;
+
+  final sec = existing ?? Security(name: result.name);
+  sec.name = result.name;
+  sec.tickerSymbol = result.ticker;
+  sec.isin = result.isin;
+  sec.currencyCode = result.currency;
+  sec.feed = result.feed;
+  sec.note = result.note;
+  sec.updatedAt = DateTime.now();
+
+  if (existing == null && result.initPrice != null && result.initPrice! > 0) {
+    sec.upsertPrice(DateTime.now(), result.initPrice!);
+  }
+  await ref.read(portfolioProvider.notifier).saveSecurity(sec);
+}
+
+class _SecurityEditorDialog extends StatefulWidget {
+  final Security? existing;
+
+  const _SecurityEditorDialog({this.existing});
+
+  @override
+  State<_SecurityEditorDialog> createState() => _SecurityEditorDialogState();
+}
+
+class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _tickerCtrl;
+  late final TextEditingController _isinCtrl;
+  late final TextEditingController _currCtrl;
+  late final TextEditingController _noteCtrl;
+  late final TextEditingController _priceCtrl;
+  late String _feed;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _tickerCtrl = TextEditingController(text: existing?.tickerSymbol ?? '');
+    _isinCtrl = TextEditingController(text: existing?.isin ?? '');
+    _currCtrl = TextEditingController(text: existing?.currencyCode ?? 'EUR');
+    _noteCtrl = TextEditingController(text: existing?.note ?? '');
+    _priceCtrl = TextEditingController(
+      text: existing != null && existing.latestPrice > 0
+          ? existing.latestPrice.toStringAsFixed(2)
+          : '',
+    );
+    _feed = existing?.feed ?? 'YAHOO';
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _tickerCtrl.dispose();
+    _isinCtrl.dispose();
+    _currCtrl.dispose();
+    _noteCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final existing = widget.existing;
+    return AlertDialog(
+      title: Text(existing == null ? l10n.newSecurity : l10n.secEditTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: InputDecoration(labelText: l10n.secNameRequiredLabel),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _tickerCtrl,
+              decoration: InputDecoration(
+                labelText: l10n.secTickerFieldLabel,
+                hintText: l10n.secTickerFieldHint,
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: tickerCtrl,
-                decoration: InputDecoration(
-                  labelText: l10n.secTickerFieldLabel,
-                  hintText: l10n.secTickerFieldHint,
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _isinCtrl,
+                    decoration: const InputDecoration(labelText: 'ISIN'),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: isinCtrl,
-                      decoration: const InputDecoration(labelText: 'ISIN'),
-                    ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 82,
+                  child: TextField(
+                    controller: _currCtrl,
+                    decoration: InputDecoration(labelText: l10n.commonCurrency),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 82,
-                    child: TextField(
-                      controller: currCtrl,
-                      decoration: InputDecoration(labelText: l10n.commonCurrency),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: feed,
-                decoration: InputDecoration(labelText: l10n.secQuoteFeedLabel),
-                items: [
-                  const DropdownMenuItem(value: 'YAHOO', child: Text('Yahoo Finance')),
-                  DropdownMenuItem(value: 'COINGECKO', child: Text(l10n.secFeedCoinGecko)),
-                  DropdownMenuItem(value: 'MANUAL', child: Text(l10n.secFeedManual)),
-                  if (!const {'YAHOO', 'COINGECKO', 'MANUAL'}.contains(feed))
-                    DropdownMenuItem(value: feed, child: Text(feed)),
-                ],
-                onChanged: (v) => setLocal(() => feed = v ?? 'YAHOO'),
-              ),
-              if (existing == null) ...[
-                const SizedBox(height: 10),
-                TextField(
-                  controller: priceCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(labelText: l10n.secInitialPriceLabel),
                 ),
               ],
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: _feed,
+              decoration: InputDecoration(labelText: l10n.secQuoteFeedLabel),
+              items: [
+                const DropdownMenuItem(value: 'YAHOO', child: Text('Yahoo Finance')),
+                DropdownMenuItem(value: 'COINGECKO', child: Text(l10n.secFeedCoinGecko)),
+                DropdownMenuItem(value: 'MANUAL', child: Text(l10n.secFeedManual)),
+                if (!const {'YAHOO', 'COINGECKO', 'MANUAL'}.contains(_feed))
+                  DropdownMenuItem(value: _feed, child: Text(_feed)),
+              ],
+              onChanged: (v) => setState(() => _feed = v ?? 'YAHOO'),
+            ),
+            if (existing == null) ...[
               const SizedBox(height: 10),
               TextField(
-                controller: noteCtrl,
-                maxLines: 2,
-                decoration: InputDecoration(labelText: l10n.secNotesTitle),
+                controller: _priceCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(labelText: l10n.secInitialPriceLabel),
               ),
             ],
-          ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              maxLines: 2,
+              decoration: InputDecoration(labelText: l10n.secNotesTitle),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(
-            onPressed: () {
-              if (nameCtrl.text.trim().isEmpty) return;
-              Navigator.pop(ctx, true);
-            },
-            child: Text(l10n.save),
-          ),
-        ],
       ),
-    ),
-  );
-
-  if (saved == true) {
-    final sec = existing ?? Security(name: nameCtrl.text.trim());
-    sec.name = nameCtrl.text.trim();
-    sec.tickerSymbol = tickerCtrl.text.trim().isEmpty ? null : tickerCtrl.text.trim();
-    sec.isin = isinCtrl.text.trim().isEmpty ? null : isinCtrl.text.trim().toUpperCase();
-    sec.currencyCode = currCtrl.text.trim().isEmpty ? 'EUR' : currCtrl.text.trim().toUpperCase();
-    sec.feed = feed;
-    sec.note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
-    sec.updatedAt = DateTime.now();
-
-      final initPrice = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
-      if (existing == null && initPrice != null && initPrice > 0) {
-        sec.upsertPrice(DateTime.now(), initPrice);
-      }
-      await ref.read(portfolioProvider.notifier).saveSecurity(sec);
-    }
-  } finally {
-    nameCtrl.dispose();
-    tickerCtrl.dispose();
-    isinCtrl.dispose();
-    currCtrl.dispose();
-    noteCtrl.dispose();
-    priceCtrl.dispose();
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        FilledButton(
+          onPressed: () {
+            final name = _nameCtrl.text.trim();
+            if (name.isEmpty) return;
+            Navigator.pop(context, (
+              name: name,
+              ticker: _tickerCtrl.text.trim().isEmpty ? null : _tickerCtrl.text.trim(),
+              isin: _isinCtrl.text.trim().isEmpty ? null : _isinCtrl.text.trim().toUpperCase(),
+              currency: _currCtrl.text.trim().isEmpty ? 'EUR' : _currCtrl.text.trim().toUpperCase(),
+              feed: _feed,
+              note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+              initPrice: double.tryParse(_priceCtrl.text.replaceAll(',', '.').trim()),
+            ));
+          },
+          child: Text(l10n.save),
+        ),
+      ],
+    );
   }
 }

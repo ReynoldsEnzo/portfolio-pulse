@@ -66,6 +66,8 @@ class _PerformanceEngine {
     bool periodStarted = false;
     double periodPeakFactor = 1.0;
     double maxDrawdown = 0.0;
+    int weekendDaysInPeriod = 0;
+    int activeWeekendDaysInPeriod = 0;
 
     var cur = simStart;
     while (!cur.isAfter(end)) {
@@ -203,7 +205,13 @@ class _PerformanceEngine {
         ttwrorFactor *= (1.0 + dailyReturn);
         // Track only active trading days (Mon-Fri, plus weekends ONLY if non-zero e.g. crypto)
         final isWeekend = cur.weekday == DateTime.saturday || cur.weekday == DateTime.sunday;
-        if (!isWeekend || dailyReturn.abs() > 1e-10) {
+        if (isWeekend) {
+          weekendDaysInPeriod++;
+          if (dailyReturn.abs() > 1e-10) {
+            activeWeekendDaysInPeriod++;
+            dailyReturnsInPeriod.add(dailyReturn);
+          }
+        } else {
           dailyReturnsInPeriod.add(dailyReturn);
         }
 
@@ -239,7 +247,8 @@ class _PerformanceEngine {
     }
 
     final ttwror = ttwrorFactor - 1.0;
-    final totalDays = max(1, end.difference(start).inDays);
+    // DST-safe inclusive calendar day count (Jan 1..Dec 31 = 365 days)
+    final totalDays = max(1, PortfolioAnalyticsEngine._calendarDaysBetween(start, end) + 1);
     // Avoid wild annualization extrapolation on very short periods (< 30 days)
     final ttwrorAnnualized = totalDays < 30
         ? ttwror
@@ -254,11 +263,11 @@ class _PerformanceEngine {
       finalIrr: irr,
       totalDays: totalDays,
     );
-    final totalDaysForAnnual = max(1, end.difference(start).inDays);
-    // Estimate effective trading periods/year from observed active days (~252 for equities, ~365 for 24/7 crypto)
-    final observedPerYear = (dailyReturnsInPeriod.length * 365.25 / totalDaysForAnnual)
-        .clamp(252.0, 365.25);
-    final periodsPerYear = observedPerYear > 300.0 ? 365.25 : 252.0;
+    // Classify 24/7 crypto vs Mon-Fri equities based on actual weekend trading activity
+    // (immune to short Mon-Fri windows where calendar days == trading days).
+    final is24x7Asset = weekendDaysInPeriod > 0 &&
+        (activeWeekendDaysInPeriod / weekendDaysInPeriod) > 0.35;
+    final periodsPerYear = is24x7Asset ? 365.25 : 252.0;
 
     final volatility = PortfolioAnalyticsEngine._computeAnnualizedVolatility(
       dailyReturnsInPeriod,
@@ -266,7 +275,6 @@ class _PerformanceEngine {
     );
     final (sharpe, sortino) = PortfolioAnalyticsEngine._computeSharpeAndSortino(
       dailyReturnsInPeriod,
-      annualizedReturn: ttwrorAnnualized,
       annualizedVolatility: volatility,
       riskFreeRate: riskFreeRate,
       periodsPerYear: periodsPerYear,
@@ -365,7 +373,8 @@ class _PerformanceEngine {
         continue;
       }
 
-      final elapsedDays = pt.date.difference(prefixFlows.first.$1).inDays;
+      final elapsedDays =
+          PortfolioAnalyticsEngine._calendarDaysBetween(prefixFlows.first.$1, pt.date);
       if (elapsedDays > 0 && elapsedDays < 14 && totalDays >= 14) {
         final base = 1.0 + rawIrr;
         final damped = base > 0 ? pow(base, elapsedDays / 14.0).toDouble() - 1.0 : rawIrr;
