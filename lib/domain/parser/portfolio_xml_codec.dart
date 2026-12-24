@@ -188,17 +188,22 @@ class PortfolioXmlCodec {
     PortfolioFileFormat format = PortfolioFileFormat.zip,
     String? password,
     String? zipEntryName,
+    bool includeCachedQuotes = true,
   }) {
     if (format == PortfolioFileFormat.xml) {
-      return Uint8List.fromList(utf8.encode(encodeXml(client)));
+      return Uint8List.fromList(
+        utf8.encode(encodeXml(client, includeCachedQuotes: includeCachedQuotes)),
+      );
     }
 
     final isProto = format.isProtobuf;
     final entryName = zipEntryName ??
         (isProto ? defaultProtobufEntryName : defaultZipEntryName);
     final payloadBytes = isProto
-        ? PortfolioProtobufCodec.encode(client)
-        : Uint8List.fromList(utf8.encode(encodeXml(client)));
+        ? PortfolioProtobufCodec.encode(client, includeCachedQuotes: includeCachedQuotes)
+        : Uint8List.fromList(
+            utf8.encode(encodeXml(client, includeCachedQuotes: includeCachedQuotes)),
+          );
 
     final archive = Archive();
     archive.addFile(ArchiveFile(entryName, payloadBytes.length, payloadBytes));
@@ -229,8 +234,8 @@ class PortfolioXmlCodec {
   static PortfolioClient decodeXml(String xmlString) =>
       _XmlDecoder.decodeXml(xmlString);
 
-  static String encodeXml(PortfolioClient client) =>
-      _XmlEncoder.encodeXml(client);
+  static String encodeXml(PortfolioClient client, {bool includeCachedQuotes = true}) =>
+      _XmlEncoder.encodeXml(client, includeCachedQuotes: includeCachedQuotes);
 }
 
 class _BoundedByteSink implements Sink<List<int>> {

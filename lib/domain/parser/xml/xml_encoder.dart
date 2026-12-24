@@ -1,7 +1,7 @@
 part of '../portfolio_xml_codec.dart';
 
 class _XmlEncoder {
-  static String encodeXml(PortfolioClient client) {
+  static String encodeXml(PortfolioClient client, {bool includeCachedQuotes = true}) {
     // Precompute canonical XStream paths for all referencable domain objects
     final refTargetPaths = <String, List<String>>{
       'client': const [],
@@ -21,7 +21,7 @@ class _XmlEncoder {
       secPath[sec.uuid] = path;
       refTargetPaths['security:${sec.uuid}'] = path;
       refTargetPaths['security-prices:${sec.uuid}'] = [...path, 'prices'];
-      if (sec.latest != null) {
+      if (sec.latestForEncoding(includeCached: includeCachedQuotes) != null) {
         refTargetPaths['security-latest:${sec.uuid}'] = [...path, 'latest'];
       }
     }
@@ -97,19 +97,11 @@ class _XmlEncoder {
     // Index all internal preserved anchors before emitting so forward references
     // between preserved fragments can be materialized safely on first use.
     final anchorElements = <String, XmlElement>{};
-    for (final rawXml in client.preservedSections.values) {
-      _XmlCodecHelpers._indexPreservedAnchors(rawXml, anchorElements);
-    }
-    for (final sec in client.securities) {
-      for (final rawXml in sec.preservedChildrenXml) {
-        _XmlCodecHelpers._indexPreservedAnchors(rawXml, anchorElements);
-      }
-      for (final ev in sec.events) {
-        for (final rawXml in ev.preservedChildrenXml) {
-          _XmlCodecHelpers._indexPreservedAnchors(rawXml, anchorElements);
-        }
-      }
-    }
+    _indexAllPreservedAnchors(
+      client,
+      anchorElements,
+      includeCachedQuotes: includeCachedQuotes,
+    );
     final emittedAnchorPaths = <String, List<String>>{};
 
     // Track first emitted crossEntry path so paired transaction references it cleanly
@@ -156,10 +148,18 @@ class _XmlEncoder {
               refTargetPaths,
               emittedAnchorPaths,
               anchorElements,
+              includeCachedQuotes: includeCachedQuotes,
             );
           case 'watchlists':
             rootSiblingCounts['watchlists'] = (rootSiblingCounts['watchlists'] ?? 0) + 1;
-            _writeWatchlists(builder, client, secPath);
+            _writeWatchlists(
+              builder,
+              client,
+              secPath,
+              refTargetPaths,
+              emittedAnchorPaths,
+              anchorElements,
+            );
           case 'accounts':
             rootSiblingCounts['accounts'] = (rootSiblingCounts['accounts'] ?? 0) + 1;
             _writeAccounts(
@@ -171,6 +171,9 @@ class _XmlEncoder {
               accTxPath,
               portTxPath,
               emittedCrossEntryPath,
+              refTargetPaths,
+              emittedAnchorPaths,
+              anchorElements,
             );
           case 'portfolios':
             rootSiblingCounts['portfolios'] = (rootSiblingCounts['portfolios'] ?? 0) + 1;
@@ -183,13 +186,35 @@ class _XmlEncoder {
               accTxPath,
               portTxPath,
               emittedCrossEntryPath,
+              refTargetPaths,
+              emittedAnchorPaths,
+              anchorElements,
             );
           case 'plans':
             rootSiblingCounts['plans'] = (rootSiblingCounts['plans'] ?? 0) + 1;
-            _writePlans(builder, client, secPath, portPath, accPath, portTxPath, accTxPath);
+            _writePlans(
+              builder,
+              client,
+              secPath,
+              portPath,
+              accPath,
+              portTxPath,
+              accTxPath,
+              refTargetPaths,
+              emittedAnchorPaths,
+              anchorElements,
+            );
           case 'taxonomies':
             rootSiblingCounts['taxonomies'] = (rootSiblingCounts['taxonomies'] ?? 0) + 1;
-            _writeTaxonomies(builder, client, secPath, accPath);
+            _writeTaxonomies(
+              builder,
+              client,
+              secPath,
+              accPath,
+              refTargetPaths,
+              emittedAnchorPaths,
+              anchorElements,
+            );
           case 'properties':
             rootSiblingCounts['properties'] = (rootSiblingCounts['properties'] ?? 0) + 1;
             _writeProperties(builder, client);
@@ -213,7 +238,97 @@ class _XmlEncoder {
       // an `<exchangeRates>` field. FX rates are persisted in a separate local cache.
     });
 
-    return builder.buildDocument().toXmlString(pretty: true, indent: '  ');
+    return builder.buildDocument().toXmlString(
+          pretty: true,
+          indent: '  ',
+          preserveWhitespace: _XmlCodecHelpers._preserveLeafWhitespace,
+        );
+  }
+
+  static void _indexAllPreservedAnchors(
+    PortfolioClient client,
+    Map<String, XmlElement> anchorElements, {
+    bool includeCachedQuotes = true,
+  }) {
+    void indexList(List<String> list) {
+      for (final rawXml in list) {
+        _XmlCodecHelpers._indexPreservedAnchors(rawXml, anchorElements);
+      }
+    }
+
+    void indexCls(Classification cls) {
+      indexList(cls.preservedChildrenXml);
+      for (final a in cls.assignments) {
+        indexList(a.preservedChildrenXml);
+      }
+      for (final c in cls.children) {
+        indexCls(c);
+      }
+    }
+
+    for (final rawXml in client.preservedSections.values) {
+      _XmlCodecHelpers._indexPreservedAnchors(rawXml, anchorElements);
+    }
+    for (final sec in client.securities) {
+      indexList(sec.preservedChildrenXml);
+      final encLatest = sec.latestForEncoding(includeCached: includeCachedQuotes);
+      if (encLatest != null) indexList(encLatest.preservedChildrenXml);
+      for (final ev in sec.events) {
+        indexList(ev.preservedChildrenXml);
+      }
+    }
+    for (final wl in client.watchlists) {
+      indexList(wl.preservedChildrenXml);
+    }
+    for (final acc in client.accounts) {
+      indexList(acc.preservedChildrenXml);
+      for (final tx in acc.transactions) {
+        indexList(tx.preservedChildrenXml);
+        if (tx.crossEntry != null) indexList(tx.crossEntry!.preservedChildrenXml);
+        for (final u in tx.units) {
+          indexList(u.preservedChildrenXml);
+        }
+      }
+    }
+    for (final port in client.portfolios) {
+      indexList(port.preservedChildrenXml);
+      for (final tx in port.transactions) {
+        indexList(tx.preservedChildrenXml);
+        if (tx.crossEntry != null) indexList(tx.crossEntry!.preservedChildrenXml);
+        for (final u in tx.units) {
+          indexList(u.preservedChildrenXml);
+        }
+      }
+    }
+    for (final plan in client.plans) {
+      indexList(plan.preservedChildrenXml);
+    }
+    for (final tax in client.taxonomies) {
+      indexList(tax.preservedChildrenXml);
+      indexCls(tax.root);
+    }
+  }
+
+  static void _writePreservedChildren(
+    XmlBuilder builder,
+    List<String> preservedChildrenXml, {
+    required List<String> parentPath,
+    required Map<String, int> parentSiblingCounts,
+    required Map<String, List<String>> refTargetPaths,
+    required Map<String, List<String>> emittedAnchorPaths,
+    required Map<String, XmlElement> anchorElements,
+  }) {
+    for (final rawXml in preservedChildrenXml) {
+      _XmlCodecHelpers._appendRawXml(
+        builder,
+        rawXml,
+        parentPath: parentPath,
+        parentSiblingCounts: parentSiblingCounts,
+        refTargetPaths: refTargetPaths,
+        emittedAnchorPaths: emittedAnchorPaths,
+        anchorElements: anchorElements,
+      );
+    }
   }
 
   static void _writeSecurities(
@@ -222,8 +337,9 @@ class _XmlEncoder {
     Map<String, List<String>> secPath,
     Map<String, List<String>> refTargetPaths,
     Map<String, List<String>> emittedAnchorPaths,
-    Map<String, XmlElement> anchorElements,
-  ) {
+    Map<String, XmlElement> anchorElements, {
+    bool includeCachedQuotes = true,
+  }) {
     builder.element('securities', nest: () {
       for (final sec in client.securities) {
         final curSecPath = secPath[sec.uuid]!;
@@ -239,8 +355,10 @@ class _XmlEncoder {
           }
           countTag('name');
           _XmlCodecHelpers._elText(builder, 'name', sec.name);
-          countTag('currencyCode');
-          _XmlCodecHelpers._elText(builder, 'currencyCode', sec.currencyCode);
+          if (sec.currencyCode.isNotEmpty) {
+            countTag('currencyCode');
+            _XmlCodecHelpers._elText(builder, 'currencyCode', sec.currencyCode);
+          }
           if (sec.isin != null && sec.isin!.isNotEmpty) {
             countTag('isin');
             _XmlCodecHelpers._elText(builder, 'isin', sec.isin!);
@@ -273,24 +391,38 @@ class _XmlEncoder {
             countTag('latestFeedURL');
             _XmlCodecHelpers._elText(builder, 'latestFeedURL', sec.latestFeedUrl!);
           }
+          final encPrices = sec.pricesForEncoding(includeCached: includeCachedQuotes);
+          final encLatest = sec.latestForEncoding(includeCached: includeCachedQuotes);
+          final encUpdatedAt = sec.updatedAtForEncoding(includeCached: includeCachedQuotes);
           countTag('prices');
           builder.element('prices', nest: () {
-            for (final p in sec.prices) {
+            for (final p in encPrices) {
               builder.element('price', attributes: {
                 't': _XmlCodecHelpers._formatIsoDate(p.date),
                 'v': p.valueRaw.toString(),
               });
             }
           });
-          if (sec.latest != null) {
+          if (encLatest != null) {
             countTag('latest');
+            final latestPath = [...curSecPath, 'latest'];
+            final latestSiblingCounts = <String, int>{'high': 1, 'low': 1, 'volume': 1};
             builder.element('latest', attributes: {
-              't': _XmlCodecHelpers._formatIsoDate(sec.latest!.date),
-              'v': sec.latest!.valueRaw.toString(),
+              't': _XmlCodecHelpers._formatIsoDate(encLatest.date),
+              'v': encLatest.valueRaw.toString(),
             }, nest: () {
-              _XmlCodecHelpers._elText(builder, 'high', sec.latest!.highRaw.toString());
-              _XmlCodecHelpers._elText(builder, 'low', sec.latest!.lowRaw.toString());
-              _XmlCodecHelpers._elText(builder, 'volume', sec.latest!.volume.toString());
+              _XmlCodecHelpers._elText(builder, 'high', encLatest.highRaw.toString());
+              _XmlCodecHelpers._elText(builder, 'low', encLatest.lowRaw.toString());
+              _XmlCodecHelpers._elText(builder, 'volume', encLatest.volume.toString());
+              _writePreservedChildren(
+                builder,
+                encLatest.preservedChildrenXml,
+                parentPath: latestPath,
+                parentSiblingCounts: latestSiblingCounts,
+                refTargetPaths: refTargetPaths,
+                emittedAnchorPaths: emittedAnchorPaths,
+                anchorElements: anchorElements,
+              );
             });
           }
           if (sec.events.isNotEmpty) {
@@ -317,42 +449,38 @@ class _XmlEncoder {
                     evSiblingCounts['source'] = 1;
                     _XmlCodecHelpers._elText(builder, 'source', ev.source!);
                   }
-                  for (final rawEvChild in ev.preservedChildrenXml) {
-                    _XmlCodecHelpers._appendRawXml(
-                      builder,
-                      rawEvChild,
-                      parentPath: evPath,
-                      parentSiblingCounts: evSiblingCounts,
-                      refTargetPaths: refTargetPaths,
-                      emittedAnchorPaths: emittedAnchorPaths,
-                      anchorElements: anchorElements,
-                    );
-                  }
+                  _writePreservedChildren(
+                    builder,
+                    ev.preservedChildrenXml,
+                    parentPath: evPath,
+                    parentSiblingCounts: evSiblingCounts,
+                    refTargetPaths: refTargetPaths,
+                    emittedAnchorPaths: emittedAnchorPaths,
+                    anchorElements: anchorElements,
+                  );
                 });
               }
             });
           }
           countTag('isRetired');
           _XmlCodecHelpers._elText(builder, 'isRetired', sec.isRetired.toString());
-          if (sec.updatedAt != null) {
+          if (encUpdatedAt != null) {
             countTag('updatedAt');
             _XmlCodecHelpers._elText(
               builder,
               'updatedAt',
-              _XmlCodecHelpers._formatIsoDateTimeUtc(sec.updatedAt!),
+              _XmlCodecHelpers._formatIsoDateTimeUtc(encUpdatedAt),
             );
           }
-          for (final rawXml in sec.preservedChildrenXml) {
-            _XmlCodecHelpers._appendRawXml(
-              builder,
-              rawXml,
-              parentPath: curSecPath,
-              parentSiblingCounts: secSiblingCounts,
-              refTargetPaths: refTargetPaths,
-              emittedAnchorPaths: emittedAnchorPaths,
-              anchorElements: anchorElements,
-            );
-          }
+          _writePreservedChildren(
+            builder,
+            sec.preservedChildrenXml,
+            parentPath: curSecPath,
+            parentSiblingCounts: secSiblingCounts,
+            refTargetPaths: refTargetPaths,
+            emittedAnchorPaths: emittedAnchorPaths,
+            anchorElements: anchorElements,
+          );
         });
       }
     });
@@ -362,11 +490,16 @@ class _XmlEncoder {
     XmlBuilder builder,
     PortfolioClient client,
     Map<String, List<String>> secPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
   ) {
     builder.element('watchlists', nest: () {
       for (int i = 0; i < client.watchlists.length; i++) {
         final wl = client.watchlists[i];
-        final wlPath = ['watchlists', _XmlCodecHelpers._xpathSeg('watchlist', i), 'securities'];
+        final curWlPath = ['watchlists', _XmlCodecHelpers._xpathSeg('watchlist', i)];
+        final wlSecsPath = [...curWlPath, 'securities'];
+        final wlSiblingCounts = <String, int>{'name': 1, 'securities': 1};
         builder.element('watchlist', nest: () {
           _XmlCodecHelpers._elText(builder, 'name', wl.name);
           builder.element('securities', nest: () {
@@ -374,12 +507,21 @@ class _XmlEncoder {
             for (final sUuid in wl.securityUuids) {
               final target = secPath[sUuid];
               if (target == null) continue;
-              final cur = [...wlPath, _XmlCodecHelpers._xpathSeg('security', idx++)];
+              final cur = [...wlSecsPath, _XmlCodecHelpers._xpathSeg('security', idx++)];
               builder.element('security', attributes: {
                 'reference': _XmlCodecHelpers._relPath(cur, target),
               });
             }
           });
+          _writePreservedChildren(
+            builder,
+            wl.preservedChildrenXml,
+            parentPath: curWlPath,
+            parentSiblingCounts: wlSiblingCounts,
+            refTargetPaths: refTargetPaths,
+            emittedAnchorPaths: emittedAnchorPaths,
+            anchorElements: anchorElements,
+          );
         });
       }
     });
@@ -394,32 +536,56 @@ class _XmlEncoder {
     Map<String, List<String>> accTxPath,
     Map<String, List<String>> portTxPath,
     Map<String, List<String>> emittedCrossEntryPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
   ) {
     builder.element('accounts', nest: () {
       for (int i = 0; i < client.accounts.length; i++) {
         final acc = client.accounts[i];
         final aSeg = _XmlCodecHelpers._xpathSeg('account', i);
+        final curAccPath = ['accounts', aSeg];
+        final accSiblingCounts = <String, int>{};
+        void countAccTag(String t) => accSiblingCounts[t] = (accSiblingCounts[t] ?? 0) + 1;
+
         builder.element('account', nest: () {
+          countAccTag('uuid');
           _XmlCodecHelpers._elText(builder, 'uuid', acc.uuid);
+          countAccTag('name');
           _XmlCodecHelpers._elText(builder, 'name', acc.name);
+          countAccTag('currencyCode');
           _XmlCodecHelpers._elText(builder, 'currencyCode', acc.currencyCode);
+          countAccTag('isRetired');
           _XmlCodecHelpers._elText(builder, 'isRetired', acc.isRetired.toString());
-          if (acc.note != null && acc.note!.isNotEmpty) _XmlCodecHelpers._elText(builder, 'note', acc.note!);
+          if (acc.note != null && acc.note!.isNotEmpty) {
+            countAccTag('note');
+            _XmlCodecHelpers._elText(builder, 'note', acc.note!);
+          }
+          countAccTag('transactions');
           builder.element('transactions', nest: () {
             for (int j = 0; j < acc.transactions.length; j++) {
               final tx = acc.transactions[j];
               final txPath = ['accounts', aSeg, 'transactions', _XmlCodecHelpers._xpathSeg('account-transaction', j)];
+              final txSiblingCounts = <String, int>{};
+              void countTxTag(String t) => txSiblingCounts[t] = (txSiblingCounts[t] ?? 0) + 1;
+
               builder.element('account-transaction', nest: () {
+                countTxTag('uuid');
                 _XmlCodecHelpers._elText(builder, 'uuid', tx.uuid);
+                countTxTag('date');
                 _XmlCodecHelpers._elText(builder, 'date', _XmlCodecHelpers._formatTxDate(tx.date));
+                countTxTag('currencyCode');
                 _XmlCodecHelpers._elText(builder, 'currencyCode', tx.currencyCode);
+                countTxTag('amount');
                 _XmlCodecHelpers._elText(builder, 'amount', tx.amountRaw.toString());
                 if (tx.securityUuid != null && secPath.containsKey(tx.securityUuid)) {
+                  countTxTag('security');
                   builder.element('security', attributes: {
                     'reference': _XmlCodecHelpers._relPath([...txPath, 'security'], secPath[tx.securityUuid!]!),
                   });
                 }
                 if (tx.crossEntry != null) {
+                  countTxTag('crossEntry');
                   _writeCrossEntry(
                     builder,
                     tx.crossEntry!,
@@ -429,24 +595,63 @@ class _XmlEncoder {
                     accTxPath,
                     portTxPath,
                     emittedCrossEntryPath,
+                    refTargetPaths,
+                    emittedAnchorPaths,
+                    anchorElements,
                   );
                 }
+                countTxTag('shares');
                 _XmlCodecHelpers._elText(builder, 'shares', tx.sharesRaw.toString());
-                if (tx.note != null && tx.note!.isNotEmpty) _XmlCodecHelpers._elText(builder, 'note', tx.note!);
+                if (tx.note != null && tx.note!.isNotEmpty) {
+                  countTxTag('note');
+                  _XmlCodecHelpers._elText(builder, 'note', tx.note!);
+                }
                 if (tx.source != null && tx.source!.isNotEmpty) {
+                  countTxTag('source');
                   _XmlCodecHelpers._elText(builder, 'source', tx.source!);
                 }
-                _writeUnits(builder, tx.units);
+                if (tx.units.isNotEmpty) {
+                  countTxTag('units');
+                  _writeUnits(
+                    builder,
+                    tx.units,
+                    [...txPath, 'units'],
+                    refTargetPaths,
+                    emittedAnchorPaths,
+                    anchorElements,
+                  );
+                }
                 if (tx.updatedAt != null) {
+                  countTxTag('updatedAt');
                   _XmlCodecHelpers._elText(builder, 'updatedAt', _XmlCodecHelpers._formatIsoDateTimeUtc(tx.updatedAt!));
                 }
+                countTxTag('type');
                 _XmlCodecHelpers._elText(builder, 'type', tx.type.xmlName);
+                _writePreservedChildren(
+                  builder,
+                  tx.preservedChildrenXml,
+                  parentPath: txPath,
+                  parentSiblingCounts: txSiblingCounts,
+                  refTargetPaths: refTargetPaths,
+                  emittedAnchorPaths: emittedAnchorPaths,
+                  anchorElements: anchorElements,
+                );
               });
             }
           });
           if (acc.updatedAt != null) {
+            countAccTag('updatedAt');
             _XmlCodecHelpers._elText(builder, 'updatedAt', _XmlCodecHelpers._formatIsoDateTimeUtc(acc.updatedAt!));
           }
+          _writePreservedChildren(
+            builder,
+            acc.preservedChildrenXml,
+            parentPath: curAccPath,
+            parentSiblingCounts: accSiblingCounts,
+            refTargetPaths: refTargetPaths,
+            emittedAnchorPaths: emittedAnchorPaths,
+            anchorElements: anchorElements,
+          );
         });
       }
     });
@@ -461,18 +666,32 @@ class _XmlEncoder {
     Map<String, List<String>> accTxPath,
     Map<String, List<String>> portTxPath,
     Map<String, List<String>> emittedCrossEntryPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
   ) {
     builder.element('portfolios', nest: () {
       for (int i = 0; i < client.portfolios.length; i++) {
         final port = client.portfolios[i];
         final pSeg = _XmlCodecHelpers._xpathSeg('portfolio', i);
+        final curPortPath = ['portfolios', pSeg];
+        final portSiblingCounts = <String, int>{};
+        void countPortTag(String t) => portSiblingCounts[t] = (portSiblingCounts[t] ?? 0) + 1;
+
         builder.element('portfolio', nest: () {
+          countPortTag('uuid');
           _XmlCodecHelpers._elText(builder, 'uuid', port.uuid);
+          countPortTag('name');
           _XmlCodecHelpers._elText(builder, 'name', port.name);
+          countPortTag('isRetired');
           _XmlCodecHelpers._elText(builder, 'isRetired', port.isRetired.toString());
-          if (port.note != null && port.note!.isNotEmpty) _XmlCodecHelpers._elText(builder, 'note', port.note!);
+          if (port.note != null && port.note!.isNotEmpty) {
+            countPortTag('note');
+            _XmlCodecHelpers._elText(builder, 'note', port.note!);
+          }
           if (port.referenceAccountUuid != null &&
               accPath.containsKey(port.referenceAccountUuid)) {
+            countPortTag('referenceAccount');
             builder.element('referenceAccount', attributes: {
               'reference': _XmlCodecHelpers._relPath(
                 ['portfolios', pSeg, 'referenceAccount'],
@@ -480,6 +699,7 @@ class _XmlEncoder {
               ),
             });
           }
+          countPortTag('transactions');
           builder.element('transactions', nest: () {
             for (int j = 0; j < port.transactions.length; j++) {
               final tx = port.transactions[j];
@@ -489,17 +709,26 @@ class _XmlEncoder {
                 'transactions',
                 _XmlCodecHelpers._xpathSeg('portfolio-transaction', j),
               ];
+              final txSiblingCounts = <String, int>{};
+              void countTxTag(String t) => txSiblingCounts[t] = (txSiblingCounts[t] ?? 0) + 1;
+
               builder.element('portfolio-transaction', nest: () {
+                countTxTag('uuid');
                 _XmlCodecHelpers._elText(builder, 'uuid', tx.uuid);
+                countTxTag('date');
                 _XmlCodecHelpers._elText(builder, 'date', _XmlCodecHelpers._formatTxDate(tx.date));
+                countTxTag('currencyCode');
                 _XmlCodecHelpers._elText(builder, 'currencyCode', tx.currencyCode);
+                countTxTag('amount');
                 _XmlCodecHelpers._elText(builder, 'amount', tx.amountRaw.toString());
                 if (secPath.containsKey(tx.securityUuid)) {
+                  countTxTag('security');
                   builder.element('security', attributes: {
                     'reference': _XmlCodecHelpers._relPath([...txPath, 'security'], secPath[tx.securityUuid]!),
                   });
                 }
                 if (tx.crossEntry != null) {
+                  countTxTag('crossEntry');
                   _writeCrossEntry(
                     builder,
                     tx.crossEntry!,
@@ -509,24 +738,63 @@ class _XmlEncoder {
                     accTxPath,
                     portTxPath,
                     emittedCrossEntryPath,
+                    refTargetPaths,
+                    emittedAnchorPaths,
+                    anchorElements,
                   );
                 }
+                countTxTag('shares');
                 _XmlCodecHelpers._elText(builder, 'shares', tx.sharesRaw.toString());
-                if (tx.note != null && tx.note!.isNotEmpty) _XmlCodecHelpers._elText(builder, 'note', tx.note!);
+                if (tx.note != null && tx.note!.isNotEmpty) {
+                  countTxTag('note');
+                  _XmlCodecHelpers._elText(builder, 'note', tx.note!);
+                }
                 if (tx.source != null && tx.source!.isNotEmpty) {
+                  countTxTag('source');
                   _XmlCodecHelpers._elText(builder, 'source', tx.source!);
                 }
-                _writeUnits(builder, tx.units);
+                if (tx.units.isNotEmpty) {
+                  countTxTag('units');
+                  _writeUnits(
+                    builder,
+                    tx.units,
+                    [...txPath, 'units'],
+                    refTargetPaths,
+                    emittedAnchorPaths,
+                    anchorElements,
+                  );
+                }
                 if (tx.updatedAt != null) {
+                  countTxTag('updatedAt');
                   _XmlCodecHelpers._elText(builder, 'updatedAt', _XmlCodecHelpers._formatIsoDateTimeUtc(tx.updatedAt!));
                 }
+                countTxTag('type');
                 _XmlCodecHelpers._elText(builder, 'type', tx.type.xmlName);
+                _writePreservedChildren(
+                  builder,
+                  tx.preservedChildrenXml,
+                  parentPath: txPath,
+                  parentSiblingCounts: txSiblingCounts,
+                  refTargetPaths: refTargetPaths,
+                  emittedAnchorPaths: emittedAnchorPaths,
+                  anchorElements: anchorElements,
+                );
               });
             }
           });
           if (port.updatedAt != null) {
+            countPortTag('updatedAt');
             _XmlCodecHelpers._elText(builder, 'updatedAt', _XmlCodecHelpers._formatIsoDateTimeUtc(port.updatedAt!));
           }
+          _writePreservedChildren(
+            builder,
+            port.preservedChildrenXml,
+            parentPath: curPortPath,
+            parentSiblingCounts: portSiblingCounts,
+            refTargetPaths: refTargetPaths,
+            emittedAnchorPaths: emittedAnchorPaths,
+            anchorElements: anchorElements,
+          );
         });
       }
     });
@@ -540,46 +808,77 @@ class _XmlEncoder {
     Map<String, List<String>> accPath,
     Map<String, List<String>> portTxPath,
     Map<String, List<String>> accTxPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
   ) {
     builder.element('plans', nest: () {
       for (int i = 0; i < client.plans.length; i++) {
         final plan = client.plans[i];
         final pPath = ['plans', _XmlCodecHelpers._xpathSeg('plan', i)];
+        final planSiblingCounts = <String, int>{};
+        void countPlanTag(String t) => planSiblingCounts[t] = (planSiblingCounts[t] ?? 0) + 1;
+
         builder.element('plan', nest: () {
+          countPlanTag('name');
           _XmlCodecHelpers._elText(builder, 'name', plan.name);
-          if (plan.note != null && plan.note!.isNotEmpty) _XmlCodecHelpers._elText(builder, 'note', plan.note!);
+          if (plan.note != null && plan.note!.isNotEmpty) {
+            countPlanTag('note');
+            _XmlCodecHelpers._elText(builder, 'note', plan.note!);
+          }
           if (plan.securityUuid != null && secPath.containsKey(plan.securityUuid)) {
+            countPlanTag('security');
             builder.element('security', attributes: {
               'reference': _XmlCodecHelpers._relPath([...pPath, 'security'], secPath[plan.securityUuid!]!),
             });
           }
           if (plan.portfolioUuid != null && portPath.containsKey(plan.portfolioUuid)) {
+            countPlanTag('portfolio');
             builder.element('portfolio', attributes: {
               'reference': _XmlCodecHelpers._relPath([...pPath, 'portfolio'], portPath[plan.portfolioUuid!]!),
             });
           }
           if (plan.accountUuid != null && accPath.containsKey(plan.accountUuid)) {
+            countPlanTag('account');
             builder.element('account', attributes: {
               'reference': _XmlCodecHelpers._relPath([...pPath, 'account'], accPath[plan.accountUuid!]!),
             });
           }
+          countPlanTag('autoGenerate');
           _XmlCodecHelpers._elText(builder, 'autoGenerate', plan.autoGenerate.toString());
+          countPlanTag('date');
           _XmlCodecHelpers._elText(builder, 'date', _XmlCodecHelpers._formatIsoDate(plan.startDate));
+          countPlanTag('interval');
           _XmlCodecHelpers._elText(builder, 'interval', plan.intervalMonths.toString());
+          countPlanTag('amount');
           _XmlCodecHelpers._elText(builder, 'amount', plan.amountRaw.toString());
+          countPlanTag('fees');
           _XmlCodecHelpers._elText(builder, 'fees', plan.feesRaw.toString());
+          countPlanTag('taxes');
           _XmlCodecHelpers._elText(builder, 'taxes', plan.taxesRaw.toString());
+          countPlanTag('transactions');
           builder.element('transactions', nest: () {
-            int idx = 0;
+            final tagCounts = <String, int>{};
             for (final txId in plan.transactionUuids) {
               final target = portTxPath[txId] ?? accTxPath[txId];
               if (target == null) continue;
               final tag =
                   portTxPath.containsKey(txId) ? 'portfolio-transaction' : 'account-transaction';
-              final cur = [...pPath, 'transactions', _XmlCodecHelpers._xpathSeg(tag, idx++)];
+              final tagIdx = tagCounts[tag] ?? 0;
+              tagCounts[tag] = tagIdx + 1;
+              final cur = [...pPath, 'transactions', _XmlCodecHelpers._xpathSeg(tag, tagIdx)];
               builder.element(tag, attributes: {'reference': _XmlCodecHelpers._relPath(cur, target)});
             }
           });
+          _writePreservedChildren(
+            builder,
+            plan.preservedChildrenXml,
+            parentPath: pPath,
+            parentSiblingCounts: planSiblingCounts,
+            refTargetPaths: refTargetPaths,
+            emittedAnchorPaths: emittedAnchorPaths,
+            anchorElements: anchorElements,
+          );
         });
       }
     });
@@ -590,20 +889,35 @@ class _XmlEncoder {
     PortfolioClient client,
     Map<String, List<String>> secPath,
     Map<String, List<String>> accPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
   ) {
     builder.element('taxonomies', nest: () {
       for (int i = 0; i < client.taxonomies.length; i++) {
         final tax = client.taxonomies[i];
         final tPath = ['taxonomies', _XmlCodecHelpers._xpathSeg('taxonomy', i)];
+        final taxSiblingCounts = <String, int>{};
+        void countTaxTag(String t) => taxSiblingCounts[t] = (taxSiblingCounts[t] ?? 0) + 1;
+
         builder.element('taxonomy', nest: () {
+          countTaxTag('id');
           _XmlCodecHelpers._elText(builder, 'id', tax.id);
+          countTaxTag('name');
           _XmlCodecHelpers._elText(builder, 'name', tax.name);
-          if (tax.source != null && tax.source!.isNotEmpty) _XmlCodecHelpers._elText(builder, 'source', tax.source!);
-          builder.element('dimensions', nest: () {
-            for (final d in tax.dimensions) {
-              _XmlCodecHelpers._elText(builder, 'string', d);
-            }
-          });
+          if (tax.source != null && tax.source!.isNotEmpty) {
+            countTaxTag('source');
+            _XmlCodecHelpers._elText(builder, 'source', tax.source!);
+          }
+          if (tax.dimensions.isNotEmpty) {
+            countTaxTag('dimensions');
+            builder.element('dimensions', nest: () {
+              for (final d in tax.dimensions) {
+                _XmlCodecHelpers._elText(builder, 'string', d);
+              }
+            });
+          }
+          countTaxTag('root');
           _writeClassification(
             builder,
             tax.root,
@@ -612,6 +926,18 @@ class _XmlEncoder {
             null,
             secPath,
             accPath,
+            refTargetPaths,
+            emittedAnchorPaths,
+            anchorElements,
+          );
+          _writePreservedChildren(
+            builder,
+            tax.preservedChildrenXml,
+            parentPath: tPath,
+            parentSiblingCounts: taxSiblingCounts,
+            refTargetPaths: refTargetPaths,
+            emittedAnchorPaths: emittedAnchorPaths,
+            anchorElements: anchorElements,
           );
         });
       }
@@ -629,24 +955,45 @@ class _XmlEncoder {
     });
   }
 
-  static void _writeUnits(XmlBuilder builder, List<TransactionUnit> units) {
+  static void _writeUnits(
+    XmlBuilder builder,
+    List<TransactionUnit> units,
+    List<String> unitsPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
+  ) {
     if (units.isEmpty) return;
     builder.element('units', nest: () {
-      for (final u in units) {
+      for (int k = 0; k < units.length; k++) {
+        final u = units[k];
+        final unitPath = [...unitsPath, _XmlCodecHelpers._xpathSeg('unit', k)];
+        final unitSiblingCounts = <String, int>{'amount': 1};
         builder.element('unit', attributes: {'type': u.xmlType}, nest: () {
           builder.element('amount', attributes: {
             'currency': u.currencyCode,
             'amount': u.amountRaw.toString(),
           });
           if (u.forexCurrencyCode != null && u.forexAmountRaw != null) {
+            unitSiblingCounts['forex'] = 1;
             builder.element('forex', attributes: {
               'currency': u.forexCurrencyCode!,
               'amount': u.forexAmountRaw!.toString(),
             });
           }
           if (u.exchangeRate != null) {
+            unitSiblingCounts['exchangeRate'] = 1;
             _XmlCodecHelpers._elText(builder, 'exchangeRate', u.exchangeRate.toString());
           }
+          _writePreservedChildren(
+            builder,
+            u.preservedChildrenXml,
+            parentPath: unitPath,
+            parentSiblingCounts: unitSiblingCounts,
+            refTargetPaths: refTargetPaths,
+            emittedAnchorPaths: emittedAnchorPaths,
+            anchorElements: anchorElements,
+          );
         });
       }
     });
@@ -661,6 +1008,9 @@ class _XmlEncoder {
     Map<String, List<String>> accTxPath,
     Map<String, List<String>> portTxPath,
     Map<String, List<String>> emittedCrossEntryPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
   ) {
     final key = _crossEntryKey(cross);
     final cls = switch (cross.type) {
@@ -678,15 +1028,20 @@ class _XmlEncoder {
     }
 
     emittedCrossEntryPath[key] = curPath;
+    final crossSiblingCounts = <String, int>{};
+    void countCrossTag(String t) => crossSiblingCounts[t] = (crossSiblingCounts[t] ?? 0) + 1;
+
     builder.element('crossEntry', attributes: {'class': cls}, nest: () {
       if (cross.type == CrossEntryType.buySell) {
         if (cross.portfolioUuid != null && portPath.containsKey(cross.portfolioUuid)) {
+          countCrossTag('portfolio');
           builder.element('portfolio', attributes: {
             'reference': _XmlCodecHelpers._relPath([...curPath, 'portfolio'], portPath[cross.portfolioUuid!]!),
           });
         }
         if (cross.portfolioTransactionUuid != null &&
             portTxPath.containsKey(cross.portfolioTransactionUuid)) {
+          countCrossTag('portfolioTransaction');
           builder.element('portfolioTransaction', attributes: {
             'reference': _XmlCodecHelpers._relPath(
               [...curPath, 'portfolioTransaction'],
@@ -695,12 +1050,14 @@ class _XmlEncoder {
           });
         }
         if (cross.accountUuid != null && accPath.containsKey(cross.accountUuid)) {
+          countCrossTag('account');
           builder.element('account', attributes: {
             'reference': _XmlCodecHelpers._relPath([...curPath, 'account'], accPath[cross.accountUuid!]!),
           });
         }
         if (cross.accountTransactionUuid != null &&
             accTxPath.containsKey(cross.accountTransactionUuid)) {
+          countCrossTag('accountTransaction');
           builder.element('accountTransaction', attributes: {
             'reference': _XmlCodecHelpers._relPath(
               [...curPath, 'accountTransaction'],
@@ -710,22 +1067,26 @@ class _XmlEncoder {
         }
       } else if (cross.type == CrossEntryType.accountTransfer) {
         if (cross.accountFromUuid != null && accPath.containsKey(cross.accountFromUuid)) {
+          countCrossTag('accountFrom');
           builder.element('accountFrom', attributes: {
             'reference': _XmlCodecHelpers._relPath([...curPath, 'accountFrom'], accPath[cross.accountFromUuid!]!),
           });
         }
         if (cross.accountFromTxUuid != null && accTxPath.containsKey(cross.accountFromTxUuid)) {
+          countCrossTag('transactionFrom');
           builder.element('transactionFrom', attributes: {
             'reference':
                 _XmlCodecHelpers._relPath([...curPath, 'transactionFrom'], accTxPath[cross.accountFromTxUuid!]!),
           });
         }
         if (cross.accountToUuid != null && accPath.containsKey(cross.accountToUuid)) {
+          countCrossTag('accountTo');
           builder.element('accountTo', attributes: {
             'reference': _XmlCodecHelpers._relPath([...curPath, 'accountTo'], accPath[cross.accountToUuid!]!),
           });
         }
         if (cross.accountToTxUuid != null && accTxPath.containsKey(cross.accountToTxUuid)) {
+          countCrossTag('transactionTo');
           builder.element('transactionTo', attributes: {
             'reference':
                 _XmlCodecHelpers._relPath([...curPath, 'transactionTo'], accTxPath[cross.accountToTxUuid!]!),
@@ -733,6 +1094,7 @@ class _XmlEncoder {
         }
       } else if (cross.type == CrossEntryType.portfolioTransfer) {
         if (cross.portfolioFromUuid != null && portPath.containsKey(cross.portfolioFromUuid)) {
+          countCrossTag('portfolioFrom');
           builder.element('portfolioFrom', attributes: {
             'reference':
                 _XmlCodecHelpers._relPath([...curPath, 'portfolioFrom'], portPath[cross.portfolioFromUuid!]!),
@@ -740,23 +1102,35 @@ class _XmlEncoder {
         }
         if (cross.portfolioFromTxUuid != null &&
             portTxPath.containsKey(cross.portfolioFromTxUuid)) {
+          countCrossTag('transactionFrom');
           builder.element('transactionFrom', attributes: {
             'reference':
                 _XmlCodecHelpers._relPath([...curPath, 'transactionFrom'], portTxPath[cross.portfolioFromTxUuid!]!),
           });
         }
         if (cross.portfolioToUuid != null && portPath.containsKey(cross.portfolioToUuid)) {
+          countCrossTag('portfolioTo');
           builder.element('portfolioTo', attributes: {
             'reference': _XmlCodecHelpers._relPath([...curPath, 'portfolioTo'], portPath[cross.portfolioToUuid!]!),
           });
         }
         if (cross.portfolioToTxUuid != null && portTxPath.containsKey(cross.portfolioToTxUuid)) {
+          countCrossTag('transactionTo');
           builder.element('transactionTo', attributes: {
             'reference':
                 _XmlCodecHelpers._relPath([...curPath, 'transactionTo'], portTxPath[cross.portfolioToTxUuid!]!),
           });
         }
       }
+      _writePreservedChildren(
+        builder,
+        cross.preservedChildrenXml,
+        parentPath: curPath,
+        parentSiblingCounts: crossSiblingCounts,
+        refTargetPaths: refTargetPaths,
+        emittedAnchorPaths: emittedAnchorPaths,
+        anchorElements: anchorElements,
+      );
     });
   }
 
@@ -774,18 +1148,29 @@ class _XmlEncoder {
     List<String>? parentPath,
     Map<String, List<String>> secPath,
     Map<String, List<String>> accPath,
+    Map<String, List<String>> refTargetPaths,
+    Map<String, List<String>> emittedAnchorPaths,
+    Map<String, XmlElement> anchorElements,
   ) {
+    final clsSiblingCounts = <String, int>{};
+    void countClsTag(String t) => clsSiblingCounts[t] = (clsSiblingCounts[t] ?? 0) + 1;
+
     builder.element(tagName, nest: () {
+      countClsTag('id');
       _XmlCodecHelpers._elText(builder, 'id', cls.id);
+      countClsTag('name');
       _XmlCodecHelpers._elText(builder, 'name', cls.name);
       if (cls.colorHex != null && cls.colorHex!.isNotEmpty) {
+        countClsTag('color');
         _XmlCodecHelpers._elText(builder, 'color', cls.colorHex!);
       }
       if (parentPath != null) {
+        countClsTag('parent');
         builder.element('parent', attributes: {
           'reference': _XmlCodecHelpers._relPath([...curPath, 'parent'], parentPath),
         });
       }
+      countClsTag('children');
       builder.element('children', nest: () {
         for (int i = 0; i < cls.children.length; i++) {
           final cPath = [...curPath, 'children', _XmlCodecHelpers._xpathSeg('classification', i)];
@@ -797,17 +1182,27 @@ class _XmlEncoder {
             curPath,
             secPath,
             accPath,
+            refTargetPaths,
+            emittedAnchorPaths,
+            anchorElements,
           );
         }
       });
+      countClsTag('assignments');
       builder.element('assignments', nest: () {
+        int emittedIdx = 0;
         for (int i = 0; i < cls.assignments.length; i++) {
           final a = cls.assignments[i];
           final target = a.vehicleType == InvestmentVehicleType.account
               ? accPath[a.vehicleUuid]
               : secPath[a.vehicleUuid];
           if (target == null) continue;
-          final aPath = [...curPath, 'assignments', _XmlCodecHelpers._xpathSeg('assignment', i)];
+          final aPath = [...curPath, 'assignments', _XmlCodecHelpers._xpathSeg('assignment', emittedIdx++)];
+          final assignSiblingCounts = <String, int>{
+            'investmentVehicle': 1,
+            'weight': 1,
+            'rank': 1,
+          };
           builder.element('assignment', nest: () {
             builder.element('investmentVehicle', attributes: {
               'class': a.vehicleType == InvestmentVehicleType.account ? 'account' : 'security',
@@ -815,12 +1210,35 @@ class _XmlEncoder {
             });
             _XmlCodecHelpers._elText(builder, 'weight', a.weight.toString());
             _XmlCodecHelpers._elText(builder, 'rank', a.rank.toString());
+            _writePreservedChildren(
+              builder,
+              a.preservedChildrenXml,
+              parentPath: aPath,
+              parentSiblingCounts: assignSiblingCounts,
+              refTargetPaths: refTargetPaths,
+              emittedAnchorPaths: emittedAnchorPaths,
+              anchorElements: anchorElements,
+            );
           });
         }
       });
+      countClsTag('weight');
       _XmlCodecHelpers._elText(builder, 'weight', cls.weight.toString());
+      countClsTag('rank');
       _XmlCodecHelpers._elText(builder, 'rank', cls.rank.toString());
-      if (cls.note != null && cls.note!.isNotEmpty) _XmlCodecHelpers._elText(builder, 'note', cls.note!);
+      if (cls.note != null && cls.note!.isNotEmpty) {
+        countClsTag('note');
+        _XmlCodecHelpers._elText(builder, 'note', cls.note!);
+      }
+      _writePreservedChildren(
+        builder,
+        cls.preservedChildrenXml,
+        parentPath: curPath,
+        parentSiblingCounts: clsSiblingCounts,
+        refTargetPaths: refTargetPaths,
+        emittedAnchorPaths: emittedAnchorPaths,
+        anchorElements: anchorElements,
+      );
     });
   }
 

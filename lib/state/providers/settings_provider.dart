@@ -11,6 +11,7 @@ class AppSettingsState {
   final bool discreetOnLaunch;
   final bool shakeToToggleDiscreet;
   final bool autoSyncDriveOnLaunch;
+  final bool persistQuotesToFile;
   final bool widgetDiscreetMode;
   final bool biometricLockEnabled;
   final bool biometricStrictOnly;
@@ -25,6 +26,7 @@ class AppSettingsState {
     this.discreetOnLaunch = false,
     this.shakeToToggleDiscreet = true,
     this.autoSyncDriveOnLaunch = true,
+    this.persistQuotesToFile = false,
     this.widgetDiscreetMode = false,
     this.biometricLockEnabled = false,
     this.biometricStrictOnly = false,
@@ -41,6 +43,7 @@ class AppSettingsState {
     bool? discreetOnLaunch,
     bool? shakeToToggleDiscreet,
     bool? autoSyncDriveOnLaunch,
+    bool? persistQuotesToFile,
     bool? widgetDiscreetMode,
     bool? biometricLockEnabled,
     bool? biometricStrictOnly,
@@ -55,6 +58,7 @@ class AppSettingsState {
       discreetOnLaunch: discreetOnLaunch ?? this.discreetOnLaunch,
       shakeToToggleDiscreet: shakeToToggleDiscreet ?? this.shakeToToggleDiscreet,
       autoSyncDriveOnLaunch: autoSyncDriveOnLaunch ?? this.autoSyncDriveOnLaunch,
+      persistQuotesToFile: persistQuotesToFile ?? this.persistQuotesToFile,
       widgetDiscreetMode: widgetDiscreetMode ?? this.widgetDiscreetMode,
       biometricLockEnabled: biometricLockEnabled ?? this.biometricLockEnabled,
       biometricStrictOnly: biometricStrictOnly ?? this.biometricStrictOnly,
@@ -80,6 +84,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     final discreet = discreetOnLaunch ? true : (prefs.getBool('app_discreet_mode') ?? false);
     final shakeDiscreet = prefs.getBool('app_shake_discreet') ?? true;
     final autoSyncDrive = prefs.getBool('app_auto_sync_drive') ?? true;
+    final persistQuotes = prefs.getBool('app_persist_quotes_to_file') ?? false;
     final widgetDiscreet = prefs.getBool('app_widget_discreet') ?? false;
     final biometricLock = prefs.getBool('app_biometric_lock') ?? false;
     final biometricStrict = prefs.getBool('app_biometric_strict') ?? false;
@@ -100,6 +105,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
       discreetOnLaunch: discreetOnLaunch,
       shakeToToggleDiscreet: shakeDiscreet,
       autoSyncDriveOnLaunch: autoSyncDrive,
+      persistQuotesToFile: persistQuotes,
       widgetDiscreetMode: widgetDiscreet,
       biometricLockEnabled: biometricLock,
       biometricStrictOnly: biometricStrict,
@@ -158,6 +164,12 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     state = state.copyWith(autoSyncDriveOnLaunch: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('app_auto_sync_drive', enabled);
+  }
+
+  Future<void> setPersistQuotesToFile(bool enabled) async {
+    state = state.copyWith(persistQuotesToFile: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('app_persist_quotes_to_file', enabled);
   }
 
   Future<void> setWidgetDiscreetMode(bool enabled) async {

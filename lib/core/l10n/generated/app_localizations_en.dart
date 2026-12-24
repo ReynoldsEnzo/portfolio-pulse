@@ -2140,4 +2140,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String setFormatConvertErrorSnack(String error) {
     return 'Format conversion failed: $error';
   }
+
+  @override
+  String get setPersistQuotesTitle => 'Write fetched quotes to portfolio file';
+
+  @override
+  String get setPersistQuotesSubtitle =>
+      'Off by default (stored in local cache only) to avoid sync conflicts with Portfolio Performance Desktop';
 }

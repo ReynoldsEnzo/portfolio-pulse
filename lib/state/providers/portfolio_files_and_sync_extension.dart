@@ -186,8 +186,26 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
     _s = _s.copyWith(isUpdatingQuotes: true);
     try {
       final summary = await _quotes.updateAllQuotes(client);
+      if (summary.updatedFxPairs > 0) {
+        await _storage.saveFxRatesCache(client);
+      }
+      if (summary.updatedSecurities > 0) {
+        await _storage.saveQuotesCache(
+          client,
+          securityUuids: summary.updatedSecurityUuids,
+        );
+      }
       if (summary.updatedSecurities > 0 || summary.updatedFxPairs > 0) {
-        await _persistMutation();
+        final persistToFile = await _shouldPersistQuotesToFile();
+        if (persistToFile && summary.updatedSecurities > 0) {
+          await _persistMutation(includeCachedQuotes: true);
+        } else {
+          _s = _s.copyWith(revision: _s.revision + 1);
+          final active = _s.activeEntry;
+          if (active != null) {
+            unawaited(_syncHomeWidget(client, active));
+          }
+        }
       }
       _s = _s.copyWith(isUpdatingQuotes: false);
       return summary;
@@ -216,6 +234,7 @@ extension PortfolioFilesAndSyncExtension on PortfolioController {
         final pwd = _activePassword;
         final decoded = await decodePortfolioInIsolate(dlBytes, password: pwd);
         await _storage.hydrateFxRatesCache(decoded.client);
+        await _storage.hydrateQuotesCache(decoded.client);
         // Atomically replace via serialized write queue + backup + update detected format
         final updated = await _storage.replaceFileBytesAtomic(
           entry,

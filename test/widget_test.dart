@@ -241,7 +241,13 @@ void main() {
     await tester.pumpWidget(wrapLocale(const Locale('en'), const SettingsAndSyncScreen()));
     await tester.pump();
     expect(find.text('Settings'), findsOneWidget);
-    expect(find.text('Check for Updates'), findsOneWidget);
+    expect(
+      find.text('Check for Updates'),
+      SettingsAndSyncScreen.isFossBuild ? findsNothing : findsOneWidget,
+    );
+    if (SettingsAndSyncScreen.isFossBuild) {
+      expect(find.text('Google Drive Sync'), findsNothing);
+    }
     expect(find.text('Encrypt AES-256 + Protobuf'), findsOneWidget);
     expect(find.text('Paramètres'), findsNothing);
     expect(find.text('Chiffrer AES-256 + Protobuf'), findsNothing);
@@ -257,7 +263,13 @@ void main() {
     await tester.pumpWidget(wrapLocale(const Locale('de'), const SettingsAndSyncScreen()));
     await tester.pump();
     expect(find.text('Einstellungen'), findsOneWidget);
-    expect(find.text('Nach Updates suchen'), findsOneWidget);
+    expect(
+      find.text('Nach Updates suchen'),
+      SettingsAndSyncScreen.isFossBuild ? findsNothing : findsOneWidget,
+    );
+    if (SettingsAndSyncScreen.isFossBuild) {
+      expect(find.text('Google Drive Sync'), findsNothing);
+    }
     expect(find.text('AES-256 + Protobuf verschlüsseln'), findsOneWidget);
 
     // Restore default international English fallback

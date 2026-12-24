@@ -23,7 +23,10 @@ part 'widgets/settings_dialogs.dart';
 part 'widgets/settings_sync_actions.dart';
 
 class SettingsAndSyncScreen extends ConsumerStatefulWidget {
-  static const bool isFossBuild = bool.fromEnvironment('FOSS_BUILD', defaultValue: false);
+  static const bool isFossBuild = bool.fromEnvironment(
+    'FOSS_BUILD',
+    defaultValue: !kGoogleDriveSupportedBuild,
+  );
 
   const SettingsAndSyncScreen({super.key});
 
@@ -339,7 +342,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           const SizedBox(height: 20),
 
           // 2. Google Drive Sync Card (hidden in FOSS / F-Droid builds)
-          if (!SettingsAndSyncScreen.isFossBuild) ...[
+          if (!SettingsAndSyncScreen.isFossBuild && kGoogleDriveSupportedBuild) ...[
           Text(l10n.syncGoogleDrive, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
@@ -730,6 +733,14 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           overrideDiscreet: v,
                         );
                   },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.setPersistQuotesTitle),
+                  subtitle: Text(l10n.setPersistQuotesSubtitle),
+                  value: settings.persistQuotesToFile,
+                  onChanged: (v) =>
+                      ref.read(appSettingsProvider.notifier).setPersistQuotesToFile(v),
                 ),
                 const Divider(),
                 const SizedBox(height: 8),

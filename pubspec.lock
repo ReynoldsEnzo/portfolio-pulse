@@ -286,7 +286,7 @@ packages:
     source: hosted
     version: "0.3.3+1"
   google_sign_in:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: google_sign_in
       sha256: d0a2c3bcb06e607bb11e4daca48bd4b6120f0bbc4015ccebbe757d24ea60ed2a
@@ -326,7 +326,7 @@ packages:
     source: hosted
     version: "0.12.4+4"
   googleapis:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: googleapis
       sha256: "864f222aed3f2ff00b816c675edf00a39e2aaf373d728d8abec30b37bee1a81c"
@@ -621,6 +621,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.0.0"
+  portfolio_pulse_drive_sync:
+    dependency: "direct main"
+    description:
+      path: "packages/portfolio_pulse_drive_sync"
+      relative: true
+    source: path
+    version: "1.0.0"
   posix:
     dependency: transitive
     description:

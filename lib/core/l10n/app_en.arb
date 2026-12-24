@@ -607,5 +607,7 @@
   "setCrossFormatWarningTitle": "XML ↔ Protobuf Conversion",
   "setCrossFormatWarningBody": "Converting between XML and Protobuf cannot preserve format-specific Portfolio Performance Desktop data ({fields}). A local backup (.bak) of the original file will be created automatically.\n\nTo keep all desktop metadata losslessly, encrypt using the same format family.",
   "setCrossFormatConvertAnywayButton": "Convert Anyway",
-  "setFormatConvertErrorSnack": "Format conversion failed: {error}"
+  "setFormatConvertErrorSnack": "Format conversion failed: {error}",
+  "setPersistQuotesTitle": "Write fetched quotes to portfolio file",
+  "setPersistQuotesSubtitle": "Off by default (stored in local cache only) to avoid sync conflicts with Portfolio Performance Desktop"
 }

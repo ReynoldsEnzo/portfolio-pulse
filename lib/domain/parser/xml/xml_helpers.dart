@@ -5,6 +5,13 @@ class _XmlCodecHelpers {
   static const String _internalAnchorAttr = '_pp_xstream_anchor';
   static final RegExp _numericIdRegex = RegExp(r'^\d+$');
 
+  /// Preserves exact text content (e.g. multiple spaces in bookmark labels or notes)
+  /// on leaf text elements while still pretty-printing structural container elements.
+  static bool _preserveLeafWhitespace(XmlNode node) =>
+      node is XmlElement &&
+      node.childElements.isEmpty &&
+      node.children.any((c) => c is XmlText);
+
   /// Registers any elements marked with [_internalAnchorAttr] in [rawXml] so
   /// forward references between preserved fragments can be materialized safely
   /// on first use and turned into valid backward XPath references thereafter.

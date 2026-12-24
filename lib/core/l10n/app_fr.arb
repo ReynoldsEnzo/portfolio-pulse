@@ -1524,5 +1524,7 @@
         "type": "String"
       }
     }
-  }
+  },
+  "setPersistQuotesTitle": "Écrire les cours téléchargés dans le fichier",
+  "setPersistQuotesSubtitle": "Désactivé par défaut (cache local uniquement) pour éviter les conflits avec Portfolio Performance PC"
 }

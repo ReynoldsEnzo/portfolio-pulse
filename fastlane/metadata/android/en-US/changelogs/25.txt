@@ -1,0 +1,5 @@
+• Lossless XML round-trip across all entities & strict XStream ref checks (no silent tx loss).
+• Queued SAF writes re-read fresh registry metadata to prevent false conflicts on rapid edits.
+• Quote hygiene: desktop feeds untouched, exchange-TZ bars, GBp/GBX normalization & sidecar cache.
+• Fixed GitHub Release workflow secrets & fail-closed Android release signing (no debug fallback).
+• Truly Google-free FOSS build via swappable Drive stub package + Gradle Play Services guard.

@@ -607,5 +607,7 @@
   "setCrossFormatWarningTitle": "XML ↔ Protobuf Konvertierung",
   "setCrossFormatWarningBody": "Beim Wechsel zwischen XML und Protobuf können formatspezifische Portfolio Performance Desktop-Daten ({fields}) nicht übernommen werden. Eine lokale Sicherung (.bak) der Originaldatei wird automatisch erstellt.\n\nUm alle Desktop-Metadaten verlustfrei zu behalten, wähle die Verschlüsselung im selben Format.",
   "setCrossFormatConvertAnywayButton": "Trotzdem konvertieren",
-  "setFormatConvertErrorSnack": "Formatkonvertierung fehlgeschlagen: {error}"
+  "setFormatConvertErrorSnack": "Formatkonvertierung fehlgeschlagen: {error}",
+  "setPersistQuotesTitle": "Abgerufene Kurse in Portfoliodatei schreiben",
+  "setPersistQuotesSubtitle": "Standardmäßig aus (nur lokaler Cache), um Sync-Konflikte mit Portfolio Performance Desktop zu vermeiden"
 }

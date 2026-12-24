@@ -37,10 +37,9 @@ class _XmlDecoder {
     final portfolioTxElementToUuid = <XmlElement, String>{};
     final elementToRefToken = <XmlElement, String>{root: 'client'};
 
-    // Hold raw preserved child XmlElements on securities & events until ALL known
+    // Hold raw preserved child XmlElements on all entities until ALL known
     // sections are mapped, so cross-section references resolve cleanly.
-    final pendingSecPreserved = <(Security, List<XmlElement>)>[];
-    final pendingEventPreserved = <(SecurityEvent, List<XmlElement>)>[];
+    final pendingPreserved = <(List<String>, List<XmlElement>)>[];
 
     // 1. Parse Securities (resolving references on <security>, <latest>, and <events>)
     final securitiesEl = root.getElement('securities');
@@ -48,12 +47,16 @@ class _XmlDecoder {
       elementToRefToken[securitiesEl] = 'section:securities';
       for (final rawSecEl in securitiesEl.childElements.where((e) => e.name.local == 'security')) {
         final secEl = _resolveXStreamRef(rawSecEl, idMap);
-        if (secEl == null) continue;
+        if (secEl == null) {
+          throw FormatException(
+            'Unresolved XStream <security> reference '
+            '"${rawSecEl.getAttribute('reference')}" in <securities>.',
+          );
+        }
         final sec = _parseSecurity(
           secEl,
           idMap,
-          pendingSecPreserved,
-          pendingEventPreserved,
+          pendingPreserved,
           elementToRefToken,
         );
         client.securities.add(sec);
@@ -67,6 +70,7 @@ class _XmlDecoder {
     // 2. Parse Watchlists
     final watchlistsEl = root.getElement('watchlists');
     if (watchlistsEl != null) {
+      const knownWatchlistChildren = {'name', 'securities'};
       elementToRefToken[watchlistsEl] = 'section:watchlists';
       for (final rawWlEl in watchlistsEl.childElements.where((e) => e.name.local == 'watchlist')) {
         final wlEl = _resolveXStreamRef(rawWlEl, idMap);
@@ -82,7 +86,14 @@ class _XmlDecoder {
           }
         }
         final wlIndex = client.watchlists.length;
-        client.watchlists.add(Watchlist(name: name, securityUuids: secUuids));
+        final wl = Watchlist(name: name, securityUuids: secUuids);
+        _collectUnknownChildren(
+          wlEl,
+          knownWatchlistChildren,
+          wl.preservedChildrenXml,
+          pendingPreserved,
+        );
+        client.watchlists.add(wl);
         elementToRefToken[wlEl] = 'watchlist:$wlIndex';
         elementToRefToken[rawWlEl] = 'watchlist:$wlIndex';
       }
@@ -96,10 +107,24 @@ class _XmlDecoder {
     final accountsEl = root.getElement('accounts');
     final rawAccountTxs = <(XmlElement, AccountTransaction)>[];
     if (accountsEl != null) {
+      const knownAccountChildren = {
+        'uuid',
+        'name',
+        'currencyCode',
+        'isRetired',
+        'note',
+        'transactions',
+        'updatedAt',
+      };
       elementToRefToken[accountsEl] = 'section:accounts';
       for (final rawAccEl in accountsEl.childElements.where((e) => e.name.local == 'account')) {
         final accEl = _resolveXStreamRef(rawAccEl, idMap);
-        if (accEl == null) continue;
+        if (accEl == null) {
+          throw FormatException(
+            'Unresolved XStream <account> reference '
+            '"${rawAccEl.getAttribute('reference')}" in <accounts>.',
+          );
+        }
         final acc = Account(
           uuid: _XmlCodecHelpers._childText(accEl, 'uuid'),
           name: _XmlCodecHelpers._childText(accEl, 'name') ?? 'Account',
@@ -107,6 +132,12 @@ class _XmlDecoder {
           isRetired: _XmlCodecHelpers._childText(accEl, 'isRetired') == 'true',
           note: _XmlCodecHelpers._childText(accEl, 'note'),
           updatedAt: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(accEl, 'updatedAt')),
+        );
+        _collectUnknownChildren(
+          accEl,
+          knownAccountChildren,
+          acc.preservedChildrenXml,
+          pendingPreserved,
         );
         client.accounts.add(acc);
         accountElementToUuid[accEl] = acc.uuid;
@@ -120,9 +151,19 @@ class _XmlDecoder {
           for (final rawTxEl
               in txsEl.childElements.where((e) => e.name.local == 'account-transaction')) {
             final txEl = _resolveXStreamRef(rawTxEl, idMap);
-            if (txEl == null) continue;
-            final tx =
-                _parseAccountTransactionBase(txEl, baseCurrency, securityElementToUuid, idMap);
+            if (txEl == null) {
+              throw FormatException(
+                'Unresolved XStream <account-transaction> reference '
+                '"${rawTxEl.getAttribute('reference')}" in account "${acc.name}" (${acc.uuid}).',
+              );
+            }
+            final tx = _parseAccountTransactionBase(
+              txEl,
+              baseCurrency,
+              securityElementToUuid,
+              idMap,
+              pendingPreserved,
+            );
             acc.transactions.add(tx);
             accountTxElementToUuid[txEl] = tx.uuid;
             accountTxElementToUuid[rawTxEl] = tx.uuid;
@@ -137,11 +178,25 @@ class _XmlDecoder {
     final portfoliosEl = root.getElement('portfolios');
     final rawPortfolioTxs = <(XmlElement, PortfolioTransaction)>[];
     if (portfoliosEl != null) {
+      const knownPortfolioChildren = {
+        'uuid',
+        'name',
+        'referenceAccount',
+        'isRetired',
+        'note',
+        'transactions',
+        'updatedAt',
+      };
       elementToRefToken[portfoliosEl] = 'section:portfolios';
       for (final rawPortEl
           in portfoliosEl.childElements.where((e) => e.name.local == 'portfolio')) {
         final portEl = _resolveXStreamRef(rawPortEl, idMap);
-        if (portEl == null) continue;
+        if (portEl == null) {
+          throw FormatException(
+            'Unresolved XStream <portfolio> reference '
+            '"${rawPortEl.getAttribute('reference')}" in <portfolios>.',
+          );
+        }
 
         String? refAccountUuid;
         final refAccEl = portEl.getElement('referenceAccount');
@@ -157,6 +212,12 @@ class _XmlDecoder {
           note: _XmlCodecHelpers._childText(portEl, 'note'),
           updatedAt: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(portEl, 'updatedAt')),
         );
+        _collectUnknownChildren(
+          portEl,
+          knownPortfolioChildren,
+          port.preservedChildrenXml,
+          pendingPreserved,
+        );
         client.portfolios.add(port);
         portfolioElementToUuid[portEl] = port.uuid;
         portfolioElementToUuid[rawPortEl] = port.uuid;
@@ -169,17 +230,26 @@ class _XmlDecoder {
           for (final rawTxEl
               in txsEl.childElements.where((e) => e.name.local == 'portfolio-transaction')) {
             final txEl = _resolveXStreamRef(rawTxEl, idMap);
-            if (txEl == null) continue;
-            final tx =
-                _parsePortfolioTransactionBase(txEl, baseCurrency, securityElementToUuid, idMap);
-            if (tx != null) {
-              port.transactions.add(tx);
-              portfolioTxElementToUuid[txEl] = tx.uuid;
-              portfolioTxElementToUuid[rawTxEl] = tx.uuid;
-              elementToRefToken[txEl] = 'portfolio-transaction:${tx.uuid}';
-              elementToRefToken[rawTxEl] = 'portfolio-transaction:${tx.uuid}';
-              rawPortfolioTxs.add((txEl, tx));
+            if (txEl == null) {
+              throw FormatException(
+                'Unresolved XStream <portfolio-transaction> reference '
+                '"${rawTxEl.getAttribute('reference')}" in portfolio "${port.name}" (${port.uuid}).',
+              );
             }
+            final tx = _parsePortfolioTransactionBase(
+              txEl,
+              baseCurrency,
+              securityElementToUuid,
+              idMap,
+              pendingPreserved,
+              portfolioName: port.name,
+            );
+            port.transactions.add(tx);
+            portfolioTxElementToUuid[txEl] = tx.uuid;
+            portfolioTxElementToUuid[rawTxEl] = tx.uuid;
+            elementToRefToken[txEl] = 'portfolio-transaction:${tx.uuid}';
+            elementToRefToken[rawTxEl] = 'portfolio-transaction:${tx.uuid}';
+            rawPortfolioTxs.add((txEl, tx));
           }
         }
       }
@@ -196,6 +266,7 @@ class _XmlDecoder {
           accountTxElementToUuid,
           portfolioTxElementToUuid,
           idMap,
+          pendingPreserved,
         );
       }
     }
@@ -209,6 +280,7 @@ class _XmlDecoder {
           accountTxElementToUuid,
           portfolioTxElementToUuid,
           idMap,
+          pendingPreserved,
         );
       }
     }
@@ -216,6 +288,20 @@ class _XmlDecoder {
     // 5. Parse Investment Plans
     final plansEl = root.getElement('plans');
     if (plansEl != null) {
+      const knownPlanChildren = {
+        'name',
+        'note',
+        'security',
+        'portfolio',
+        'account',
+        'autoGenerate',
+        'date',
+        'interval',
+        'amount',
+        'fees',
+        'taxes',
+        'transactions',
+      };
       elementToRefToken[plansEl] = 'section:plans';
       for (final rawPlanEl in plansEl.childElements.where((e) => e.name.local == 'plan')) {
         final planEl = _resolveXStreamRef(rawPlanEl, idMap);
@@ -252,22 +338,27 @@ class _XmlDecoder {
         }
 
         final planIndex = client.plans.length;
-        client.plans.add(
-          InvestmentPlan(
-            name: _XmlCodecHelpers._childText(planEl, 'name') ?? 'Plan',
-            note: _XmlCodecHelpers._childText(planEl, 'note'),
-            securityUuid: secUuid,
-            portfolioUuid: portUuid,
-            accountUuid: accUuid,
-            autoGenerate: _XmlCodecHelpers._childText(planEl, 'autoGenerate') == 'true',
-            startDate: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(planEl, 'date')) ?? DateTime.now(),
-            intervalMonths: int.tryParse(_XmlCodecHelpers._childText(planEl, 'interval') ?? '') ?? 1,
-            amountRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'amount') ?? '') ?? 0,
-            feesRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'fees') ?? '') ?? 0,
-            taxesRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'taxes') ?? '') ?? 0,
-            transactionUuids: txUuids,
-          ),
+        final plan = InvestmentPlan(
+          name: _XmlCodecHelpers._childText(planEl, 'name') ?? 'Plan',
+          note: _XmlCodecHelpers._childText(planEl, 'note'),
+          securityUuid: secUuid,
+          portfolioUuid: portUuid,
+          accountUuid: accUuid,
+          autoGenerate: _XmlCodecHelpers._childText(planEl, 'autoGenerate') == 'true',
+          startDate: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(planEl, 'date')) ?? DateTime.now(),
+          intervalMonths: int.tryParse(_XmlCodecHelpers._childText(planEl, 'interval') ?? '') ?? 1,
+          amountRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'amount') ?? '') ?? 0,
+          feesRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'fees') ?? '') ?? 0,
+          taxesRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'taxes') ?? '') ?? 0,
+          transactionUuids: txUuids,
         );
+        _collectUnknownChildren(
+          planEl,
+          knownPlanChildren,
+          plan.preservedChildrenXml,
+          pendingPreserved,
+        );
+        client.plans.add(plan);
         elementToRefToken[planEl] = 'plan:$planIndex';
         elementToRefToken[rawPlanEl] = 'plan:$planIndex';
       }
@@ -276,6 +367,7 @@ class _XmlDecoder {
     // 6. Parse Taxonomies
     final taxonomiesEl = root.getElement('taxonomies');
     if (taxonomiesEl != null) {
+      const knownTaxonomyChildren = {'id', 'name', 'source', 'dimensions', 'root'};
       elementToRefToken[taxonomiesEl] = 'section:taxonomies';
       for (final rawTaxEl in taxonomiesEl.childElements.where((e) => e.name.local == 'taxonomy')) {
         final taxEl = _resolveXStreamRef(rawTaxEl, idMap);
@@ -298,6 +390,7 @@ class _XmlDecoder {
           idMap,
           elementToRefToken,
           taxId,
+          pendingPreserved,
         );
         final taxonomy = Taxonomy(
           id: taxId,
@@ -305,6 +398,12 @@ class _XmlDecoder {
           source: _XmlCodecHelpers._childText(taxEl, 'source'),
           dimensions: dims,
           root: parsedRoot,
+        );
+        _collectUnknownChildren(
+          taxEl,
+          knownTaxonomyChildren,
+          taxonomy.preservedChildrenXml,
+          pendingPreserved,
         );
         client.taxonomies.add(taxonomy);
         elementToRefToken[taxEl] = 'taxonomy:${taxonomy.id}';
@@ -348,7 +447,7 @@ class _XmlDecoder {
     }
 
     // 9. Preserve unknown/desktop sections (<dashboards>, <settings>, etc.) and
-    // security/event unknown children with ALL XStream references (both ID_REFERENCES
+    // entity unknown children with ALL XStream references (both ID_REFERENCES
     // `reference="42"` and relative/absolute XPath references) resolved into stable
     // symbolic tokens so re-encoding never produces dangling references or stale IDs.
     const knownSections = {
@@ -379,12 +478,7 @@ class _XmlDecoder {
     for (final el in preservedRootElements) {
       collectPreserved(el);
     }
-    for (final (_, list) in pendingSecPreserved) {
-      for (final el in list) {
-        collectPreserved(el);
-      }
-    }
-    for (final (_, list) in pendingEventPreserved) {
+    for (final (_, list) in pendingPreserved) {
       for (final el in list) {
         collectPreserved(el);
       }
@@ -417,8 +511,8 @@ class _XmlDecoder {
         client.preservedSections[el.name.local] = serialized;
       }
     }
-    for (final (sec, list) in pendingSecPreserved) {
-      for (final el in list) {
+    for (final (targetList, elements) in pendingPreserved) {
+      for (final el in elements) {
         final serialized = _serializePreservedElement(
           el,
           idMap: idMap,
@@ -427,26 +521,27 @@ class _XmlDecoder {
           anchorMap: anchorMap,
         );
         if (serialized != null) {
-          sec.preservedChildrenXml.add(serialized);
-        }
-      }
-    }
-    for (final (ev, list) in pendingEventPreserved) {
-      for (final el in list) {
-        final serialized = _serializePreservedElement(
-          el,
-          idMap: idMap,
-          isIdRefMode: isIdRefMode,
-          elementToRefToken: elementToRefToken,
-          anchorMap: anchorMap,
-        );
-        if (serialized != null) {
-          ev.preservedChildrenXml.add(serialized);
+          targetList.add(serialized);
         }
       }
     }
 
     return client;
+  }
+
+  static void _collectUnknownChildren(
+    XmlElement el,
+    Set<String> knownChildren,
+    List<String> target,
+    List<(List<String>, List<XmlElement>)> pendingPreserved,
+  ) {
+    final unknown = <XmlElement>[
+      for (final child in el.childElements)
+        if (!knownChildren.contains(child.name.local)) child,
+    ];
+    if (unknown.isNotEmpty) {
+      pendingPreserved.add((target, unknown));
+    }
   }
 
   static void _reindexClassificationTokens(
@@ -488,7 +583,10 @@ class _XmlDecoder {
       visited: <XmlElement>{},
     );
     if (!emitted) return null;
-    return builder.buildDocument().rootElement.toXmlString(pretty: true);
+    return builder.buildDocument().rootElement.toXmlString(
+          pretty: true,
+          preserveWhitespace: _XmlCodecHelpers._preserveLeafWhitespace,
+        );
   }
 
   static bool _buildPreservedNode(
@@ -603,8 +701,7 @@ class _XmlDecoder {
   static Security _parseSecurity(
     XmlElement secEl,
     Map<String, XmlElement> idMap,
-    List<(Security, List<XmlElement>)> pendingSecPreserved,
-    List<(SecurityEvent, List<XmlElement>)> pendingEventPreserved,
+    List<(List<String>, List<XmlElement>)> pendingPreserved,
     Map<XmlElement, String> elementToRefToken,
   ) {
     final prices = <SecurityPrice>[];
@@ -627,6 +724,7 @@ class _XmlDecoder {
     final rawLatestEl = secEl.getElement('latest');
     final latestEl = rawLatestEl != null ? _resolveXStreamRef(rawLatestEl, idMap) : null;
     if (latestEl != null) {
+      const knownLatestChildren = {'high', 'low', 'volume'};
       final date = _XmlCodecHelpers._parseDate(latestEl.getAttribute('t'));
       final val = int.tryParse(latestEl.getAttribute('v') ?? '');
       if (date != null && val != null) {
@@ -636,6 +734,12 @@ class _XmlDecoder {
           highRaw: int.tryParse(_XmlCodecHelpers._childText(latestEl, 'high') ?? '') ?? -1,
           lowRaw: int.tryParse(_XmlCodecHelpers._childText(latestEl, 'low') ?? '') ?? -1,
           volume: int.tryParse(_XmlCodecHelpers._childText(latestEl, 'volume') ?? '') ?? -1,
+        );
+        _collectUnknownChildren(
+          latestEl,
+          knownLatestChildren,
+          latest.preservedChildrenXml,
+          pendingPreserved,
         );
       }
     }
@@ -652,10 +756,6 @@ class _XmlDecoder {
         final date = _XmlCodecHelpers._parseDate(_XmlCodecHelpers._childText(evEl, 'date')) ??
             _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(evEl, 'date'));
         if (date == null) continue;
-        final evPreserved = <XmlElement>[
-          for (final c in evEl.childElements)
-            if (!knownEventChildren.contains(c.name.local)) c,
-        ];
         final ev = SecurityEvent(
           type: _XmlCodecHelpers._childText(evEl, 'type') ?? 'NOTE',
           date: date,
@@ -664,9 +764,12 @@ class _XmlDecoder {
           xmlClass: evEl.getAttribute('class') ?? rawEvEl.getAttribute('class'),
         );
         events.add(ev);
-        if (evPreserved.isNotEmpty) {
-          pendingEventPreserved.add((ev, evPreserved));
-        }
+        _collectUnknownChildren(
+          evEl,
+          knownEventChildren,
+          ev.preservedChildrenXml,
+          pendingPreserved,
+        );
       }
     }
 
@@ -689,16 +792,12 @@ class _XmlDecoder {
       'events',
       'updatedAt',
     };
-    final rawPreserved = <XmlElement>[
-      for (final child in secEl.childElements)
-        if (!knownSecChildren.contains(child.name.local)) child,
-    ];
 
     final sec = Security(
       uuid: _XmlCodecHelpers._childText(secEl, 'uuid'),
       onlineId: _XmlCodecHelpers._childText(secEl, 'onlineId'),
       name: _XmlCodecHelpers._childText(secEl, 'name') ?? 'Unnamed Security',
-      currencyCode: _XmlCodecHelpers._childText(secEl, 'currencyCode') ?? 'EUR',
+      currencyCode: _XmlCodecHelpers._childText(secEl, 'currencyCode') ?? '',
       isin: _XmlCodecHelpers._childText(secEl, 'isin'),
       wkn: _XmlCodecHelpers._childText(secEl, 'wkn'),
       tickerSymbol: _XmlCodecHelpers._childText(secEl, 'tickerSymbol'),
@@ -718,9 +817,12 @@ class _XmlDecoder {
     if (rawPricesEl != null) elementToRefToken[rawPricesEl] = 'security-prices:${sec.uuid}';
     if (latestEl != null) elementToRefToken[latestEl] = 'security-latest:${sec.uuid}';
     if (rawLatestEl != null) elementToRefToken[rawLatestEl] = 'security-latest:${sec.uuid}';
-    if (rawPreserved.isNotEmpty) {
-      pendingSecPreserved.add((sec, rawPreserved));
-    }
+    _collectUnknownChildren(
+      secEl,
+      knownSecChildren,
+      sec.preservedChildrenXml,
+      pendingPreserved,
+    );
 
     return sec;
   }
@@ -730,16 +832,39 @@ class _XmlDecoder {
     String defaultCurrency,
     Map<XmlElement, String> securityElementToUuid,
     Map<String, XmlElement> idMap,
+    List<(List<String>, List<XmlElement>)> pendingPreserved,
   ) {
+    const knownAccountTxChildren = {
+      'uuid',
+      'date',
+      'currencyCode',
+      'amount',
+      'security',
+      'crossEntry',
+      'shares',
+      'note',
+      'source',
+      'units',
+      'updatedAt',
+      'type',
+    };
+    final txUuid = _XmlCodecHelpers._childText(txEl, 'uuid');
     String? secUuid;
     final secEl = txEl.getElement('security');
     if (secEl != null) {
       final resolved = _resolveXStreamRef(secEl, idMap);
-      if (resolved != null) secUuid = securityElementToUuid[resolved];
+      secUuid = resolved != null ? securityElementToUuid[resolved] : null;
+      if (secUuid == null) {
+        final refAttr = secEl.getAttribute('reference');
+        throw FormatException(
+          'Account transaction ${txUuid ?? '(missing uuid)'} references an unresolvable <security>'
+          '${refAttr != null ? ' (reference="$refAttr")' : ''}.',
+        );
+      }
     }
 
-    return AccountTransaction(
-      uuid: _XmlCodecHelpers._childText(txEl, 'uuid'),
+    final tx = AccountTransaction(
+      uuid: txUuid,
       date: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(txEl, 'date')) ?? DateTime.now(),
       currencyCode: _XmlCodecHelpers._childText(txEl, 'currencyCode') ?? defaultCurrency,
       amountRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'amount') ?? '') ?? 0,
@@ -748,27 +873,63 @@ class _XmlDecoder {
       securityUuid: secUuid,
       note: _XmlCodecHelpers._childText(txEl, 'note'),
       source: _XmlCodecHelpers._childText(txEl, 'source'),
-      units: _parseUnits(txEl.getElement('units')),
+      units: _parseUnits(txEl.getElement('units'), idMap, pendingPreserved),
       updatedAt: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(txEl, 'updatedAt')),
     );
+    _collectUnknownChildren(
+      txEl,
+      knownAccountTxChildren,
+      tx.preservedChildrenXml,
+      pendingPreserved,
+    );
+    return tx;
   }
 
-  static PortfolioTransaction? _parsePortfolioTransactionBase(
+  static PortfolioTransaction _parsePortfolioTransactionBase(
     XmlElement txEl,
     String defaultCurrency,
     Map<XmlElement, String> securityElementToUuid,
     Map<String, XmlElement> idMap,
-  ) {
-    String? secUuid;
+    List<(List<String>, List<XmlElement>)> pendingPreserved, {
+    String? portfolioName,
+  }) {
+    const knownPortfolioTxChildren = {
+      'uuid',
+      'date',
+      'currencyCode',
+      'amount',
+      'security',
+      'crossEntry',
+      'shares',
+      'note',
+      'source',
+      'units',
+      'updatedAt',
+      'type',
+    };
+    final txUuid = _XmlCodecHelpers._childText(txEl, 'uuid');
     final secEl = txEl.getElement('security');
-    if (secEl != null) {
-      final resolved = _resolveXStreamRef(secEl, idMap);
-      if (resolved != null) secUuid = securityElementToUuid[resolved];
+    if (secEl == null) {
+      throw FormatException(
+        'Portfolio transaction ${txUuid ?? '(missing uuid)'}'
+        '${portfolioName != null ? ' in portfolio "$portfolioName"' : ''}'
+        ' is missing required <security> element.',
+      );
     }
-    if (secUuid == null) return null;
+    final resolved = _resolveXStreamRef(secEl, idMap);
+    final secUuid = resolved != null ? securityElementToUuid[resolved] : null;
+    if (secUuid == null) {
+      final refAttr = secEl.getAttribute('reference');
+      throw FormatException(
+        'Portfolio transaction ${txUuid ?? '(missing uuid)'}'
+        '${portfolioName != null ? ' in portfolio "$portfolioName"' : ''}'
+        ' references an unresolvable <security>'
+        '${refAttr != null ? ' (reference="$refAttr")' : ''}.',
+      );
+    }
 
-    return PortfolioTransaction(
-      uuid: _XmlCodecHelpers._childText(txEl, 'uuid'),
+    final tx = PortfolioTransaction(
+      uuid: txUuid,
       date: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(txEl, 'date')) ?? DateTime.now(),
       currencyCode: _XmlCodecHelpers._childText(txEl, 'currencyCode') ?? defaultCurrency,
       amountRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'amount') ?? '') ?? 0,
@@ -777,15 +938,31 @@ class _XmlDecoder {
       securityUuid: secUuid,
       note: _XmlCodecHelpers._childText(txEl, 'note'),
       source: _XmlCodecHelpers._childText(txEl, 'source'),
-      units: _parseUnits(txEl.getElement('units')),
+      units: _parseUnits(txEl.getElement('units'), idMap, pendingPreserved),
       updatedAt: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(txEl, 'updatedAt')),
     );
+    _collectUnknownChildren(
+      txEl,
+      knownPortfolioTxChildren,
+      tx.preservedChildrenXml,
+      pendingPreserved,
+    );
+    return tx;
   }
 
-  static List<TransactionUnit> _parseUnits(XmlElement? unitsEl) {
+  static List<TransactionUnit> _parseUnits(
+    XmlElement? rawUnitsEl,
+    Map<String, XmlElement> idMap,
+    List<(List<String>, List<XmlElement>)> pendingPreserved,
+  ) {
+    if (rawUnitsEl == null) return [];
+    final unitsEl = _resolveXStreamRef(rawUnitsEl, idMap);
     if (unitsEl == null) return [];
+    const knownUnitChildren = {'amount', 'forex', 'exchangeRate'};
     final result = <TransactionUnit>[];
-    for (final uEl in unitsEl.childElements.where((e) => e.name.local == 'unit')) {
+    for (final rawUEl in unitsEl.childElements.where((e) => e.name.local == 'unit')) {
+      final uEl = _resolveXStreamRef(rawUEl, idMap);
+      if (uEl == null) continue;
       final type = TransactionUnit.fromXmlType(uEl.getAttribute('type') ?? 'FEE');
       final amountEl = uEl.getElement('amount');
       if (amountEl == null) continue;
@@ -798,16 +975,21 @@ class _XmlDecoder {
           forexEl != null ? int.tryParse(forexEl.getAttribute('amount') ?? '') : null;
       final exchangeRate = double.tryParse(_XmlCodecHelpers._childText(uEl, 'exchangeRate') ?? '');
 
-      result.add(
-        TransactionUnit(
-          type: type,
-          currencyCode: currency,
-          amountRaw: amountRaw,
-          forexCurrencyCode: forexCurrency,
-          forexAmountRaw: forexAmountRaw,
-          exchangeRate: exchangeRate,
-        ),
+      final unit = TransactionUnit(
+        type: type,
+        currencyCode: currency,
+        amountRaw: amountRaw,
+        forexCurrencyCode: forexCurrency,
+        forexAmountRaw: forexAmountRaw,
+        exchangeRate: exchangeRate,
       );
+      _collectUnknownChildren(
+        uEl,
+        knownUnitChildren,
+        unit.preservedChildrenXml,
+        pendingPreserved,
+      );
+      result.add(unit);
     }
     return result;
   }
@@ -819,6 +1001,7 @@ class _XmlDecoder {
     Map<XmlElement, String> accountTxMap,
     Map<XmlElement, String> portfolioTxMap,
     Map<String, XmlElement> idMap,
+    List<(List<String>, List<XmlElement>)> pendingPreserved,
   ) {
     final resolved = _resolveXStreamRef(crossEl, idMap);
     if (resolved == null) return null;
@@ -831,7 +1014,13 @@ class _XmlDecoder {
     }
 
     if (cls == 'buysell') {
-      return CrossEntryRef(
+      const knownBuySellChildren = {
+        'portfolio',
+        'portfolioTransaction',
+        'account',
+        'accountTransaction',
+      };
+      final cross = CrossEntryRef(
         type: CrossEntryType.buySell,
         portfolioUuid: lookup(resolved.getElement('portfolio'), portfolioMap),
         portfolioTransactionUuid:
@@ -839,22 +1028,55 @@ class _XmlDecoder {
         accountUuid: lookup(resolved.getElement('account'), accountMap),
         accountTransactionUuid: lookup(resolved.getElement('accountTransaction'), accountTxMap),
       );
+      _collectUnknownChildren(
+        resolved,
+        knownBuySellChildren,
+        cross.preservedChildrenXml,
+        pendingPreserved,
+      );
+      return cross;
     } else if (cls == 'account-transfer') {
-      return CrossEntryRef(
+      const knownAccTransferChildren = {
+        'accountFrom',
+        'transactionFrom',
+        'accountTo',
+        'transactionTo',
+      };
+      final cross = CrossEntryRef(
         type: CrossEntryType.accountTransfer,
         accountFromUuid: lookup(resolved.getElement('accountFrom'), accountMap),
         accountFromTxUuid: lookup(resolved.getElement('transactionFrom'), accountTxMap),
         accountToUuid: lookup(resolved.getElement('accountTo'), accountMap),
         accountToTxUuid: lookup(resolved.getElement('transactionTo'), accountTxMap),
       );
+      _collectUnknownChildren(
+        resolved,
+        knownAccTransferChildren,
+        cross.preservedChildrenXml,
+        pendingPreserved,
+      );
+      return cross;
     } else if (cls == 'portfolio-transfer') {
-      return CrossEntryRef(
+      const knownPortTransferChildren = {
+        'portfolioFrom',
+        'transactionFrom',
+        'portfolioTo',
+        'transactionTo',
+      };
+      final cross = CrossEntryRef(
         type: CrossEntryType.portfolioTransfer,
         portfolioFromUuid: lookup(resolved.getElement('portfolioFrom'), portfolioMap),
         portfolioFromTxUuid: lookup(resolved.getElement('transactionFrom'), portfolioTxMap),
         portfolioToUuid: lookup(resolved.getElement('portfolioTo'), portfolioMap),
         portfolioToTxUuid: lookup(resolved.getElement('transactionTo'), portfolioTxMap),
       );
+      _collectUnknownChildren(
+        resolved,
+        knownPortTransferChildren,
+        cross.preservedChildrenXml,
+        pendingPreserved,
+      );
+      return cross;
     }
     return null;
   }
@@ -866,7 +1088,21 @@ class _XmlDecoder {
     Map<String, XmlElement> idMap,
     Map<XmlElement, String> elementToRefToken,
     String? taxonomyId,
+    List<(List<String>, List<XmlElement>)> pendingPreserved,
   ) {
+    const knownClassificationChildren = {
+      'id',
+      'name',
+      'color',
+      'parent',
+      'children',
+      'assignments',
+      'weight',
+      'rank',
+      'note',
+    };
+    const knownAssignmentChildren = {'investmentVehicle', 'weight', 'rank'};
+
     final children = <Classification>[];
     final childrenEl = el.getElement('children');
     if (childrenEl != null) {
@@ -880,6 +1116,7 @@ class _XmlDecoder {
             idMap,
             elementToRefToken,
             taxonomyId,
+            pendingPreserved,
           );
           children.add(parsedChild);
           if (taxonomyId != null) {
@@ -890,9 +1127,13 @@ class _XmlDecoder {
     }
 
     final assignments = <ClassificationAssignment>[];
-    final assignmentsEl = el.getElement('assignments');
+    final rawAssignmentsEl = el.getElement('assignments');
+    final assignmentsEl =
+        rawAssignmentsEl != null ? _resolveXStreamRef(rawAssignmentsEl, idMap) : null;
     if (assignmentsEl != null) {
-      for (final aEl in assignmentsEl.childElements.where((e) => e.name.local == 'assignment')) {
+      for (final rawAEl in assignmentsEl.childElements.where((e) => e.name.local == 'assignment')) {
+        final aEl = _resolveXStreamRef(rawAEl, idMap);
+        if (aEl == null) continue;
         final ivEl = aEl.getElement('investmentVehicle');
         if (ivEl == null) continue;
         final cls = (ivEl.getAttribute('class') ?? 'security').toLowerCase();
@@ -905,14 +1146,19 @@ class _XmlDecoder {
             vehicleType == InvestmentVehicleType.account ? accountMap[resolved] : securityMap[resolved];
         if (uuid == null) continue;
 
-        assignments.add(
-          ClassificationAssignment(
-            vehicleType: vehicleType,
-            vehicleUuid: uuid,
-            weight: int.tryParse(_XmlCodecHelpers._childText(aEl, 'weight') ?? '') ?? PpScale.weightFactor,
-            rank: int.tryParse(_XmlCodecHelpers._childText(aEl, 'rank') ?? '') ?? 0,
-          ),
+        final assignment = ClassificationAssignment(
+          vehicleType: vehicleType,
+          vehicleUuid: uuid,
+          weight: int.tryParse(_XmlCodecHelpers._childText(aEl, 'weight') ?? '') ?? PpScale.weightFactor,
+          rank: int.tryParse(_XmlCodecHelpers._childText(aEl, 'rank') ?? '') ?? 0,
         );
+        _collectUnknownChildren(
+          aEl,
+          knownAssignmentChildren,
+          assignment.preservedChildrenXml,
+          pendingPreserved,
+        );
+        assignments.add(assignment);
       }
     }
 
@@ -926,6 +1172,12 @@ class _XmlDecoder {
       children: children,
       assignments: assignments,
     );
+    _collectUnknownChildren(
+      el,
+      knownClassificationChildren,
+      cls.preservedChildrenXml,
+      pendingPreserved,
+    );
     if (taxonomyId != null) {
       elementToRefToken[el] = 'classification:$taxonomyId:${cls.id}';
     }
@@ -936,21 +1188,24 @@ class _XmlDecoder {
   /// - `ID_REFERENCES`: `reference="42"` -> looks up element with `id="42"`
   /// - `XPATH_RELATIVE_REFERENCES`: `reference="../../accounts/.../portfolio"`
   /// - `XPATH_ABSOLUTE_REFERENCES`: `reference="/client/securities/security[2]"`
-  /// Follows chained references recursively.
+  /// Follows chained references recursively with cycle protection.
   static XmlElement? _resolveXStreamRef(
     XmlElement node,
     Map<String, XmlElement> idMap, [
     int depth = 0,
+    Set<XmlElement>? visited,
   ]) {
-    if (depth > 12) return null;
+    if (depth > 32) return null;
     final ref = node.getAttribute('reference');
     if (ref == null || ref.isEmpty) return node;
+    final seen = visited ?? <XmlElement>{};
+    if (!seen.add(node)) return null;
 
     // 1. Direct ID_REFERENCES lookup
     if (idMap.containsKey(ref)) {
       final target = idMap[ref]!;
       return target.getAttribute('reference') != null
-          ? _resolveXStreamRef(target, idMap, depth + 1)
+          ? _resolveXStreamRef(target, idMap, depth + 1, seen)
           : target;
     }
 
@@ -959,9 +1214,17 @@ class _XmlDecoder {
     var segments = ref.split('/');
     if (ref.startsWith('/')) {
       current = node.document?.rootElement;
+      if (current == null) return null;
       segments = segments.where((s) => s.isNotEmpty).toList();
-      if (segments.isNotEmpty && current != null && segments.first == current.name.local) {
-        segments = segments.sublist(1);
+      if (segments.isNotEmpty) {
+        final rootMatch = RegExp(r'^([^\[]+)(?:\[(\d+)\])?$').firstMatch(segments.first);
+        if (rootMatch != null) {
+          final rootTag = rootMatch.group(1)!;
+          final rootIdx = rootMatch.group(2) != null ? int.parse(rootMatch.group(2)!) : 1;
+          if (rootTag == current.name.local && rootIdx == 1) {
+            segments = segments.sublist(1);
+          }
+        }
       }
     }
 
@@ -977,6 +1240,7 @@ class _XmlDecoder {
       if (match == null) return null;
       final tagName = match.group(1)!;
       final targetIndex = match.group(2) != null ? int.parse(match.group(2)!) : 1;
+      if (targetIndex < 1) return null;
 
       int count = 0;
       XmlElement? found;
@@ -994,7 +1258,7 @@ class _XmlDecoder {
     }
 
     if (current != null && current.getAttribute('reference') != null) {
-      return _resolveXStreamRef(current, idMap, depth + 1);
+      return _resolveXStreamRef(current, idMap, depth + 1, seen);
     }
     return current;
   }

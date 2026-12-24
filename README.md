@@ -84,7 +84,7 @@ Download the latest APK from [**GitHub Releases**](https://github.com/ReynoldsEn
 All release APKs include `SHA256SUMS.txt`, verified automatically (fail-closed) by the built-in GitHub updater in **Settings → Updates (GitHub)**.
 
 ### F-Droid / IzzyOnDroid Readiness
-Portfolio Pulse includes full [`fastlane/metadata/android`](fastlane/metadata/android) store metadata (EN/DE/FR + screenshots) and a dedicated **FOSS build flag** (`-Pfoss=true --dart-define=FOSS_BUILD=true`) that strips Google Drive, the self-updater, and `REQUEST_INSTALL_PACKAGES`.
+Portfolio Pulse includes full [`fastlane/metadata/android`](fastlane/metadata/android) store metadata (EN/DE/FR + screenshots) and a **100% Google-free FOSS build** (`pubspec_overrides.foss.yaml` + `-Pfoss=true --dart-define=FOSS_BUILD=true`) that drops `google_sign_in` (`play-services-auth`) and `googleapis` from pub/Gradle resolution entirely, strips the in-app updater and `REQUEST_INSTALL_PACKAGES`, and fails the Gradle build if any Google Play Services artifact leaks into the classpath.
 
 ---
 
@@ -101,10 +101,14 @@ flutter build apk --release \
   --dart-define=GITHUB_REPO_OWNER=ReynoldsEnzo \
   --obfuscate --split-debug-info=build/app/outputs/symbols
 
-# Optional FOSS / F-Droid build (strips Google Drive, in-app updater & REQUEST_INSTALL_PACKAGES)
+# Optional FOSS / F-Droid build (100% Google-free: drops google_sign_in/googleapis, self-updater & REQUEST_INSTALL_PACKAGES)
+cp pubspec_overrides.foss.yaml pubspec_overrides.yaml
+flutter pub get
 flutter build apk --release -Pfoss=true \
   --dart-define=FOSS_BUILD=true \
   --obfuscate --split-debug-info=build/app/outputs/symbols
+# (Add -PallowUnsignedRelease=true when building an unsigned APK for F-Droid signing;
+#  remove pubspec_overrides.yaml and re-run `flutter pub get` to return to standard builds.)
 
 # Run on Linux desktop
 flutter run -d linux
@@ -120,10 +124,10 @@ The [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow au
 
 ```bash
 git push origin main
-git push origin v1.10.2
+git push origin v1.10.4
 ```
 
-> **Release Signing Keystore (Required for CI tags)**: Configure the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, and `ANDROID_KEY_ALIAS` (you can generate a keystore with [`scripts/generate_release_keystore.sh`](scripts/generate_release_keystore.sh)). CI intentionally fails on `v*` tags if the release keystore is missing to avoid shipping debug-signed updates.
+> **Release Signing Keystore (Required for release builds)**: Configure `android/key.properties` locally (using [`scripts/generate_release_keystore.sh`](scripts/generate_release_keystore.sh)) or the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, and `ANDROID_KEY_ALIAS` in CI. Both CI and Gradle intentionally fail release builds when signing credentials are missing instead of falling back to debug signing (pass `-PallowUnsignedRelease=true` only for explicitly unsigned F-Droid builds).
 
 ---
 

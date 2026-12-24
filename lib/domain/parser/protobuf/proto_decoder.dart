@@ -64,7 +64,7 @@ class _ProtoDecoder {
       uuid: uuid,
       onlineId: onlineId,
       name: name ?? 'Unnamed Security',
-      currencyCode: currency ?? 'EUR',
+      currencyCode: currency ?? '',
       note: note,
       isin: isin,
       tickerSymbol: ticker,

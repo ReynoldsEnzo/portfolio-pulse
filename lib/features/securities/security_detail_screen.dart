@@ -744,12 +744,14 @@ Future<void> showSecurityEditorDialog(
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
-                initialValue: ['YAHOO', 'COINGECKO', 'MANUAL'].contains(feed) ? feed : 'YAHOO',
+                initialValue: feed,
                 decoration: InputDecoration(labelText: l10n.secQuoteFeedLabel),
                 items: [
                   const DropdownMenuItem(value: 'YAHOO', child: Text('Yahoo Finance')),
                   DropdownMenuItem(value: 'COINGECKO', child: Text(l10n.secFeedCoinGecko)),
                   DropdownMenuItem(value: 'MANUAL', child: Text(l10n.secFeedManual)),
+                  if (!const {'YAHOO', 'COINGECKO', 'MANUAL'}.contains(feed))
+                    DropdownMenuItem(value: feed, child: Text(feed)),
                 ],
                 onChanged: (v) => setLocal(() => feed = v ?? 'YAHOO'),
               ),

@@ -3744,6 +3744,18 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Échec de la conversion : {error}'**
   String setFormatConvertErrorSnack(String error);
+
+  /// No description provided for @setPersistQuotesTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Écrire les cours téléchargés dans le fichier'**
+  String get setPersistQuotesTitle;
+
+  /// No description provided for @setPersistQuotesSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Désactivé par défaut (cache local uniquement) pour éviter les conflits avec Portfolio Performance PC'**
+  String get setPersistQuotesSubtitle;
 }
 
 class _AppLocalizationsDelegate

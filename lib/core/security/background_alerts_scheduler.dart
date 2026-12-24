@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../data/quotes/quote_service.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../formatting/formatters.dart';
 import 'native_bridge.dart';
@@ -26,11 +27,13 @@ class BackgroundAlertsScheduler {
           final targetPrice = (item['targetPrice'] as num?)?.toDouble();
           if (secUuid == null || targetPrice == null || targetPrice <= 0) continue;
           final sec = client.findSecurityByUuid(secUuid);
-          if (sec == null) continue;
-          final isCoinGecko = (sec.feed ?? '').toUpperCase().contains('COINGECKO');
+          if (sec == null || sec.isRetired) continue;
+          final isCoinGecko = LiveQuoteService.isCoinGeckoFeed(sec.feed);
+          final isYahoo = LiveQuoteService.isYahooFeed(sec.feed);
+          if (!isCoinGecko && !isYahoo) continue;
           final ticker = isCoinGecko
-              ? (sec.onlineId ?? sec.tickerSymbol ?? '')
-              : (sec.tickerSymbol ?? '');
+              ? LiveQuoteService.resolveCoinGeckoId(sec)
+              : (sec.tickerSymbol?.trim() ?? '');
           if (ticker.isEmpty) continue;
           alertPayload.add({
             'id': item['id'] as String? ?? secUuid,

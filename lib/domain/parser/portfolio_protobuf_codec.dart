@@ -39,13 +39,16 @@ class PortfolioProtobufCodec {
       _ProtoWireHelpers._decodeDecimalValue(bytes);
 
   /// Encodes a [PortfolioClient] into `PPPBV1` + serialized `PClient` protobuf bytes.
-  static Uint8List encode(PortfolioClient client) {
+  static Uint8List encode(PortfolioClient client, {bool includeCachedQuotes = true}) {
     final w = _ProtoWriter();
     w.writeVarintField(1, client.version);
 
     // 2: securities
     for (final s in client.securities) {
-      w.writeBytesField(2, _ProtoEncoder._encodeSecurity(s));
+      w.writeBytesField(
+        2,
+        _ProtoEncoder._encodeSecurity(s, includeCachedQuotes: includeCachedQuotes),
+      );
     }
     // 3: accounts
     for (final a in client.accounts) {

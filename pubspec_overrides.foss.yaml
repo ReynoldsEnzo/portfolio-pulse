@@ -1,0 +1,14 @@
+# FOSS / F-Droid dependency override.
+#
+# Replaces the Google Drive transport package with the zero-dependency FOSS stub,
+# completely removing google_sign_in (play-services-auth) and googleapis from
+# pubspec.lock, GeneratedPluginRegistrant, and the Android Gradle dependency graph.
+#
+# Usage:
+#   cp pubspec_overrides.foss.yaml pubspec_overrides.yaml
+#   flutter pub get
+#   flutter build apk --release -Pfoss=true --dart-define=FOSS_BUILD=true \
+#     --obfuscate --split-debug-info=build/app/outputs/symbols
+dependency_overrides:
+  portfolio_pulse_drive_sync:
+    path: packages/portfolio_pulse_drive_sync_foss

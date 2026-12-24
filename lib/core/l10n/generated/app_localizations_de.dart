@@ -2152,4 +2152,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String setFormatConvertErrorSnack(String error) {
     return 'Formatkonvertierung fehlgeschlagen: $error';
   }
+
+  @override
+  String get setPersistQuotesTitle =>
+      'Abgerufene Kurse in Portfoliodatei schreiben';
+
+  @override
+  String get setPersistQuotesSubtitle =>
+      'Standardmäßig aus (nur lokaler Cache), um Sync-Konflikte mit Portfolio Performance Desktop zu vermeiden';
 }

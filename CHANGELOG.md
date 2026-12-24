@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.10.4 — Lossless XML Parity, SAF Queue Safety, Quote Hygiene, Fail-Closed Signing & True FOSS Build
+
+- **Full-document lossless XML round-trip & strict XStream resolution**: Preserves unknown XML children, entity/root attributes, `exDate`, and cross-section XStream references across every entity type (`client69.xml`, `kommer.xml`, ID & relative XPath fixtures), and throws `FormatException` instead of silently dropping transactions when a required XStream reference cannot be resolved.
+- **Queued SAF write safety**: Serialized `saveClient`, `convertEntryFormat`, and `restoreBackup` operations now re-read fresh registry metadata inside the write queue, preventing false `SafConflictException` errors on rapid back-to-back edits and preserving concurrent WebDAV ETag / Drive metadata updates.
+- **Quote service feed hygiene & sidecar cache**: Fetches only Yahoo (`YAHOO` / `YAHOO-ADJUSTEDCLOSE` / unset) and CoinGecko feeds (leaving desktop feeds untouched), writes `regularMarketPrice` strictly to `<latest>` (never overwriting historical bars), aligns daily bar dates to the exchange timezone (`gmtoffset`), normalizes minor currency subunits (`GBp`/`GBX`, `ZAc`, `ILA`) while rejecting cross-currency mismatches, and stores fetched quotes in a sidecar cache by default (with an opt-in setting to persist them into `.portfolio`).
+- **Fixed GitHub Release workflow & fail-closed release signing**: Mapped `ANDROID_KEYSTORE_BASE64` to a job-level `HAS_KEYSTORE` env variable so `release.yml` evaluates cleanly on GitHub Actions, validated all signing secrets, and removed the silent debug-signing fallback in `android/app/build.gradle.kts` (release builds now fail when `android/key.properties` is missing unless `-PallowUnsignedRelease=true` is explicitly passed for unsigned F-Droid builds).
+- **Truly Google-free FOSS / F-Droid build**: Extracted Google Drive sync into swappable local packages (`packages/portfolio_pulse_drive_sync` and zero-dependency `packages/portfolio_pulse_drive_sync_foss`) paired with `pubspec_overrides.foss.yaml`, split Google ProGuard rules into `proguard-google.pro`, added a fail-closed `:app:verifyFossDependencies` Gradle guard, and added automated FOSS verification in CI.
+
+---
+
 ## v1.10.3 — Reliability & Data Integrity Hardening (Startup Recovery, Biometric Gate, XStream XML, SAF, WebDAV & Protobuf)
 
 - **Startup recovery UI (no more infinite spinner)**: If opening a portfolio fails at launch (missing/changed AES-256 password, invalidated Keystore, or corrupted XML), the Home screen now renders a full recovery screen displaying error details, inline AES-256 unlock, portfolio switching, `.bak` snapshot restoration, and Settings access.

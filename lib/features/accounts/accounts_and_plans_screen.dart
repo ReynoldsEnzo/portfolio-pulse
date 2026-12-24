@@ -417,14 +417,19 @@ class _PlansTab extends ConsumerWidget {
       if (ok == true && nameCtrl.text.trim().isNotEmpty) {
         final plan = InvestmentPlan(
           name: nameCtrl.text.trim(),
+          note: existing?.note,
           securityUuid: secUuid,
           portfolioUuid: portUuid,
           accountUuid: accUuid,
+          autoGenerate: existing?.autoGenerate ?? false,
           startDate: existing?.startDate ?? DateTime.now(),
           intervalMonths: existing?.intervalMonths ?? 1,
           amountRaw: PpScale.doubleToAmount(double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0),
           feesRaw: PpScale.doubleToAmount(double.tryParse(feesCtrl.text.replaceAll(',', '.')) ?? 0),
-          transactionUuids: existing?.transactionUuids,
+          taxesRaw: existing?.taxesRaw ?? 0,
+          transactionUuids: existing?.transactionUuids.toList(),
+          preservedChildrenXml: existing?.preservedChildrenXml.toList(),
+          preservedProtobufFields: existing?.preservedProtobufFields.toList(),
         );
         await ref.read(portfolioProvider.notifier).saveInvestmentPlan(plan, replaceIndex: index);
       }

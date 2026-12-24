@@ -79,7 +79,8 @@ extension PortfolioCrudExtension on PortfolioController {
       source: existingTx?.source,
       units: units,
       updatedAt: DateTime.now(),
-      preservedProtobufFields: existingTx?.preservedProtobufFields,
+      preservedChildrenXml: existingTx?.preservedChildrenXml.toList(),
+      preservedProtobufFields: existingTx?.preservedProtobufFields.toList(),
     );
 
     if ((type == PortfolioTransactionType.buy || type == PortfolioTransactionType.sell) &&
@@ -183,7 +184,8 @@ extension PortfolioCrudExtension on PortfolioController {
       source: existingTx?.source,
       units: units,
       updatedAt: DateTime.now(),
-      preservedProtobufFields: existingTx?.preservedProtobufFields,
+      preservedChildrenXml: existingTx?.preservedChildrenXml.toList(),
+      preservedProtobufFields: existingTx?.preservedProtobufFields.toList(),
     );
 
     if (type == AccountTransactionType.transferOut && transferTargetAccount != null) {

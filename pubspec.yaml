@@ -1,7 +1,7 @@
 name: portfolio_pulse
 description: "Mobile companion for Portfolio Performance (.portfolio) with full read/write, financial analytics, and Google Drive sync."
 publish_to: 'none'
-version: 1.10.3+24
+version: 1.10.4+25
 
 environment:
   sdk: ^3.14.3
@@ -28,8 +28,8 @@ dependencies:
   file_picker: ^8.3.1
   share_plus: ^10.1.4
   crypto: ^3.0.6
-  google_sign_in: ^6.2.2
-  googleapis: ^13.2.0
+  portfolio_pulse_drive_sync:
+    path: packages/portfolio_pulse_drive_sync
   local_auth: ^2.3.0
   pointycastle: ^4.0.0
   flutter_secure_storage: ^10.3.4

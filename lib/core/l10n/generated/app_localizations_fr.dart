@@ -2153,4 +2153,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String setFormatConvertErrorSnack(String error) {
     return 'Échec de la conversion : $error';
   }
+
+  @override
+  String get setPersistQuotesTitle =>
+      'Écrire les cours téléchargés dans le fichier';
+
+  @override
+  String get setPersistQuotesSubtitle =>
+      'Désactivé par défaut (cache local uniquement) pour éviter les conflits avec Portfolio Performance PC';
 }

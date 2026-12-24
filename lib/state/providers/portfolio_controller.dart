@@ -114,6 +114,16 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
   static const _customDateKey = 'pp_custom_start_date_v1';
   static const _periodKey = 'pp_selected_period_v1';
+  static const _persistQuotesToFileKey = 'app_persist_quotes_to_file';
+
+  Future<bool> _shouldPersistQuotesToFile() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_persistQuotesToFileKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<(ReportingPeriod, DateTime?)> _loadSavedPeriodPrefs() async {
     try {
@@ -389,17 +399,20 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   Future<void> _persistMutation({
     bool markUnsynced = true,
     bool forceOverwriteSaf = false,
+    bool? includeCachedQuotes,
   }) async {
     final client = state.client;
     final entry = state.activeEntry;
     if (client == null || entry == null) return;
     try {
+      final writeCachedQuotes = includeCachedQuotes ?? await _shouldPersistQuotesToFile();
       final updatedEntry = await _storage.saveClient(
         entry,
         client,
         password: _activePassword,
         markUnsynced: markUnsynced,
         forceOverwriteSaf: forceOverwriteSaf,
+        includeCachedQuotes: writeCachedQuotes,
       );
       final entries = await _storage.listEntries();
       state = state.copyWith(
@@ -513,6 +526,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       final pwd = password ?? _activePassword;
       final decoded = await decodePortfolioInIsolate(bytes, password: pwd);
       await _storage.hydrateFxRatesCache(decoded.client);
+      await _storage.hydrateQuotesCache(decoded.client);
       final updated = await _storage.replaceFileBytesAtomic(
         entry,
         bytes,
@@ -579,6 +593,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     }
 
     final targetPassword = targetFormat.isEncrypted ? password : null;
+    final writeCachedQuotes = await _shouldPersistQuotesToFile();
     final PortfolioFileEntry saved;
     try {
       saved = await _storage.convertEntryFormat(
@@ -586,6 +601,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         client,
         targetFormat: targetFormat,
         password: targetPassword,
+        includeCachedQuotes: writeCachedQuotes,
       );
     } on SafConflictException catch (e) {
       AppLogger.warn('SAF', 'External modification conflict detected during format conversion', e);

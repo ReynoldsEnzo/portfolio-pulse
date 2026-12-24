@@ -10,6 +10,7 @@ analyzer:
     - android/**
     - ios/**
     - linux/**
+    - packages/**
 
 linter:
   rules:

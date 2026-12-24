@@ -41,3 +41,15 @@ jobs:
         env:
           TZ: America/New_York
         run: flutter test test/v1_7_hardening_test.dart test/v1_8_integration_test.dart test/v1_9_controller_and_security_test.dart
+
+      - name: Verify Google-free FOSS dependency resolution & tests
+        run: |
+          cp pubspec_overrides.foss.yaml pubspec_overrides.yaml
+          flutter pub get
+          if grep -E "(google_sign_in|googleapis|_discoveryapis_commons)" pubspec.lock .flutter-plugins-dependencies; then
+            echo "::error::FOSS build still contains Google dependencies!"
+            exit 1
+          fi
+          flutter analyze
+          flutter test
+          rm -f pubspec_overrides.yaml

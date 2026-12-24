@@ -12,10 +12,8 @@
 # Flutter optional deferred Play Core references
 -dontwarn com.google.android.play.core.**
 
-# Biometrics & Google Sign-In
+# Biometrics
 -keep class androidx.biometric.** { *; }
--keep class com.google.android.gms.** { *; }
--dontwarn com.google.android.gms.**
 
 # Flutter Secure Storage / Tink
 -keep class com.google.crypto.tink.** { *; }

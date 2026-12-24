@@ -45,6 +45,7 @@ class _FailingConvertStorageRepository extends PortfolioStorageRepository {
     required PortfolioFileFormat targetFormat,
     String? password,
     bool forceOverwriteSaf = false,
+    bool includeCachedQuotes = true,
   }) async {
     final err = failNextConvertWith;
     if (err != null) {
@@ -57,6 +58,7 @@ class _FailingConvertStorageRepository extends PortfolioStorageRepository {
       targetFormat: targetFormat,
       password: password,
       forceOverwriteSaf: forceOverwriteSaf,
+      includeCachedQuotes: includeCachedQuotes,
     );
   }
 }

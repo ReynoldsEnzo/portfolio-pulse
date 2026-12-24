@@ -5,19 +5,22 @@ class _ProtoEncoder {
   // MESSAGE ENCODERS
   // ---------------------------------------------------------------------------
 
-  static Uint8List _encodeSecurity(Security s) {
+  static Uint8List _encodeSecurity(Security s, {bool includeCachedQuotes = true}) {
     final w = _ProtoWriter();
+    final encPrices = s.pricesForEncoding(includeCached: includeCachedQuotes);
+    final encLatest = s.latestForEncoding(includeCached: includeCachedQuotes);
+    final encUpdatedAt = s.updatedAtForEncoding(includeCached: includeCachedQuotes);
     w.writeStringField(1, s.uuid);
     if (s.onlineId != null) w.writeStringField(2, s.onlineId!);
     w.writeStringField(3, s.name);
-    w.writeStringField(4, s.currencyCode);
+    if (s.currencyCode.isNotEmpty) w.writeStringField(4, s.currencyCode);
     if (s.note != null && s.note!.isNotEmpty) w.writeStringField(6, s.note!);
     if (s.isin != null && s.isin!.isNotEmpty) w.writeStringField(7, s.isin!);
     if (s.tickerSymbol != null && s.tickerSymbol!.isNotEmpty) w.writeStringField(8, s.tickerSymbol!);
     if (s.wkn != null && s.wkn!.isNotEmpty) w.writeStringField(9, s.wkn!);
     if (s.feed != null && s.feed!.isNotEmpty) w.writeStringField(11, s.feed!);
     if (s.feedUrl != null && s.feedUrl!.isNotEmpty) w.writeStringField(12, s.feedUrl!);
-    for (final p in s.prices) {
+    for (final p in encPrices) {
       final pw = _ProtoWriter()
         ..writeVarintField(1, _ProtoWireHelpers._toEpochDay(p.date))
         ..writeVarintField(2, p.valueRaw);
@@ -25,14 +28,14 @@ class _ProtoEncoder {
     }
     if (s.latestFeed != null) w.writeStringField(14, s.latestFeed!);
     if (s.latestFeedUrl != null) w.writeStringField(15, s.latestFeedUrl!);
-    if (s.latest != null) {
+    if (encLatest != null) {
       final lw = _ProtoWriter()
-        ..writeVarintField(1, _ProtoWireHelpers._toEpochDay(s.latest!.date))
-        ..writeVarintField(2, s.latest!.valueRaw)
-        ..writeVarintField(3, s.latest!.highRaw)
-        ..writeVarintField(4, s.latest!.lowRaw)
-        ..writeVarintField(5, s.latest!.volume);
-      for (final raw in s.latest!.preservedProtobufFields) {
+        ..writeVarintField(1, _ProtoWireHelpers._toEpochDay(encLatest.date))
+        ..writeVarintField(2, encLatest.valueRaw)
+        ..writeVarintField(3, encLatest.highRaw)
+        ..writeVarintField(4, encLatest.lowRaw)
+        ..writeVarintField(5, encLatest.volume);
+      for (final raw in encLatest.preservedProtobufFields) {
         lw.writeRawBytes(raw);
       }
       w.writeBytesField(16, lw.toBytes());
@@ -49,7 +52,9 @@ class _ProtoEncoder {
       w.writeBytesField(18, ew.toBytes());
     }
     if (s.isRetired) w.writeVarintField(20, 1);
-    if (s.updatedAt != null) w.writeBytesField(21, _ProtoWireHelpers._encodeUtcInstant(s.updatedAt!));
+    if (encUpdatedAt != null) {
+      w.writeBytesField(21, _ProtoWireHelpers._encodeUtcInstant(encUpdatedAt));
+    }
     for (final rawField in s.preservedProtobufFields) {
       w.writeRawBytes(rawField);
     }
