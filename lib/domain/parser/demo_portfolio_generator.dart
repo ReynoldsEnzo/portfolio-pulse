@@ -25,7 +25,7 @@ class DemoPortfolioGenerator {
       dayIdx += 7;
     }
     usdEur[today] = 0.92;
-    client.exchangeRates['USD/EUR'] = usdEur;
+    client.setExchangeRateSeries('USD/EUR', usdEur);
 
     // 2. Securities with realistic 3-year price history
     final msciWorld = _buildSecurity(

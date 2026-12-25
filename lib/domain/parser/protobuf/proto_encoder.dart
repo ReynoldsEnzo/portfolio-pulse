@@ -282,7 +282,9 @@ class _ProtoEncoder {
       w.writeStringField(4, d);
     }
 
+    final visitedCls = Set<Classification>.identity();
     void emitCls(Classification cls, String? parentId) {
+      if (!visitedCls.add(cls)) return;
       final cw = _ProtoWriter()..writeStringField(1, cls.id);
       if (parentId != null) cw.writeStringField(2, parentId);
       cw.writeStringField(3, cls.name);

@@ -16,6 +16,173 @@ class _PerformanceEngine {
     final firstActivity = PortfolioAnalyticsEngine.getFirstActivityDate(client, start);
     final simStart = firstActivity.isBefore(start) ? firstActivity : start;
 
+    // Pre-pair internal account & portfolio transfers across the ENTIRE client
+    // (including delayed legs where Day T out arrives on Day T+2 in, even if [end]
+    // falls mid-transit) so:
+    // 1. Delayed internal transfers hold cash/shares in transit instead of causing
+    //    a fake crash on Day T and stranding TTWROR at -99.99% when wealth hits 0.
+    // 2. Cross-envelope / unpaired transfers (e.g. single-portfolio filtered views)
+    //    are treated as external flows valued at market value on the transfer date.
+    final pairedAccTxUuids = <String>{};
+    final inTransitCashDeltasByDay = <int, List<(String currency, double delta)>>{};
+    if (client.accounts.length >= 2) {
+      final accInByUuid = <String, (Account acc, AccountTransaction tx)>{};
+      final unmatchedOuts = <(Account acc, AccountTransaction tx)>[];
+      final unmatchedIns = <(Account acc, AccountTransaction tx)>[];
+      for (final acc in client.accounts) {
+        for (final tx in acc.transactions) {
+          if (tx.type == AccountTransactionType.transferIn) {
+            accInByUuid[tx.uuid] = (acc, tx);
+          }
+        }
+      }
+      void registerAccPair(AccountTransaction outTx, AccountTransaction inTx) {
+        pairedAccTxUuids.add(outTx.uuid);
+        pairedAccTxUuids.add(inTx.uuid);
+        final outDay = PortfolioAnalyticsEngine._dayKey(outTx.date);
+        final inDay = PortfolioAnalyticsEngine._dayKey(inTx.date);
+        if (outDay < inDay) {
+          inTransitCashDeltasByDay
+              .putIfAbsent(outDay, () => [])
+              .add((outTx.currencyCode, outTx.amount));
+          inTransitCashDeltasByDay
+              .putIfAbsent(inDay, () => [])
+              .add((outTx.currencyCode, -outTx.amount));
+        } else if (inDay < outDay) {
+          inTransitCashDeltasByDay
+              .putIfAbsent(inDay, () => [])
+              .add((inTx.currencyCode, -inTx.amount));
+          inTransitCashDeltasByDay
+              .putIfAbsent(outDay, () => [])
+              .add((inTx.currencyCode, inTx.amount));
+        }
+      }
+
+      for (final acc in client.accounts) {
+        for (final tx in acc.transactions) {
+          if (tx.type == AccountTransactionType.transferOut) {
+            final toTxUuid = tx.crossEntry?.accountToTxUuid;
+            final target = toTxUuid != null ? accInByUuid[toTxUuid] : null;
+            if (target != null && target.$1.uuid != acc.uuid) {
+              registerAccPair(tx, target.$2);
+            } else {
+              unmatchedOuts.add((acc, tx));
+            }
+          }
+        }
+      }
+      for (final entry in accInByUuid.values) {
+        if (!pairedAccTxUuids.contains(entry.$2.uuid)) {
+          unmatchedIns.add(entry);
+        }
+      }
+      unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+      unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+      final usedIns = <int>{};
+      for (final (outAcc, outTx) in unmatchedOuts) {
+        int bestIdx = -1;
+        int bestScore = 1 << 30;
+        for (int i = 0; i < unmatchedIns.length; i++) {
+          if (usedIns.contains(i)) continue;
+          final (inAcc, inTx) = unmatchedIns[i];
+          if (inAcc.uuid == outAcc.uuid) continue;
+          if (inTx.currencyCode.toUpperCase() != outTx.currencyCode.toUpperCase()) continue;
+          if (inTx.amountRaw != outTx.amountRaw) continue;
+          final deltaDays = PortfolioAnalyticsEngine._calendarDaysBetween(outTx.date, inTx.date);
+          if (deltaDays.abs() > 30) continue;
+          final score = deltaDays >= 0 ? deltaDays : 100 + deltaDays.abs();
+          if (score < bestScore) {
+            bestScore = score;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          usedIns.add(bestIdx);
+          registerAccPair(outTx, unmatchedIns[bestIdx].$2);
+        }
+      }
+    }
+
+    final pairedPortTxUuids = <String>{};
+    final inTransitSharesDeltasByDay = <int, List<(String secUuid, double delta)>>{};
+    if (client.portfolios.length >= 2) {
+      final portInByUuid = <String, (Portfolio port, PortfolioTransaction tx)>{};
+      final unmatchedOuts = <(Portfolio port, PortfolioTransaction tx)>[];
+      final unmatchedIns = <(Portfolio port, PortfolioTransaction tx)>[];
+      for (final port in client.portfolios) {
+        for (final tx in port.transactions) {
+          if (tx.type == PortfolioTransactionType.transferIn) {
+            portInByUuid[tx.uuid] = (port, tx);
+          }
+        }
+      }
+      void registerPortPair(PortfolioTransaction outTx, PortfolioTransaction inTx) {
+        pairedPortTxUuids.add(outTx.uuid);
+        pairedPortTxUuids.add(inTx.uuid);
+        final outDay = PortfolioAnalyticsEngine._dayKey(outTx.date);
+        final inDay = PortfolioAnalyticsEngine._dayKey(inTx.date);
+        if (outDay < inDay) {
+          inTransitSharesDeltasByDay
+              .putIfAbsent(outDay, () => [])
+              .add((outTx.securityUuid, outTx.shares));
+          inTransitSharesDeltasByDay
+              .putIfAbsent(inDay, () => [])
+              .add((outTx.securityUuid, -outTx.shares));
+        } else if (inDay < outDay) {
+          inTransitSharesDeltasByDay
+              .putIfAbsent(inDay, () => [])
+              .add((inTx.securityUuid, -inTx.shares));
+          inTransitSharesDeltasByDay
+              .putIfAbsent(outDay, () => [])
+              .add((inTx.securityUuid, inTx.shares));
+        }
+      }
+
+      for (final port in client.portfolios) {
+        for (final tx in port.transactions) {
+          if (tx.type == PortfolioTransactionType.transferOut) {
+            final toTxUuid = tx.crossEntry?.portfolioToTxUuid;
+            final target = toTxUuid != null ? portInByUuid[toTxUuid] : null;
+            if (target != null && target.$1.uuid != port.uuid) {
+              registerPortPair(tx, target.$2);
+            } else {
+              unmatchedOuts.add((port, tx));
+            }
+          }
+        }
+      }
+      for (final entry in portInByUuid.values) {
+        if (!pairedPortTxUuids.contains(entry.$2.uuid)) {
+          unmatchedIns.add(entry);
+        }
+      }
+      unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+      unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+      final usedIns = <int>{};
+      for (final (outPort, outTx) in unmatchedOuts) {
+        int bestIdx = -1;
+        int bestScore = 1 << 30;
+        for (int i = 0; i < unmatchedIns.length; i++) {
+          if (usedIns.contains(i)) continue;
+          final (inPort, inTx) = unmatchedIns[i];
+          if (inPort.uuid == outPort.uuid) continue;
+          if (inTx.securityUuid != outTx.securityUuid) continue;
+          if ((inTx.shares - outTx.shares).abs() > 1e-6) continue;
+          final deltaDays = PortfolioAnalyticsEngine._calendarDaysBetween(outTx.date, inTx.date);
+          if (deltaDays.abs() > 30) continue;
+          final score = deltaDays >= 0 ? deltaDays : 100 + deltaDays.abs();
+          if (score < bestScore) {
+            bestScore = score;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          usedIns.add(bestIdx);
+          registerPortPair(outTx, unmatchedIns[bestIdx].$2);
+        }
+      }
+    }
+
     // Index all transactions by integer YYYYMMDD day key (100% immune to DST timezone shifts!)
     final accTxByDay = <int, List<(Account, AccountTransaction)>>{};
     for (final acc in client.accounts) {
@@ -41,15 +208,20 @@ class _PerformanceEngine {
     final accountByUuid = {for (final a in client.accounts) a.uuid: a};
 
     final sharesBySec = <String, double>{};
+    final inTransitSharesBySec = <String, double>{};
     final cashByAcc = <String, double>{};
+    final inTransitCashByCurr = <String, double>{};
+    final lastTxPriceBaseBySec = <String, double>{};
 
     // State tracked across the whole history for heatmap + requested period
     double cumulativeInvested = 0.0;
     double ttwrorFactor = 1.0;
     double prevWealth = 0.0;
+    double prevSecVal = 0.0;
 
     final periodSeries = <DailyValuationPoint>[];
-    final dailyReturnsInPeriod = <double>[];
+    final tradingDayReturnsInPeriod = <double>[];
+    final allCalendarReturnsInPeriod = <double>[];
     final irrCashFlows = <(DateTime, double)>[];
 
     double startWealth = 0.0;
@@ -67,7 +239,7 @@ class _PerformanceEngine {
     double periodPeakFactor = 1.0;
     double maxDrawdown = 0.0;
     int weekendDaysInPeriod = 0;
-    int activeWeekendDaysInPeriod = 0;
+    int activeCryptoWeekendDaysInPeriod = 0;
 
     var cur = simStart;
     while (!cur.isAfter(end)) {
@@ -75,6 +247,21 @@ class _PerformanceEngine {
       double dayOutflows = 0.0;
       double dayInvestedDelta = 0.0;
       final curKey = PortfolioAnalyticsEngine._dayKey(cur);
+
+      // Apply scheduled in-transit clearing deltas for delayed internal transfers
+      final transitCashDeltas = inTransitCashDeltasByDay[curKey];
+      if (transitCashDeltas != null) {
+        for (final (curr, delta) in transitCashDeltas) {
+          final key = curr.toUpperCase();
+          inTransitCashByCurr[key] = (inTransitCashByCurr[key] ?? 0.0) + delta;
+        }
+      }
+      final transitShareDeltas = inTransitSharesDeltasByDay[curKey];
+      if (transitShareDeltas != null) {
+        for (final (secUuid, delta) in transitShareDeltas) {
+          inTransitSharesBySec[secUuid] = (inTransitSharesBySec[secUuid] ?? 0.0) + delta;
+        }
+      }
 
       // Apply account transactions for cur
       final dayAccTxs = accTxByDay[curKey];
@@ -87,23 +274,77 @@ class _PerformanceEngine {
           final isSyntheticSweep =
               tx.source == PortfolioAnalyticsEngine._envelopeDividendSweepSource;
           if (tx.type == AccountTransactionType.deposit) {
-            dayInflows += baseAmt;
-            if (!isSyntheticSweep) dayInvestedDelta += baseAmt;
+            if (isSyntheticSweep) {
+              // Offsetting deposit for an excluded-account security tax/fee represents an
+              // end-of-day performance drag (not start-of-day invested capital), so deduct
+              // it from endAdjusted rather than inflating dayInflows in the TTWROR denominator.
+              dayOutflows -= baseAmt;
+            } else {
+              dayInflows += baseAmt;
+              dayInvestedDelta += baseAmt;
+            }
           } else if (tx.type == AccountTransactionType.removal) {
             dayOutflows += baseAmt;
             if (!isSyntheticSweep) dayInvestedDelta -= baseAmt;
+          } else if (tx.type == AccountTransactionType.transferIn &&
+              !pairedAccTxUuids.contains(tx.uuid)) {
+            dayInflows += baseAmt;
+            dayInvestedDelta += baseAmt;
+          } else if (tx.type == AccountTransactionType.transferOut &&
+              !pairedAccTxUuids.contains(tx.uuid)) {
+            dayOutflows += baseAmt;
+            dayInvestedDelta -= baseAmt;
           }
 
           if (!cur.isBefore(start)) {
             if (tx.type == AccountTransactionType.dividends) {
               dividendsInPeriod += baseAmt;
-              taxesInPeriod += client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, cur);
-              feesInPeriod += client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, cur);
+              taxesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+                client,
+                tx.units,
+                TransactionUnitType.tax,
+                tx.currencyCode,
+                cur,
+              );
+              feesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+                client,
+                tx.units,
+                TransactionUnitType.fee,
+                tx.currencyCode,
+                cur,
+              );
             } else if (tx.type == AccountTransactionType.interest) {
               interestInPeriod += baseAmt;
-              taxesInPeriod += client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, cur);
+              taxesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+                client,
+                tx.units,
+                TransactionUnitType.tax,
+                tx.currencyCode,
+                cur,
+              );
+              feesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+                client,
+                tx.units,
+                TransactionUnitType.fee,
+                tx.currencyCode,
+                cur,
+              );
             } else if (tx.type == AccountTransactionType.interestCharge) {
               interestInPeriod -= baseAmt;
+              taxesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+                client,
+                tx.units,
+                TransactionUnitType.tax,
+                tx.currencyCode,
+                cur,
+              );
+              feesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+                client,
+                tx.units,
+                TransactionUnitType.fee,
+                tx.currencyCode,
+                cur,
+              );
             } else if (tx.type == AccountTransactionType.fees) {
               feesInPeriod += baseAmt;
             } else if (tx.type == AccountTransactionType.feesRefund) {
@@ -125,18 +366,86 @@ class _PerformanceEngine {
           sharesBySec[tx.securityUuid] = (sharesBySec[tx.securityUuid] ?? 0.0) + deltaShares;
 
           final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(client, tx.amount, tx.currencyCode, cur, tx.units);
-          // Inbound/outbound deliveries are external flows (they don't touch a cash account)
+          if (tx.shares > 1e-8 &&
+              (tx.type == PortfolioTransactionType.buy ||
+                  tx.type == PortfolioTransactionType.deliveryInbound ||
+                  tx.type == PortfolioTransactionType.sell ||
+                  tx.type == PortfolioTransactionType.deliveryOutbound)) {
+            final grossNative = tx.grossValue;
+            if (grossNative > 1e-9) {
+              final grossBase = PortfolioAnalyticsEngine._txAmountInBase(
+                client,
+                grossNative,
+                tx.currencyCode,
+                cur,
+                tx.units,
+              );
+              lastTxPriceBaseBySec[tx.securityUuid] = grossBase / tx.shares;
+            }
+          }
+
+          // Inbound/outbound deliveries are external flows (they don't touch a cash account).
+          // Unpaired portfolio transfers (e.g. single-portfolio filtered views) are also external
+          // flows valued at market value on [cur] so amountRaw == 0 never blows up TTWROR.
           if (tx.type == PortfolioTransactionType.deliveryInbound) {
             dayInflows += baseAmt;
             dayInvestedDelta += baseAmt;
           } else if (tx.type == PortfolioTransactionType.deliveryOutbound) {
             dayOutflows += baseAmt;
             dayInvestedDelta -= baseAmt;
+          } else if ((tx.type == PortfolioTransactionType.transferIn ||
+                  tx.type == PortfolioTransactionType.transferOut) &&
+              !pairedPortTxUuids.contains(tx.uuid)) {
+            double transferFlowBase = 0.0;
+            final sec = securityByUuid[tx.securityUuid];
+            final quotedNative = sec?.getPriceOnOrNull(cur);
+            if (sec != null && quotedNative != null && quotedNative > 1e-9) {
+              transferFlowBase = client.convertCurrency(
+                tx.shares * quotedNative,
+                sec.currencyCode,
+                client.baseCurrency,
+                cur,
+              );
+            } else if (baseAmt > 1e-9) {
+              transferFlowBase = baseAmt;
+            } else if (lastTxPriceBaseBySec[tx.securityUuid] != null) {
+              transferFlowBase = tx.shares * lastTxPriceBaseBySec[tx.securityUuid]!;
+            } else {
+              final carriedLots = client.transientTransferFifoLots[tx.uuid];
+              if (carriedLots != null && carriedLots.isNotEmpty) {
+                transferFlowBase =
+                    carriedLots.fold(0.0, (sum, lot) => sum + lot.costBasisBase);
+              }
+            }
+            if (tx.type == PortfolioTransactionType.transferIn) {
+              if (tx.shares > 1e-8 &&
+                  transferFlowBase > 1e-9 &&
+                  lastTxPriceBaseBySec[tx.securityUuid] == null) {
+                lastTxPriceBaseBySec[tx.securityUuid] = transferFlowBase / tx.shares;
+              }
+              dayInflows += transferFlowBase;
+              dayInvestedDelta += transferFlowBase;
+            } else {
+              dayOutflows += transferFlowBase;
+              dayInvestedDelta -= transferFlowBase;
+            }
           }
 
           if (!cur.isBefore(start)) {
-            feesInPeriod += client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, cur);
-            taxesInPeriod += client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, cur);
+            feesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+              client,
+              tx.units,
+              TransactionUnitType.fee,
+              tx.currencyCode,
+              cur,
+            );
+            taxesInPeriod += PortfolioAnalyticsEngine._txUnitTotalInBase(
+              client,
+              tx.units,
+              TransactionUnitType.tax,
+              tx.currencyCode,
+              cur,
+            );
           }
         }
       }
@@ -144,17 +453,40 @@ class _PerformanceEngine {
       final dayExternalFlow = dayInflows - dayOutflows;
       cumulativeInvested += dayInvestedDelta;
 
-      // Compute end-of-day valuation
+      // Compute end-of-day valuation (including in-transit assets for delayed internal transfers)
       double secVal = 0.0;
-      sharesBySec.forEach((secUuid, shares) {
-        if (shares.abs() > 1e-8) {
+      final isWeekend = cur.weekday == DateTime.saturday || cur.weekday == DateTime.sunday;
+      final prevDay = isWeekend ? DateTime(cur.year, cur.month, cur.day - 1) : cur;
+      bool hasWeekendSecurityPriceMove = false;
+      final allSecUuids = {...sharesBySec.keys, ...inTransitSharesBySec.keys};
+      for (final secUuid in allSecUuids) {
+        final effectiveShares =
+            (sharesBySec[secUuid] ?? 0.0) + (inTransitSharesBySec[secUuid] ?? 0.0);
+        if (effectiveShares.abs() > 1e-8) {
           final sec = securityByUuid[secUuid];
           if (sec != null) {
-            final nativeVal = shares * sec.getPriceOn(cur);
-            secVal += client.convertCurrency(nativeVal, sec.currencyCode, client.baseCurrency, cur);
+            final quotedNative = sec.getPriceOnOrNull(cur);
+            if (quotedNative != null) {
+              final nativeVal = effectiveShares * quotedNative;
+              secVal += client.convertCurrency(nativeVal, sec.currencyCode, client.baseCurrency, cur);
+              if (isWeekend && !hasWeekendSecurityPriceMove) {
+                final prevQuotedNative = sec.getPriceOnOrNull(prevDay);
+                if (prevQuotedNative != null &&
+                    (quotedNative - prevQuotedNative).abs() > 1e-12) {
+                  hasWeekendSecurityPriceMove = true;
+                }
+              }
+            } else {
+              // Purchase predates available quote history: value at last execution price
+              // instead of backfilling a future quote onto earlier dates.
+              final fallbackUnitBase = lastTxPriceBaseBySec[secUuid];
+              if (fallbackUnitBase != null) {
+                secVal += effectiveShares * fallbackUnitBase;
+              }
+            }
           }
         }
-      });
+      }
 
       double cashVal = 0.0;
       cashByAcc.forEach((accUuid, bal) {
@@ -165,19 +497,38 @@ class _PerformanceEngine {
           }
         }
       });
+      inTransitCashByCurr.forEach((curr, bal) {
+        if (bal.abs() > 1e-6) {
+          cashVal += client.convertCurrency(bal, curr, client.baseCurrency, cur);
+        }
+      });
 
       final totalWealth = secVal + cashVal;
 
       // Compute daily TTWROR return (exact Portfolio Performance convention:
       // inflows enter at start of day -> denom = prevWealth + dayInflows;
       // outflows leave at end of day -> endAdjusted = totalWealth + dayOutflows).
-      // Guard against negative starting equity (overdraft/margin debt) so a deposit
-      // covering a negative balance never creates a near-zero denominator explosion.
-      double dailyReturn = 0.0;
+      // When starting wealth is negative (overdraft/unfunded buy) or denom <= 0,
+      // normalize dayGain by gross capital at risk so drawdown & recovery are tracked
+      // accurately instead of freezing at 0% or exploding near zero equity.
       final denom = prevWealth + dayInflows;
+      final endAdjusted = totalWealth + dayOutflows;
+      final dayGain = endAdjusted - denom;
+      double effectiveDenom;
       if (prevWealth >= -1e-4 && denom > 1e-4) {
-        final endAdjusted = totalWealth + dayOutflows;
-        dailyReturn = (endAdjusted / denom) - 1.0;
+        effectiveDenom = denom;
+      } else {
+        effectiveDenom = max(denom, max(prevWealth.abs(), prevSecVal.abs()));
+        if (effectiveDenom <= 1e-4 && secVal > 1e-4 && dayGain.abs() > 1e-9) {
+          // Day-1 unfunded buy (cash = -cost, sec = value, prevWealth = 0):
+          // deployed security cost is (secVal - dayGain).
+          effectiveDenom = (secVal - dayGain).abs();
+        }
+      }
+
+      double dailyReturn = 0.0;
+      if (effectiveDenom > 1e-4 && dayGain.abs() > 1e-12) {
+        dailyReturn = dayGain / effectiveDenom;
       }
       if (dailyReturn.isNaN || dailyReturn.isInfinite) {
         dailyReturn = 0.0;
@@ -187,7 +538,9 @@ class _PerformanceEngine {
       }
 
       // Accumulate global monthly & yearly heatmap factors
-      if (totalWealth > 1e-4 || prevWealth > 1e-4) {
+      final isInvestedDay =
+          effectiveDenom > 1e-4 || totalWealth.abs() > 1e-4 || prevWealth.abs() > 1e-4 || secVal.abs() > 1e-4;
+      if (isInvestedDay) {
         final yMap = monthlyFactor.putIfAbsent(cur.year, () => {});
         yMap[cur.month] = (yMap[cur.month] ?? 1.0) * (1.0 + dailyReturn);
         yearlyFactor[cur.year] = (yearlyFactor[cur.year] ?? 1.0) * (1.0 + dailyReturn);
@@ -211,16 +564,24 @@ class _PerformanceEngine {
         }
 
         ttwrorFactor *= (1.0 + dailyReturn);
-        // Track only active trading days (Mon-Fri, plus weekends ONLY if non-zero e.g. crypto)
-        final isWeekend = cur.weekday == DateTime.saturday || cur.weekday == DateTime.sunday;
-        if (isWeekend) {
-          weekendDaysInPeriod++;
-          if (dailyReturn.abs() > 1e-10) {
-            activeWeekendDaysInPeriod++;
-            dailyReturnsInPeriod.add(dailyReturn);
+        // Track only invested active trading days so uninvested weekdays never dilute
+        // volatility/Sharpe/Sortino with fake 0.0 returns, and only actual weekend
+        // security price moves (not weekend dividends/FX ticks) classify 24/7 crypto.
+        // For 24/7 assets scaled by 365.25, keep ALL invested calendar days (including
+        // zero-return weekend days) so flat weekends are never dropped from the sample.
+        if (isInvestedDay) {
+          allCalendarReturnsInPeriod.add(dailyReturn);
+          if (isWeekend) {
+            weekendDaysInPeriod++;
+            if (hasWeekendSecurityPriceMove) {
+              activeCryptoWeekendDaysInPeriod++;
+            }
+            if (dailyReturn.abs() > 1e-10) {
+              tradingDayReturnsInPeriod.add(dailyReturn);
+            }
+          } else {
+            tradingDayReturnsInPeriod.add(dailyReturn);
           }
-        } else {
-          dailyReturnsInPeriod.add(dailyReturn);
         }
 
         if (ttwrorFactor > periodPeakFactor) {
@@ -244,13 +605,14 @@ class _PerformanceEngine {
       }
 
       prevWealth = totalWealth;
+      prevSecVal = secVal;
       // Calendar-day increment (NEVER Duration(days: 1) which shifts by +1h on DST spring forward!)
       cur = DateTime(cur.year, cur.month, cur.day + 1);
     }
 
     final baseIrrCashFlows = List<(DateTime, double)>.of(irrCashFlows);
     final endWealth = periodSeries.isNotEmpty ? periodSeries.last.totalWealth : 0.0;
-    if (endWealth.abs() > 1e-4) {
+    if (endWealth.abs() > 1e-4 || irrCashFlows.isNotEmpty) {
       irrCashFlows.add((end, endWealth));
     }
 
@@ -271,18 +633,22 @@ class _PerformanceEngine {
       finalIrr: irr,
       totalDays: totalDays,
     );
-    // Classify 24/7 crypto vs Mon-Fri equities based on actual weekend trading activity
-    // (immune to short Mon-Fri windows where calendar days == trading days).
+    // Classify 24/7 crypto vs Mon-Fri equities strictly from actual weekend security
+    // price activity (requires >= 2 active weekend days and > 35% of invested weekend
+    // days so a single weekend dividend or FX move on an equity week never triggers 365.25).
     final is24x7Asset = weekendDaysInPeriod > 0 &&
-        (activeWeekendDaysInPeriod / weekendDaysInPeriod) > 0.35;
+        activeCryptoWeekendDaysInPeriod >= 2 &&
+        (activeCryptoWeekendDaysInPeriod / weekendDaysInPeriod) > 0.35;
     final periodsPerYear = is24x7Asset ? 365.25 : 252.0;
+    final dailyReturnsForRisk =
+        is24x7Asset ? allCalendarReturnsInPeriod : tradingDayReturnsInPeriod;
 
     final volatility = PortfolioAnalyticsEngine._computeAnnualizedVolatility(
-      dailyReturnsInPeriod,
+      dailyReturnsForRisk,
       periodsPerYear: periodsPerYear,
     );
     final (sharpe, sortino) = PortfolioAnalyticsEngine._computeSharpeAndSortino(
-      dailyReturnsInPeriod,
+      dailyReturnsForRisk,
       annualizedVolatility: volatility,
       riskFreeRate: riskFreeRate,
       periodsPerYear: periodsPerYear,
@@ -375,7 +741,7 @@ class _PerformanceEngine {
       }
 
       final flows = List<(DateTime, double)>.of(prefixFlows);
-      if (pt.totalWealth.abs() > 1e-4) {
+      if (pt.totalWealth.abs() > 1e-4 || prefixFlows.isNotEmpty) {
         flows.add((pt.date, pt.totalWealth));
       }
       final rawIrr = PortfolioAnalyticsEngine._solveIrr(flows);
@@ -389,9 +755,9 @@ class _PerformanceEngine {
       if (elapsedDays > 0 && elapsedDays < 14 && totalDays >= 14) {
         final base = 1.0 + rawIrr;
         final damped = base > 0 ? pow(base, elapsedDays / 14.0).toDouble() - 1.0 : rawIrr;
-        sampleValues[s] = damped.clamp(-0.99, 5.0);
+        sampleValues[s] = damped.clamp(-1.0, 5.0);
       } else {
-        sampleValues[s] = rawIrr.clamp(-0.99, 10.0);
+        sampleValues[s] = rawIrr.clamp(-1.0, 10.0);
       }
     }
 

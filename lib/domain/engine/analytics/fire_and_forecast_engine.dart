@@ -98,7 +98,8 @@ class _FireAndForecastEngine {
   static double estimateAverageMonthlySavings(PortfolioClient client, {DateTime? asOfDate}) {
     final end = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
     final first = PortfolioAnalyticsEngine.getFirstActivityDate(client, end);
-    final oneYearAgo = DateTime(end.year - 1, end.month, end.day + 1);
+    final oneYearAgoBase = PortfolioAnalyticsEngine._subtractMonths(end, 12);
+    final oneYearAgo = DateTime(oneYearAgoBase.year, oneYearAgoBase.month, oneYearAgoBase.day + 1);
     final windowStart = first.isAfter(oneYearAgo) ? first : oneYearAgo;
 
     double netFlows = 0.0;
@@ -155,8 +156,8 @@ class _FireAndForecastEngine {
   }) {
     final years = horizonYears.clamp(1, 50);
     final rMed = expectedAnnualReturn.clamp(-0.10, 0.30);
-    final rPess = (rMed - 0.02).clamp(0.0, 0.28);
-    final rOpt = (rMed + 0.02).clamp(0.01, 0.35);
+    final rPess = (rMed - 0.02).clamp(-0.12, 0.28);
+    final rOpt = (rMed + 0.02).clamp(-0.08, 0.35);
     final fireTarget = safeWithdrawalRate > 1e-6
         ? (targetMonthlyPassiveIncome * 12.0) / safeWithdrawalRate
         : 0.0;
@@ -233,7 +234,8 @@ class _FireAndForecastEngine {
   }) {
     final now = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
     // Exact trailing 12-month window (J-1yr, J]: excludes J-1yr to avoid 366-day double-counting
-    final ttmStart = DateTime(now.year - 1, now.month, now.day + 1);
+    final oneYearAgo = PortfolioAnalyticsEngine._subtractMonths(now, 12);
+    final ttmStart = DateTime(oneYearAgo.year, oneYearAgo.month, oneYearAgo.day + 1);
     final stmt = statement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: now);
 
     final currentSharesBySec = {for (final p in stmt.positions) p.security.uuid: p.shares};
@@ -284,11 +286,12 @@ class _FireAndForecastEngine {
       return best >= 0 ? tl[best].$2 : 0.0;
     }
 
-    // Aggregate projected amounts by calendar month (1..12) and TTM by security
+    // Aggregate projected amounts by calendar month (1..12) and share-scaled TTM by security
     final projectedByMonthOfYear = <int, double>{for (int m = 1; m <= 12; m++) m: 0.0};
-    final ttmBySec = <String, double>{};
+    final scaledTtmBySec = <String, double>{};
 
     for (final acc in client.accounts) {
+      final currentAccBalance = acc.balanceOn(now);
       for (final tx in acc.transactions) {
         final d = PortfolioAnalyticsEngine._dayOnly(tx.date);
         if (d.isBefore(ttmStart) || d.isAfter(now)) continue;
@@ -307,16 +310,35 @@ class _FireAndForecastEngine {
         double projectedAmt = tx.type == AccountTransactionType.interestCharge ? -baseAmt : baseAmt;
 
         if (tx.type == AccountTransactionType.dividends && tx.securityUuid != null) {
-          ttmBySec[tx.securityUuid!] = (ttmBySec[tx.securityUuid!] ?? 0.0) + baseAmt;
           final curShares = currentSharesBySec[tx.securityUuid!] ?? 0.0;
           if (curShares <= 1e-8) {
             projectedAmt = 0.0; // Position fully sold -> don't project future dividend
           } else {
-            final pastShares = sharesOnDate(tx.securityUuid!, d);
+            final pastShares = tx.shares > 1e-8 ? tx.shares : sharesOnDate(tx.securityUuid!, d);
             if (pastShares > 1e-8) {
-              final scale = (curShares / pastShares).clamp(0.1, 10.0);
-              projectedAmt = baseAmt * scale;
+              final scale = curShares / pastShares;
+              if (scale.isFinite && scale > 0) {
+                projectedAmt = baseAmt * scale;
+              }
             }
+            // Accumulate share-scaled TTM payout so Yield on Cost reflects current held shares
+            // (selling 99% of a position never divides unscaled TTM by the tiny remaining FIFO cost).
+            scaledTtmBySec[tx.securityUuid!] =
+                (scaledTtmBySec[tx.securityUuid!] ?? 0.0) + projectedAmt;
+          }
+        } else if (tx.type == AccountTransactionType.interest) {
+          // Emptied, overdrawn, or retired cash accounts must not keep projecting historical interest.
+          if (acc.isRetired || currentAccBalance <= 1e-6) {
+            projectedAmt = 0.0;
+          } else {
+            final pastAccBalance = acc.balanceOn(d);
+            if (pastAccBalance > 1e-6 && currentAccBalance < pastAccBalance) {
+              projectedAmt = baseAmt * (currentAccBalance / pastAccBalance);
+            }
+          }
+        } else if (tx.type == AccountTransactionType.interestCharge) {
+          if (acc.isRetired || currentAccBalance.abs() <= 1e-6) {
+            projectedAmt = 0.0;
           }
         }
         projectedByMonthOfYear[d.month] = (projectedByMonthOfYear[d.month] ?? 0.0) + projectedAmt;
@@ -333,10 +355,10 @@ class _FireAndForecastEngine {
     }
 
     final yocBySec = <String, double>{};
-    ttmBySec.forEach((secUuid, ttmVal) {
+    scaledTtmBySec.forEach((secUuid, scaledTtmVal) {
       final cost = costBasisBySec[secUuid] ?? 0.0;
       if (cost > 1e-6) {
-        yocBySec[secUuid] = ttmVal / cost;
+        yocBySec[secUuid] = scaledTtmVal / cost;
       }
     });
 

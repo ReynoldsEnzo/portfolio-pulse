@@ -16,13 +16,76 @@ class _StatementEngine {
     final end = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
     final endOfDay = DateTime(end.year, end.month, end.day, 23, 59, 59);
 
-    // 1. Collect all portfolio transactions chronologically for FIFO lots
+    // 1. Identify paired internal portfolio transfers across ALL portfolios in [client]
+    //    (so transfers between two in-scope portfolios cancel out in the global FIFO pool,
+    //    while cross-envelope transfers in a filtered single-portfolio view preserve FIFO
+    //    cost basis and never book fake realized capital gains).
+    final internalTransferTxUuids = <String>{};
+    if (client.portfolios.length >= 2) {
+      final transferInByUuid = <String, (String portUuid, PortfolioTransaction tx)>{};
+      final unmatchedOuts = <(String portUuid, PortfolioTransaction tx)>[];
+      final unmatchedIns = <(String portUuid, PortfolioTransaction tx)>[];
+      for (final p in client.portfolios) {
+        for (final tx in p.transactions) {
+          if (tx.type == PortfolioTransactionType.transferIn) {
+            transferInByUuid[tx.uuid] = (p.uuid, tx);
+          }
+        }
+      }
+      for (final p in client.portfolios) {
+        for (final tx in p.transactions) {
+          if (tx.type == PortfolioTransactionType.transferOut) {
+            final toTxUuid = tx.crossEntry?.portfolioToTxUuid;
+            final target = toTxUuid != null ? transferInByUuid[toTxUuid] : null;
+            if (target != null && target.$1 != p.uuid) {
+              internalTransferTxUuids.add(tx.uuid);
+              internalTransferTxUuids.add(target.$2.uuid);
+            } else {
+              unmatchedOuts.add((p.uuid, tx));
+            }
+          }
+        }
+      }
+      for (final entry in transferInByUuid.values) {
+        if (!internalTransferTxUuids.contains(entry.$2.uuid)) {
+          unmatchedIns.add(entry);
+        }
+      }
+      unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+      unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+      final usedIns = <int>{};
+      for (final (outPortUuid, outTx) in unmatchedOuts) {
+        int bestIdx = -1;
+        int bestDayDiff = 1 << 30;
+        for (int i = 0; i < unmatchedIns.length; i++) {
+          if (usedIns.contains(i)) continue;
+          final (inPortUuid, inTx) = unmatchedIns[i];
+          if (inPortUuid == outPortUuid) continue;
+          if (inTx.securityUuid != outTx.securityUuid) continue;
+          if ((inTx.shares - outTx.shares).abs() > 1e-6) continue;
+          final dayDiff =
+              PortfolioAnalyticsEngine._calendarDaysBetween(outTx.date, inTx.date).abs();
+          if (dayDiff <= 30 && dayDiff < bestDayDiff) {
+            bestDayDiff = dayDiff;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          usedIns.add(bestIdx);
+          internalTransferTxUuids.add(outTx.uuid);
+          internalTransferTxUuids.add(unmatchedIns[bestIdx].$2.uuid);
+        }
+      }
+    }
+
+    // Collect all portfolio transactions chronologically for FIFO lots
     final allPortTxs = <PortfolioTransaction>[];
     for (final p in client.portfolios) {
       for (final tx in p.transactions) {
         if (!tx.date.isAfter(endOfDay)) allPortTxs.add(tx);
       }
     }
+    final secByUuid = {for (final s in client.securities) s.uuid: s};
     // Sort by calendar day first, always placing purchases/inflows before sales/outflows
     // on the same calendar day (prevents false short-sells when a date-only 00:00 sell
     // shares a day with a timestamped buy), then by timestamp & UUID for determinism.
@@ -51,11 +114,15 @@ class _StatementEngine {
     final fallbackFxCurrencies = <String>{};
 
     double convertTracked(double amt, String fromCurr, DateTime dt) {
-      if (fromCurr.isEmpty || fromCurr.toUpperCase() == client.baseCurrency.toUpperCase()) {
+      final fTrim = fromCurr.trim();
+      final bTrim = client.baseCurrency.trim();
+      if (fTrim.isEmpty || fTrim == bTrim) {
         return amt;
       }
-      final info = client.getExchangeRateInfo(fromCurr, client.baseCurrency, dt);
-      if (info.isFallback) fallbackFxCurrencies.add(fromCurr.toUpperCase());
+      final info = client.getExchangeRateInfo(fTrim, bTrim, dt);
+      if (info.isFallback) {
+        fallbackFxCurrencies.add(PortfolioClient.resolveCurrencyUnit(fTrim).major);
+      }
       return amt * info.rate;
     }
 
@@ -168,9 +235,57 @@ class _StatementEngine {
             }
           }
         case PortfolioTransactionType.transferIn:
+          if (internalTransferTxUuids.contains(tx.uuid)) break;
+          if (tx.shares > 0) {
+            final carriedLots = client.transientTransferFifoLots[tx.uuid];
+            if (carriedLots != null && carriedLots.isNotEmpty) {
+              for (final cl in carriedLots) {
+                if (cl.shares <= 1e-9) continue;
+                lots.add(_FifoLot(cl.shares, cl.costBasisBase));
+                totalInvestedBySec[secUuid] =
+                    (totalInvestedBySec[secUuid] ?? 0.0) + cl.costBasisBase;
+              }
+            } else {
+              double fallbackCost = amountBase;
+              if (fallbackCost <= 1e-9) {
+                final sec = secByUuid[secUuid];
+                final priceNative = sec?.getPriceOnOrNull(tx.date);
+                if (sec != null && priceNative != null && priceNative > 1e-9) {
+                  fallbackCost = convertTracked(tx.shares * priceNative, sec.currencyCode, tx.date);
+                }
+              }
+              lots.add(_FifoLot(tx.shares, fallbackCost));
+              totalInvestedBySec[secUuid] =
+                  (totalInvestedBySec[secUuid] ?? 0.0) + fallbackCost;
+            }
+          }
         case PortfolioTransactionType.transferOut:
-          // Internal portfolio transfers cancel out across the total client FIFO pool
-          break;
+          if (internalTransferTxUuids.contains(tx.uuid)) break;
+          // Cross-envelope depot transfer out: remove FIFO lots & reduce invested capital
+          // WITHOUT booking any realized capital gain (a transfer is not a sale!).
+          if (tx.shares > 0) {
+            double remainingToTransfer = tx.shares;
+            double consumedCost = 0.0;
+            while (remainingToTransfer > 1e-9 && lots.isNotEmpty) {
+              final lot = lots.first;
+              if (lot.shares <= remainingToTransfer + 1e-9) {
+                consumedCost += lot.costBasisBase;
+                remainingToTransfer -= lot.shares;
+                lots.removeAt(0);
+              } else {
+                final ratio = remainingToTransfer / lot.shares;
+                final costPart = lot.costBasisBase * ratio;
+                consumedCost += costPart;
+                lot.shares -= remainingToTransfer;
+                lot.costBasisBase -= costPart;
+                remainingToTransfer = 0.0;
+              }
+            }
+            if (consumedCost > 0) {
+              totalInvestedBySec[secUuid] =
+                  max(0.0, (totalInvestedBySec[secUuid] ?? 0.0) - consumedCost);
+            }
+          }
       }
     }
 
@@ -294,9 +409,21 @@ class _StatementEngine {
 
       if (shares.abs() <= 1e-8) continue;
 
-      final priceNative = sec.getPriceOn(end);
-      final valueNative = shares * priceNative;
-      final valueBase = convertTracked(valueNative, sec.currencyCode, end);
+      final quotedPriceNative = sec.getPriceOnOrNull(end);
+      final double priceNative;
+      final double valueBase;
+      if (quotedPriceNative != null) {
+        priceNative = quotedPriceNative;
+        valueBase = convertTracked(shares * priceNative, sec.currencyCode, end);
+      } else if (costBasis.abs() > 1e-8) {
+        // No quote on or before asOfDate: value at cost basis instead of backfilling a future quote
+        valueBase = costBasis;
+        final rateToBase = convertTracked(1.0, sec.currencyCode, end);
+        priceNative = rateToBase > 1e-9 ? (costBasis / shares).abs() / rateToBase : 0.0;
+      } else {
+        priceNative = 0.0;
+        valueBase = 0.0;
+      }
 
       // Compute 24h / previous trading session change (both amount and ratio in baseCurrency,
       // and strictly zeroed out if the latest or prior quote is stale > 7 calendar days).

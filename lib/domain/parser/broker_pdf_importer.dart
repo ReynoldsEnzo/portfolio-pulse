@@ -169,6 +169,73 @@ class BrokerPdfImporter {
   static const String _numberPattern =
       r"(\d{1,3}(?:[ \t'’]\d{3})+(?!\d)(?:[.,]\d+)?|\d{1,3}(?:\.\d{3})+(?!\d)(?:,\d+)?|\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:[.,]\d+)?)";
 
+  /// Optional leading currency prefix before a labeled amount (strictly horizontal whitespace).
+  static const String _optionalCurrencyPrefix =
+      r'(?:(?:US\$|EUR|USD|CHF|GBP|GBX|GBp|CAD|JPY|AUD|SEK|NOK|DKK|PLN|HKD|SGD|NZD|ZAR|ZAc|ILS|ILA|USc|[€\$£¥])[ \t]*)?';
+
+  static final RegExp _currencyTokenRegex = RegExp(
+    r'(?:(?<![A-Za-z])(?:EUR|USD|CHF|GBP|GBX|GBp|CAD|JPY|AUD|SEK|NOK|DKK|PLN|HKD|SGD|NZD|ZAR|ZAc|ILS|ILA|USc)(?![A-Za-z])|US\$|[€\$£¥])',
+  );
+
+  static final RegExp _boilerplateLinePattern = RegExp(
+    r'\b(?:conditions\s+g[ée]n[ée]rales|capital\s+social|r\.?c\.?s\.?\b|siren|siret|orias|acpr|si[èe]ge\s+social|soci[ée]t[ée]\s+anonyme|mentions\s+l[ée]gales|plus-?values?\s+de\s+cession|en\s+cas\s+de\s+cession|fiscalit[ée]\s+des\s+dividendes)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _securityNameLinePattern = RegExp(
+    r'\b(?:etf|ucits|sicav|fcp|index|yield|aristocrats|reit|trust|fund|fonds|plc|corp\.?|inc\.?|ltd\.?|gmbh|ag|nv|se)\b',
+    caseSensitive: false,
+  );
+
+  static const List<String> _sharePatterns = [
+    r'quantit[ée][ \t]*(?:ex[ée]cut[ée]e|n[ée]goci[ée]e)?[ \t]*[:\-]?[ \t]*' + _numberPattern,
+    r'nombre[ \t]+de[ \t]+(?:titres|parts|actions)[ \t]*[:\-]?[ \t]*' + _numberPattern,
+    r'nb[ \t]*titres[ \t]*[:\-]?[ \t]*' + _numberPattern,
+    r'shares?[ \t]*[:\-]?[ \t]*' + _numberPattern,
+    r'st[üu]ck[ \t]*[:\-]?[ \t]*' + _numberPattern,
+    r'qty[ \t]*[:\-]?[ \t]*' + _numberPattern,
+  ];
+
+  static const List<String> _pricePatterns = [
+    r'cours[ \t]*(?:d.ex[ée]cution|ex[ée]cut[ée]|unitaire|moyen)?[ \t]*[:\-]?[ \t]*' +
+        _optionalCurrencyPrefix +
+        _numberPattern,
+    r'prix[ \t]*(?:unitaire|d.ex[ée]cution|ex[ée]cut[ée])?[ \t]*[:\-]?[ \t]*' +
+        _optionalCurrencyPrefix +
+        _numberPattern,
+    r'ausf[üu]hrungskurs[ \t]*[:\-]?[ \t]*' + _optionalCurrencyPrefix + _numberPattern,
+    r'kurs[ \t]*[:\-]?[ \t]*' + _optionalCurrencyPrefix + _numberPattern,
+    r'price[ \t]*[:\-]?[ \t]*' + _optionalCurrencyPrefix + _numberPattern,
+  ];
+
+  static const List<String> _feePatterns = [
+    r'(?:frais[ \t]+de[ \t]+courtage|frais[ \t]+totaux|frais|courtages?|commissions?|fremdkostenzuschlag|ordergeb[üu]hr)[ \t]*[:\-]?[ \t]*' +
+        _optionalCurrencyPrefix +
+        _numberPattern,
+    r'fees?[ \t]*[:\-]?[ \t]*' + _optionalCurrencyPrefix + _numberPattern,
+  ];
+
+  static const List<String> _taxPatterns = [
+    r'(?:taxe[ \t]+sur[ \t]+les[ \t]+transactions[ \t]+financi[èe]res|droit[ \t]+de[ \t]+timbre|imp[ôo]ts?|taxes?|retenue[ \t]+[àa][ \t]+la[ \t]+source|pr[ée]l[èe]vements?[ \t]+sociaux|ttf|steuer|withholding[ \t]+tax)[ \t]*[:\-]?[ \t]*' +
+        _optionalCurrencyPrefix +
+        _numberPattern,
+  ];
+
+  static const List<String> _totalPatterns = [
+    r'montant[ \t]+(?:total[ \t]+)?net[ \t]*(?:[àa][ \t]*(?:votre[ \t]*)?(?:d[ée]bit|cr[ée]dit)|r[ée]gl[ée]|pay[ée])?[ \t]*[:\-]?[ \t]*' +
+        _optionalCurrencyPrefix +
+        _numberPattern,
+    r'net[ \t]+[àa][ \t]+(?:payer|cr[ée]diter|d[ée]biter)[ \t]*[:\-]?[ \t]*' +
+        _optionalCurrencyPrefix +
+        _numberPattern,
+    r'total[ \t]*(?:net|g[ée]n[ée]ral|amount)?[ \t]*[:\-]?[ \t]*' +
+        _optionalCurrencyPrefix +
+        _numberPattern,
+    r'gesamt(?:betrag)?[ \t]*[:\-]?[ \t]*' + _optionalCurrencyPrefix + _numberPattern,
+    r'net[ \t]+amount[ \t]*[:\-]?[ \t]*' + _optionalCurrencyPrefix + _numberPattern,
+    r'montant[ \t]+brut[ \t]*[:\-]?[ \t]*' + _optionalCurrencyPrefix + _numberPattern,
+  ];
+
   static final RegExp _quantFieldLinePattern = RegExp(
     r'\b(?:quantit[ée]|nombre[ \t]+de[ \t]+(?:titres|parts|actions)|nb[ \t]*titres|shares?|st[üu]ck|qty|cours|prix|ausf[üu]hrungskurs|kurs|price|frais|courtages?|commissions?|fees?|taxe|imp[ôo]ts?|ttf|steuer|withholding|montant|net[ \t]+[àa]|total|gesamt(?:betrag)?|net[ \t]+amount)\b',
     caseSensitive: false,
@@ -278,21 +345,10 @@ class BrokerPdfImporter {
       broker = fallbackBroker;
     }
 
-    // 2. Detect operation type
-    ParsedBrokerMode mode = ParsedBrokerMode.buy;
-    if (lower.contains('dividende') ||
-        lower.contains('dividend') ||
-        lower.contains('ausschüttung') ||
-        lower.contains('détachement') ||
-        lower.contains('coupon')) {
-      mode = ParsedBrokerMode.dividend;
-    } else if (lower.contains('vente') ||
-        lower.contains('cession') ||
-        lower.contains('verkauf') ||
-        lower.contains('sell order') ||
-        RegExp(r'\bsell\b').hasMatch(lower)) {
-      mode = ParsedBrokerMode.sell;
-    }
+    // 2. Detect operation type using anchored operation lines/fields so security names
+    //    (e.g. "Vanguard High Dividend Yield ETF") and legal boilerplate (e.g.
+    //    "conditions générales de vente") never misclassify the transaction.
+    final mode = _detectMode(normalized);
 
     // 3. Extract ISIN
     final isinMatch = RegExp(r'\b([A-Z]{2}[A-Z0-9]{9}[0-9])\b').firstMatch(normalized);
@@ -303,31 +359,17 @@ class BrokerPdfImporter {
     final dateDetected = extractedDate != null || fallbackDate != null;
     final date = extractedDate ?? fallbackDate ?? DateTime.now();
 
-    // 5. Extract Currency
-    String currency = 'EUR';
-    if (RegExp(r'\bUSD\b|\$').hasMatch(normalized) && !RegExp(r'\bEUR\b|€').hasMatch(normalized)) {
-      currency = 'USD';
-    } else if (RegExp(r'\bCHF\b').hasMatch(normalized) && !RegExp(r'\bEUR\b|€').hasMatch(normalized)) {
-      currency = 'CHF';
-    } else if (RegExp(r'\bGBP\b|£').hasMatch(normalized) && !RegExp(r'\bEUR\b|€').hasMatch(normalized)) {
-      currency = 'GBP';
-    }
+    // 5. Extract Currency prioritizing transaction amount/price lines over legal footers
+    final currency = _extractCurrency(normalized);
 
-    // Detect document-wide decimal convention (EU comma vs US dot) so single-separator
-    // thousands like "1.000 EUR" vs "1,000 USD" are disambiguated from 3-decimal shares.
+    // Detect document-wide decimal convention (EU comma vs US dot) while ignoring
+    // dotted dates (DD.MM.YYYY) and legal boilerplate.
     final numberStyle = _detectNumberStyle(normalized);
 
     // 6. Extract quantitative fields (horizontal whitespace only — never bleeds across \n)
     final shares = _extractLabeledNumber(
           normalized,
-          [
-            r'quantit[ée][ \t]*(?:ex[ée]cut[ée]e|n[ée]goci[ée]e)?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'nombre[ \t]+de[ \t]+(?:titres|parts|actions)[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'nb[ \t]*titres[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'shares?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'st[üu]ck[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'qty[ \t]*[:\-]?[ \t]*' + _numberPattern,
-          ],
+          _sharePatterns,
           style: numberStyle,
           preferTripleDigitThousands: false,
         ) ??
@@ -335,53 +377,37 @@ class BrokerPdfImporter {
 
     final unitPrice = _extractLabeledNumber(
           normalized,
-          [
-            r'cours[ \t]*(?:d.ex[ée]cution|ex[ée]cut[ée]|unitaire|moyen)?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'prix[ \t]*(?:unitaire|d.ex[ée]cution|ex[ée]cut[ée])?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'ausf[üu]hrungskurs[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'kurs[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'price[ \t]*[:\-]?[ \t]*' + _numberPattern,
-          ],
+          _pricePatterns,
           style: numberStyle,
-          preferTripleDigitThousands: true,
+          preferTripleDigitThousands: false,
         ) ??
         0.0;
 
     final fees = _extractLabeledNumber(
           normalized,
-          [
-            r'(?:frais[ \t]+de[ \t]+courtage|frais[ \t]+totaux|frais|courtages?|commissions?|fremdkostenzuschlag|ordergeb[üu]hr)[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'fees?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-          ],
+          _feePatterns,
           style: numberStyle,
-          preferTripleDigitThousands: true,
+          preferTripleDigitThousands: false,
         ) ??
         0.0;
 
     final taxes = _extractLabeledNumber(
           normalized,
-          [
-            r'(?:taxe[ \t]+sur[ \t]+les[ \t]+transactions[ \t]+financi[èe]res|droit[ \t]+de[ \t]+timbre|imp[ôo]ts?|taxes?|retenue[ \t]+[àa][ \t]+la[ \t]+source|pr[ée]l[èe]vements?[ \t]+sociaux|ttf|steuer|withholding[ \t]+tax)[ \t]*[:\-]?[ \t]*' + _numberPattern,
-          ],
+          _taxPatterns,
           style: numberStyle,
-          preferTripleDigitThousands: true,
+          preferTripleDigitThousands: false,
         ) ??
         0.0;
 
-    double total = _extractLabeledNumber(
-          normalized,
-          [
-            r'montant[ \t]+(?:total[ \t]+)?net[ \t]*(?:[àa][ \t]*(?:votre[ \t]*)?(?:d[ée]bit|cr[ée]dit)|r[ée]gl[ée]|pay[ée])?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'net[ \t]+[àa][ \t]+(?:payer|cr[ée]diter|d[ée]biter)[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'total[ \t]*(?:net|g[ée]n[ée]ral|amount)?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'gesamt(?:betrag)?[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'net[ \t]+amount[ \t]*[:\-]?[ \t]*' + _numberPattern,
-            r'montant[ \t]+brut[ \t]*[:\-]?[ \t]*' + _numberPattern,
-          ],
-          style: numberStyle,
-          preferTripleDigitThousands: true,
-        ) ??
-        0.0;
+    double total = _extractTotalAmount(
+      normalized,
+      style: numberStyle,
+      mode: mode,
+      shares: shares,
+      unitPrice: unitPrice,
+      fees: fees,
+      taxes: taxes,
+    );
 
     if (total <= 0 && shares > 0 && unitPrice > 0) {
       final gross = shares * unitPrice;
@@ -468,12 +494,300 @@ class BrokerPdfImporter {
     return null;
   }
 
+  static bool _isBoilerplateLine(String line) => _boilerplateLinePattern.hasMatch(line);
+
+  static ParsedBrokerMode _detectMode(String normalized) {
+    final buyLine = RegExp(
+      r"^(?:(?:ordre|avis|confirmation|bordereau)\s+d['’]|ex[ée]cution\s+d['’]un\s+ordre\s+d['’])?(?:achat(?:\s+(?:au\s+comptant|srd|titres?|en\s+bourse))?|acquisition|souscription|kauf(?:\s+order)?|wertpapierkauf|buy(?:\s+order)?|purchase)\b",
+      caseSensitive: false,
+    );
+    final buyField = RegExp(
+      r"\b(?:sens|type(?:\s+d['’](?:ordre|op[ée]ration))?|op[ée]ration|nature(?:\s+de\s+l['’]op[ée]ration)?|order\s*type|side|action|transaktion|gesch[äa]ftsart)[ \t]*[:\-][ \t]*(?:achat|acquisition|souscription|kauf|buy|purchase)\b",
+      caseSensitive: false,
+    );
+    final buyHeaderSuffix = RegExp(
+      r"[-–—:][ \t]*(?:achat(?:\s+au\s+comptant)?|kauf|buy(?:\s+order)?)\s*$",
+      caseSensitive: false,
+    );
+    final buyPhrase = RegExp(
+      r"\b(?:ordre|avis|confirmation|bordereau|ex[ée]cution\s+d['’]un\s+ordre)\s+d['’](?:achat|acquisition|souscription)\b|\bbuy\s+order\b",
+      caseSensitive: false,
+    );
+
+    final sellLine = RegExp(
+      r"^(?:(?:ordre|avis|confirmation|bordereau)\s+de\s+|ex[ée]cution\s+d['’]un\s+ordre\s+de\s+)?(?:vente(?:\s+(?:au\s+comptant|srd|titres?|en\s+bourse))?|cession(?:\s+de\s+titres)?|verkauf(?:\s+order)?|wertpapierverkauf|sell(?:\s+order)?)\b",
+      caseSensitive: false,
+    );
+    final sellField = RegExp(
+      r"\b(?:sens|type(?:\s+d['’](?:ordre|op[ée]ration))?|op[ée]ration|nature(?:\s+de\s+l['’]op[ée]ration)?|order\s*type|side|action|transaktion|gesch[äa]ftsart)[ \t]*[:\-][ \t]*(?:vente|cession|verkauf|sell)\b",
+      caseSensitive: false,
+    );
+    final sellHeaderSuffix = RegExp(
+      r"[-–—:][ \t]*(?:vente(?:\s+au\s+comptant)?|cession|verkauf|sell(?:\s+order)?)\s*$",
+      caseSensitive: false,
+    );
+    final sellPhrase = RegExp(
+      r"\b(?:ordre|avis|confirmation|bordereau|ex[ée]cution\s+d['’]un\s+ordre)\s+de\s+(?:vente|cession)\b|\bsell\s+order\b",
+      caseSensitive: false,
+    );
+
+    final divLine = RegExp(
+      r"^(?:(?:avis\s+de\s+)?(?:paiement|versement|distribution|d[ée]tachement|mise\s+en\s+paiement)\s+(?:de\s+|du\s+|des\s+|d['’])?)?(?:dividendes?|aussch[üu]ttung|ertragsgutschrift|d[ée]tachement(?:\s+de\s+coupon)?|coupon(?:\s+d['’]int[ée]r[êe]t)?|dividend(?:\s+(?:payment|distribution|credit|notice))?)\b",
+      caseSensitive: false,
+    );
+    final divField = RegExp(
+      r"\b(?:type(?:\s+d['’]op[ée]ration)?|op[ée]ration|nature(?:\s+de\s+l['’]op[ée]ration)?|event|transaktion|gesch[äa]ftsart)[ \t]*[:\-][ \t]*(?:dividendes?|aussch[üu]ttung|ertragsgutschrift|d[ée]tachement|coupon|dividend)\b",
+      caseSensitive: false,
+    );
+    final divHeaderSuffix = RegExp(
+      r"[-–—:][ \t]*(?:dividendes?|aussch[üu]ttung|ertragsgutschrift|d[ée]tachement|coupon|dividend(?:\s+payment)?)\s*$",
+      caseSensitive: false,
+    );
+    final divPhrase = RegExp(
+      r"\b(?:dividende\s+(?:brut|net|unitaire|par\s+(?:action|part|titre))|dividend\s+(?:per\s+share|amount|paid)|d[ée]tachement\s+de\s+coupon|paiement\s+de\s+dividende)\b",
+      caseSensitive: false,
+    );
+
+    bool hasBuy = false;
+    bool hasSell = false;
+    bool hasDividend = false;
+
+    for (final rawLine in normalized.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty || _isBoilerplateLine(line)) continue;
+
+      if (buyLine.hasMatch(line) ||
+          buyField.hasMatch(line) ||
+          buyHeaderSuffix.hasMatch(line) ||
+          buyPhrase.hasMatch(line)) {
+        hasBuy = true;
+      }
+      if (sellLine.hasMatch(line) ||
+          sellField.hasMatch(line) ||
+          sellHeaderSuffix.hasMatch(line) ||
+          sellPhrase.hasMatch(line)) {
+        hasSell = true;
+      }
+      // Security names like "Vanguard High Dividend Yield ETF" must not trigger dividend mode.
+      if (!_securityNameLinePattern.hasMatch(line)) {
+        if (divLine.hasMatch(line) ||
+            divField.hasMatch(line) ||
+            divHeaderSuffix.hasMatch(line) ||
+            divPhrase.hasMatch(line)) {
+          hasDividend = true;
+        }
+      }
+    }
+
+    if (hasBuy && !hasSell) return ParsedBrokerMode.buy;
+    if (hasSell && !hasBuy) return ParsedBrokerMode.sell;
+    if (hasDividend) return ParsedBrokerMode.dividend;
+    return ParsedBrokerMode.buy;
+  }
+
+  static String _normalizeCurrencyToken(String raw) {
+    switch (raw) {
+      case '€':
+        return 'EUR';
+      case r'$':
+      case r'US$':
+        return 'USD';
+      case '£':
+        return 'GBP';
+      case '¥':
+        return 'JPY';
+      case 'GBp':
+        return 'GBp';
+      case 'ZAc':
+        return 'ZAc';
+      case 'USc':
+        return 'USc';
+      case 'ILA':
+        return 'ILA';
+      default:
+        return raw.toUpperCase();
+    }
+  }
+
+  static String? _currencyNearMatch(String text, RegExpMatch match) {
+    final lineStart = text.lastIndexOf('\n', match.start) + 1;
+    final nl = text.indexOf('\n', match.end);
+    final lineEnd = nl < 0 ? text.length : nl;
+
+    // 1. Prefer currency immediately following the matched number on the same line
+    final after = text.substring(match.end, lineEnd);
+    final afterMatch = RegExp(
+      r'^[ \t]*(' + _currencyTokenRegex.pattern + r')',
+    ).firstMatch(after);
+    if (afterMatch != null) return _normalizeCurrencyToken(afterMatch.group(1)!);
+
+    // 2. Check currency prefix captured inside the label->number span (e.g. "Price: $400.00")
+    final inside = text.substring(match.start, match.end);
+    final insideMatch = _currencyTokenRegex.firstMatch(inside);
+    if (insideMatch != null) return _normalizeCurrencyToken(insideMatch.group(0)!);
+
+    // 3. Check anywhere else on that same transaction line
+    final line = text.substring(lineStart, lineEnd);
+    final lineMatch = _currencyTokenRegex.firstMatch(line);
+    if (lineMatch != null) return _normalizeCurrencyToken(lineMatch.group(0)!);
+
+    return null;
+  }
+
+  static String _extractCurrency(String normalized) {
+    // 1. Currency directly attached to Total / Net Amount lines (settlement currency)
+    for (final p in _totalPatterns) {
+      final m = RegExp(p, caseSensitive: false).firstMatch(normalized);
+      if (m != null) {
+        final c = _currencyNearMatch(normalized, m);
+        if (c != null) return c;
+      }
+    }
+
+    // 2. Currency directly attached to Price / Fees / Taxes lines
+    for (final patterns in [_pricePatterns, _feePatterns, _taxPatterns]) {
+      for (final p in patterns) {
+        final m = RegExp(p, caseSensitive: false).firstMatch(normalized);
+        if (m != null) {
+          final c = _currencyNearMatch(normalized, m);
+          if (c != null) return c;
+        }
+      }
+    }
+
+    // 3. Explicit Currency / Devise / Währung field
+    final explicitField = RegExp(
+      r'\b(?:devise(?:\s+de\s+r[èe]glement)?|currency|w[äa]hrung|monnaie)[ \t]*[:\-][ \t]*(' +
+          _currencyTokenRegex.pattern +
+          r')',
+      caseSensitive: false,
+    ).firstMatch(normalized);
+    if (explicitField != null && explicitField.group(1) != null) {
+      return _normalizeCurrencyToken(explicitField.group(1)!);
+    }
+
+    // 4. Fallback: count currency tokens adjacent to numbers on non-boilerplate lines
+    final counts = <String, int>{};
+    final numCurrRegex = RegExp(
+      r'(?:\d[ \t]*(' +
+          _currencyTokenRegex.pattern +
+          r')|(' +
+          _currencyTokenRegex.pattern +
+          r')[ \t]*\d)',
+    );
+    for (final rawLine in normalized.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty || _isBoilerplateLine(line)) continue;
+      for (final m in numCurrRegex.allMatches(line)) {
+        final tok = m.group(1) ?? m.group(2);
+        if (tok != null) {
+          final norm = _normalizeCurrencyToken(tok);
+          counts[norm] = (counts[norm] ?? 0) + 1;
+        }
+      }
+    }
+    if (counts.isNotEmpty) {
+      String best = counts.keys.first;
+      int bestCount = counts[best]!;
+      counts.forEach((k, v) {
+        if (v > bestCount) {
+          best = k;
+          bestCount = v;
+        }
+      });
+      return best;
+    }
+
+    return 'EUR';
+  }
+
   static _NumberStyle _detectNumberStyle(String text) {
-    final hasEuDecimal = RegExp(r'\d,\d{2}(?!\d)').hasMatch(text);
-    final hasUsDecimal = RegExp(r'\d\.\d{2}(?!\d)').hasMatch(text);
-    if (hasEuDecimal && !hasUsDecimal) return _NumberStyle.euCommaDecimal;
-    if (hasUsDecimal && !hasEuDecimal) return _NumberStyle.usDotDecimal;
+    // Strip European & ISO dotted dates (e.g. 15.03.2024, 15.03.24, 2024.03.15)
+    // so DD.MM.YYYY dates never falsely match as US dot-decimal numbers.
+    final sanitized = text
+        .replaceAll(RegExp(r'\b\d{1,2}\.\d{1,2}\.\d{2,4}\b'), ' ')
+        .replaceAll(RegExp(r'\b\d{4}\.\d{1,2}\.\d{1,2}\b'), ' ');
+
+    // First inspect non-boilerplate quantitative/currency lines so stray numbers
+    // in legal footers cannot degrade style detection to unknown.
+    final quantLines = sanitized
+        .split('\n')
+        .where(
+          (l) =>
+              !_isBoilerplateLine(l) &&
+              (_quantFieldLinePattern.hasMatch(l) || _currencyTokenRegex.hasMatch(l)),
+        )
+        .join('\n');
+
+    final fromQuant = _detectNumberStyleInChunk(quantLines);
+    if (fromQuant != _NumberStyle.unknown) return fromQuant;
+    return _detectNumberStyleInChunk(sanitized);
+  }
+
+  static _NumberStyle _detectNumberStyleInChunk(String chunk) {
+    if (chunk.isEmpty) return _NumberStyle.unknown;
+
+    final euMatches = RegExp(
+      r'(?<![.,\d])(?:\d{1,3}(?:\.\d{3})+,\d+|[1-9]\d{0,2}(?:\.\d{3}){2,}|0,\d+|\d+,(?:\d{1,2}|\d{4,}))(?![.,\d])',
+    ).allMatches(chunk).length;
+
+    final usMatches = RegExp(
+      r'(?<![.,\d])(?:\d{1,3}(?:,\d{3})+\.\d+|[1-9]\d{0,2}(?:,\d{3}){2,}|0\.\d+|\d+\.(?:\d{1,2}|\d{4,}))(?![.,\d])',
+    ).allMatches(chunk).length;
+
+    if (euMatches > 0 && usMatches == 0) return _NumberStyle.euCommaDecimal;
+    if (usMatches > 0 && euMatches == 0) return _NumberStyle.usDotDecimal;
+    if (euMatches >= usMatches * 2 && euMatches > 0) return _NumberStyle.euCommaDecimal;
+    if (usMatches >= euMatches * 2 && usMatches > 0) return _NumberStyle.usDotDecimal;
     return _NumberStyle.unknown;
+  }
+
+  static double _extractTotalAmount(
+    String normalized, {
+    required _NumberStyle style,
+    required ParsedBrokerMode mode,
+    required double shares,
+    required double unitPrice,
+    required double fees,
+    required double taxes,
+  }) {
+    for (final p in _totalPatterns) {
+      final m = RegExp(p, caseSensitive: false).firstMatch(normalized);
+      if (m != null && m.group(1) != null) {
+        final raw = m.group(1)!;
+        if (style != _NumberStyle.unknown) {
+          final v = _parseEuropeanNumber(raw, style: style, preferTripleDigitThousands: false);
+          if (v != null && v > 0) return v;
+        } else {
+          final asDecimal = _parseEuropeanNumber(
+            raw,
+            style: style,
+            preferTripleDigitThousands: false,
+          );
+          final asThousands = _parseEuropeanNumber(
+            raw,
+            style: style,
+            preferTripleDigitThousands: true,
+          );
+          if (asDecimal != null &&
+              asThousands != null &&
+              (asDecimal - asThousands).abs() > 1e-9 &&
+              shares > 0 &&
+              unitPrice > 0) {
+            final gross = shares * unitPrice;
+            final expected = mode == ParsedBrokerMode.buy
+                ? gross + fees + taxes
+                : (gross - fees - taxes > 0 ? gross - fees - taxes : gross);
+            final errDec = (asDecimal - expected).abs();
+            final errThou = (asThousands - expected).abs();
+            final chosen = errThou < errDec ? asThousands : asDecimal;
+            if (chosen > 0) return chosen;
+          }
+          if (asDecimal != null && asDecimal > 0) return asDecimal;
+        }
+      }
+    }
+    return 0.0;
   }
 
   static double? _extractLabeledNumber(

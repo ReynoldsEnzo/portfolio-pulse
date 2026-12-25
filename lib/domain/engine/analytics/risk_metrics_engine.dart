@@ -1,91 +1,117 @@
 part of '../portfolio_analytics.dart';
 
 class _RiskMetricsEngine {
-  /// Solves annualized XIRR in log-return space `x = ln(1 + r)` using damped
-  /// Newton-Raphson with dynamically expanded bracket + bisection fallback.
-  /// Handles arbitrarily extreme short-period annualized returns (e.g. +1380% or -98%)
-  /// without ever collapsing silently to 0.0%.
+  /// Solves annualized XIRR in dimensionless log-return space `u = x * maxT`
+  /// (`x = ln(1 + r)`) using damped Newton-Raphson with dynamically expanded
+  /// bracket + bisection fallback.
+  ///
+  /// Solving in `u = x * maxT` eliminates arbitrary rate ceilings on short-period
+  /// moves (e.g. > +14.7% or < -12.8% over 1 day) while keeping every `exp(-u * tau)`
+  /// strictly bounded inside IEEE-754 double range. Total wipeouts (negative capital
+  /// inflows with zero/non-positive terminal wealth and no positive payouts) return `-1.0`.
   static double _solveIrr(List<(DateTime, double)> cashFlows) {
     if (cashFlows.length < 2) return 0.0;
-    final hasPos = cashFlows.any((e) => e.$2 > 0);
-    final hasNeg = cashFlows.any((e) => e.$2 < 0);
+    final hasPos = cashFlows.any((e) => e.$2 > 1e-12);
+    final hasNeg = cashFlows.any((e) => e.$2 < -1e-12);
+    // Total wipeout: capital was invested (negative flows) with zero/negative
+    // recovery and no positive cash outflows -> exact -100% return.
+    if (!hasPos && hasNeg) return -1.0;
     if (!hasPos || !hasNeg) return 0.0;
 
-    final t0 = cashFlows.first.$1;
-    final times = cashFlows
+    // Exclude zero-amount flows (e.g. trailing (end, 0.0) markers) before computing
+    // the active time span so idle zero-wealth tails never distort maxT.
+    final active = cashFlows.where((e) => e.$2.abs() > 1e-12).toList();
+    if (active.length < 2) return 0.0;
+
+    DateTime t0 = active.first.$1;
+    for (int i = 1; i < active.length; i++) {
+      if (active[i].$1.isBefore(t0)) t0 = active[i].$1;
+    }
+
+    final times = active
         .map((e) => PortfolioAnalyticsEngine._calendarDaysBetween(t0, e.$1) / 365.25)
         .toList();
     double maxT = 0.0;
     double maxAbsAmt = 0.0;
-    for (int i = 0; i < cashFlows.length; i++) {
+    for (int i = 0; i < active.length; i++) {
       if (times[i] > maxT) maxT = times[i];
-      final a = cashFlows[i].$2.abs();
+      final a = active[i].$2.abs();
       if (a > maxAbsAmt) maxAbsAmt = a;
     }
     if (maxT <= 1e-6 || maxAbsAmt <= 1e-12) return 0.0;
 
-    final amounts = cashFlows.map((e) => e.$2 / maxAbsAmt).toList();
+    final amounts = active.map((e) => e.$2 / maxAbsAmt).toList();
+    final taus = times.map((t) => t / maxT).toList();
 
-    // Keep exp(-x * t) strictly within IEEE-754 double range (exp(±300) ~ 1e±130)
-    final xLimit = min(50.0, 300.0 / maxT);
+    // Dimensionless exponent bound: since 0 <= tau <= 1, |u * tau| <= 300.0
+    // keeps exp(-u * tau) strictly within IEEE-754 double range (~1e±130)
+    // for ANY period length (from 1 day to 100+ years).
+    const uLimit = 300.0;
 
-    double npv(double x) {
+    double npv(double u) {
       double sum = 0.0;
       for (int i = 0; i < amounts.length; i++) {
-        sum += amounts[i] * exp(-x * times[i]);
+        sum += amounts[i] * exp(-u * taus[i]);
       }
       return sum;
     }
 
-    double dNpv(double x) {
+    double dNpv(double u) {
       double sum = 0.0;
       for (int i = 0; i < amounts.length; i++) {
-        if (times[i] == 0.0) continue;
-        sum -= times[i] * amounts[i] * exp(-x * times[i]);
+        if (taus[i] == 0.0) continue;
+        sum -= taus[i] * amounts[i] * exp(-u * taus[i]);
       }
       return sum;
     }
 
-    double toRate(double x) {
+    // Cap extreme positive annualized exponent at 690 (~4.6e299, finite even after *100%)
+    // instead of letting exp(x) overflow to infinity and silently collapse to 0.0%.
+    double toRate(double u) {
+      final x = u / maxT;
+      if (!x.isFinite) return 0.0;
+      if (x > 690.0) return exp(690.0) - 1.0;
       final r = exp(x) - 1.0;
-      return r.isFinite ? r : 0.0;
+      return r.isFinite ? r : (x > 0 ? exp(690.0) - 1.0 : -1.0);
     }
 
-    // 1. Damped Newton-Raphson in log-space starting from x = 0 (r = 0%)
-    double x = 0.0;
-    for (int iter = 0; iter < 60; iter++) {
-      final f = npv(x);
+    // 1. Damped Newton-Raphson in dimensionless u-space starting from u = 0 (r = 0%)
+    double u = 0.0;
+    for (int iter = 0; iter < 80; iter++) {
+      final f = npv(u);
       if (!f.isFinite) break;
-      if (f.abs() < 1e-9) return toRate(x);
-      final df = dNpv(x);
+      if (f.abs() < 1e-12) return toRate(u);
+      final df = dNpv(u);
       if (!df.isFinite || df.abs() < 1e-15) break;
       final step = (f / df).clamp(-5.0, 5.0);
-      final next = x - step;
-      if (!next.isFinite || next.abs() > xLimit) break;
-      if ((next - x).abs() < 1e-9 && npv(next).abs() < 1e-6) {
+      final next = u - step;
+      if (!next.isFinite || next.abs() > uLimit) break;
+      if ((next - u).abs() < 1e-12 && npv(next).abs() < 1e-9) {
         return toRate(next);
       }
-      x = next;
+      u = next;
     }
 
-    // 2. Dynamic bracket expansion in log-space + bisection fallback
+    // 2. Dynamic bracket expansion in u-space + bisection fallback
     double low = -1.0;
     double high = 1.0;
     double fLow = npv(low);
     double fHigh = npv(high);
-    while (fLow * fHigh > 0 && (low > -xLimit || high < xLimit)) {
-      low = max(-xLimit, low * 2.0);
-      high = min(xLimit, high * 2.0);
+    while (fLow * fHigh > 0 && (low > -uLimit || high < uLimit)) {
+      low = max(-uLimit, low * 2.0);
+      high = min(uLimit, high * 2.0);
       fLow = npv(low);
       fHigh = npv(high);
       if (!fLow.isFinite || !fHigh.isFinite) return 0.0;
     }
     if (fLow * fHigh > 0) return 0.0;
 
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < 120; i++) {
       final mid = (low + high) * 0.5;
       final fMid = npv(mid);
-      if (fMid.abs() < 1e-9 || (high - low) < 1e-10) return toRate(mid);
+      if (fMid.abs() < 1e-12 || (high - low) < 1e-12 * max(1.0, mid.abs())) {
+        return toRate(mid);
+      }
       if (fLow * fMid <= 0) {
         high = mid;
       } else {
@@ -139,21 +165,50 @@ class _RiskMetricsEngine {
 
   /// Generates a normalized cumulative return series (matching [dates]) for either
   /// a constant annualized benchmark (e.g. Livret A 3%, Inflation 2%) or a Security.
+  ///
+  /// When [client] is supplied for a [security] benchmark, prices are converted into
+  /// `client.baseCurrency` on every date so foreign benchmarks (e.g. USD S&P 500 vs
+  /// EUR portfolio) include exact FX return, and returns are anchored to `dates.first - 1 day`
+  /// to match [PerformanceReport]'s period baseline without a 1-day shift.
   static List<double> computeBenchmarkCumulativeReturns({
     required List<DateTime> dates,
     Security? security,
     double? constantAnnualRate,
+    PortfolioClient? client,
   }) {
     if (dates.isEmpty) return const [];
-    final start = dates.first;
+    final start = PortfolioAnalyticsEngine._dayOnly(dates.first);
+    final baselineDate = DateTime(start.year, start.month, start.day - 1);
+
     if (security != null) {
-      final basePrice = security.getPriceOn(start);
-      if (basePrice <= 1e-9) return List.filled(dates.length, 0.0);
-      return dates.map((d) => security.getPriceOn(d) / basePrice - 1.0).toList();
+      double? priceInBase(DateTime d) {
+        final raw = security.getPriceOnOrNull(d);
+        if (raw == null || raw <= 1e-9) return null;
+        if (client == null) return raw;
+        return client.convertCurrency(raw, security.currencyCode, client.baseCurrency, d);
+      }
+
+      double? basePrice = priceInBase(baselineDate);
+      final result = <double>[];
+      for (final d in dates) {
+        final p = priceInBase(d);
+        if (basePrice == null) {
+          if (p != null) {
+            basePrice = p;
+          }
+          result.add(0.0);
+        } else if (p != null) {
+          result.add(p / basePrice - 1.0);
+        } else {
+          result.add(result.isNotEmpty ? result.last : 0.0);
+        }
+      }
+      return result;
     }
+
     final rate = constantAnnualRate ?? 0.03;
     return dates.map((d) {
-      final years = PortfolioAnalyticsEngine._calendarDaysBetween(start, d) / 365.25;
+      final years = PortfolioAnalyticsEngine._calendarDaysBetween(baselineDate, d) / 365.25;
       return pow(1.0 + rate, years).toDouble() - 1.0;
     }).toList();
   }
@@ -166,23 +221,26 @@ class _RiskMetricsEngine {
     final stmt = statement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client);
     final exposure = <String, double>{};
     for (final p in stmt.positions) {
-      final c = p.security.currencyCode.toUpperCase();
+      final c = PortfolioClient.resolveCurrencyUnit(p.security.currencyCode).major;
       exposure[c] = (exposure[c] ?? 0.0) + p.marketValueBase;
     }
     for (final a in stmt.cashAccounts) {
-      final c = a.account.currencyCode.toUpperCase();
+      final c = PortfolioClient.resolveCurrencyUnit(a.account.currencyCode).major;
       exposure[c] = (exposure[c] ?? 0.0) + a.balanceBase;
     }
     return exposure;
   }
 
-  /// Computes Pearson correlation matrix across top securities over the last year.
+  /// Computes Pearson correlation matrix across top securities over the last year
+  /// in [client.baseCurrency], anchored DST-safely to [asOfDate] (or [statement.asOfDate]).
   static ({List<Security> securities, List<List<double>> matrix}) computeCorrelationMatrix(
     PortfolioClient client, {
     StatementOfAssets? statement,
     int maxAssets = 6,
+    DateTime? asOfDate,
   }) {
-    final stmt = statement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client);
+    final stmt = statement ??
+        PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: asOfDate);
     final topSecs = stmt.positions
         .map((p) => p.security)
         .where((s) => s.prices.length >= 10)
@@ -191,32 +249,56 @@ class _RiskMetricsEngine {
     final n = topSecs.length;
     if (n == 0) return (securities: const [], matrix: const []);
 
-    final now = DateTime.now();
+    final anchor = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? stmt.asOfDate);
     final sampleDates = List<DateTime>.generate(
       52,
-      (i) => PortfolioAnalyticsEngine._dayOnly(now.subtract(Duration(days: (51 - i) * 7))),
+      (i) => DateTime(anchor.year, anchor.month, anchor.day - (51 - i) * 7),
     );
 
-    final returnsByAsset = <List<double>>[];
+    final returnsByAsset = <List<double?>>[];
     for (final sec in topSecs) {
-      final rets = <double>[];
+      final rets = <double?>[];
       for (int i = 1; i < sampleDates.length; i++) {
-        final p0 = sec.getPriceOn(sampleDates[i - 1]);
-        final p1 = sec.getPriceOn(sampleDates[i]);
-        rets.add(p0 > 1e-6 ? (p1 / p0 - 1.0) : 0.0);
+        final d0 = sampleDates[i - 1];
+        final d1 = sampleDates[i];
+        final raw0 = sec.getPriceOnOrNull(d0);
+        final raw1 = sec.getPriceOnOrNull(d1);
+        if (raw0 != null && raw1 != null && raw0 > 1e-6 && raw1 > 1e-6) {
+          final p0 = client.convertCurrency(raw0, sec.currencyCode, client.baseCurrency, d0);
+          final p1 = client.convertCurrency(raw1, sec.currencyCode, client.baseCurrency, d1);
+          if (p0 > 1e-9 && p1 > 1e-9) {
+            rets.add(p1 / p0 - 1.0);
+          } else {
+            rets.add(null);
+          }
+        } else {
+          // Omit weeks predating quote history instead of polluting correlation with fake 0.0s
+          rets.add(null);
+        }
       }
       returnsByAsset.add(rets);
     }
 
-    double pearson(List<double> x, List<double> y) {
-      final m = x.length;
-      if (m < 2) return 0.0;
-      final mx = x.reduce((a, b) => a + b) / m;
-      final my = y.reduce((a, b) => a + b) / m;
+    double pearson(List<double?> x, List<double?> y) {
+      final xs = <double>[];
+      final ys = <double>[];
+      final len = min(x.length, y.length);
+      for (int i = 0; i < len; i++) {
+        final xv = x[i];
+        final yv = y[i];
+        if (xv != null && yv != null) {
+          xs.add(xv);
+          ys.add(yv);
+        }
+      }
+      final m = xs.length;
+      if (m < 3) return 0.0;
+      final mx = xs.reduce((a, b) => a + b) / m;
+      final my = ys.reduce((a, b) => a + b) / m;
       double num = 0, dx = 0, dy = 0;
       for (int i = 0; i < m; i++) {
-        final a = x[i] - mx;
-        final b = y[i] - my;
+        final a = xs[i] - mx;
+        final b = ys[i] - my;
         num += a * b;
         dx += a * a;
         dy += b * b;
@@ -245,8 +327,20 @@ class _RiskMetricsEngine {
 
     for (final p in client.portfolios) {
       for (final tx in p.transactions) {
-        final f = client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, tx.date);
-        final t = client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, tx.date);
+        final f = PortfolioAnalyticsEngine._txUnitTotalInBase(
+          client,
+          tx.units,
+          TransactionUnitType.fee,
+          tx.currencyCode,
+          tx.date,
+        );
+        final t = PortfolioAnalyticsEngine._txUnitTotalInBase(
+          client,
+          tx.units,
+          TransactionUnitType.tax,
+          tx.currencyCode,
+          tx.date,
+        );
         if (f > 0) {
           feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + f;
           totalFees += f;
@@ -260,17 +354,13 @@ class _RiskMetricsEngine {
 
     for (final a in client.accounts) {
       for (final tx in a.transactions) {
-        final amt = client.convertCurrency(tx.amount, tx.currencyCode, client.baseCurrency, tx.date);
-        final uFee = client.convertCurrency(tx.fees, tx.currencyCode, client.baseCurrency, tx.date);
-        final uTax = client.convertCurrency(tx.taxes, tx.currencyCode, client.baseCurrency, tx.date);
-        if (uFee > 0) {
-          feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + uFee;
-          totalFees += uFee;
-        }
-        if (uTax > 0) {
-          taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + uTax;
-          totalTaxes += uTax;
-        }
+        final amt = PortfolioAnalyticsEngine._txAmountInBase(
+          client,
+          tx.amount,
+          tx.currencyCode,
+          tx.date,
+          tx.units,
+        );
         if (tx.type == AccountTransactionType.fees) {
           feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + amt;
           totalFees += amt;
@@ -283,6 +373,30 @@ class _RiskMetricsEngine {
         } else if (tx.type == AccountTransactionType.taxRefund) {
           taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) - amt;
           totalTaxes -= amt;
+        } else if (tx.type != AccountTransactionType.buy &&
+            tx.type != AccountTransactionType.sell) {
+          final uFee = PortfolioAnalyticsEngine._txUnitTotalInBase(
+            client,
+            tx.units,
+            TransactionUnitType.fee,
+            tx.currencyCode,
+            tx.date,
+          );
+          final uTax = PortfolioAnalyticsEngine._txUnitTotalInBase(
+            client,
+            tx.units,
+            TransactionUnitType.tax,
+            tx.currencyCode,
+            tx.date,
+          );
+          if (uFee > 0) {
+            feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + uFee;
+            totalFees += uFee;
+          }
+          if (uTax > 0) {
+            taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + uTax;
+            totalTaxes += uTax;
+          }
         }
       }
     }

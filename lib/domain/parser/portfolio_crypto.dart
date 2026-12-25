@@ -95,7 +95,14 @@ class PortfolioCrypto {
     }
 
     final method = encryptedBytes[signature.length];
-    final keyBits = method == 1 ? 256 : 128;
+    final int keyBits;
+    if (method == 0) {
+      keyBits = 128;
+    } else if (method == 1) {
+      keyBits = 256;
+    } else {
+      throw FormatException('Unsupported portfolio encryption method: $method');
+    }
     final ivStart = signature.length + 1;
     final iv = Uint8List.sublistView(encryptedBytes, ivStart, ivStart + ivLength);
     final ciphertext = Uint8List.sublistView(encryptedBytes, ivStart + ivLength);

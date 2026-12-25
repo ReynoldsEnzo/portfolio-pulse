@@ -92,7 +92,9 @@ class PortfolioXmlCodec {
     ZipFileHeader? protoHeader;
 
     for (final hdr in zipDir.fileHeaders) {
-      if (hdr.filename.endsWith('/')) continue;
+      final isDir = hdr.filename.endsWith('/');
+      _validateZipEntryName(hdr.filename, allowDirectory: isDir);
+      if (isDir) continue;
       if (hdr.uncompressedSize > maxDecompressedBytes) {
         throw const FormatException(
           'Security error: archive entry exceeds 100 MB limit (possible Zip Bomb).',
@@ -219,6 +221,7 @@ class PortfolioXmlCodec {
     final isProto = format.isProtobuf;
     final entryName = zipEntryName ??
         (isProto ? defaultProtobufEntryName : defaultZipEntryName);
+    _validateZipEntryName(entryName);
     final payloadBytes = isProto
         ? PortfolioProtobufCodec.encode(client, includeCachedQuotes: includeCachedQuotes)
         : Uint8List.fromList(
@@ -244,6 +247,33 @@ class PortfolioXmlCodec {
     }
 
     return zipBytes;
+  }
+
+  static final RegExp _windowsDrivePrefix = RegExp(r'^[a-zA-Z]:');
+
+  /// Validates a ZIP entry path to prevent Zip-Slip / path traversal attacks
+  /// (rejects `../`, `.`, leading `/` or `\`, backslashes, drive prefixes, and NUL bytes).
+  static void _validateZipEntryName(String rawName, {bool allowDirectory = false}) {
+    if (rawName.isEmpty) {
+      throw const FormatException('Security error: empty ZIP entry name.');
+    }
+    if (rawName.contains('\x00') ||
+        rawName.contains('\\') ||
+        rawName.startsWith('/') ||
+        _windowsDrivePrefix.hasMatch(rawName)) {
+      throw FormatException('Security error: unsafe ZIP entry name "$rawName".');
+    }
+    final normalized = allowDirectory && rawName.endsWith('/')
+        ? rawName.substring(0, rawName.length - 1)
+        : rawName;
+    if (normalized.isEmpty) {
+      throw FormatException('Security error: unsafe ZIP entry name "$rawName".');
+    }
+    for (final seg in normalized.split('/')) {
+      if (seg.isEmpty || seg == '.' || seg == '..') {
+        throw FormatException('Security error: path traversal in ZIP entry name "$rawName".');
+      }
+    }
   }
 
   static bool _isZip(Uint8List bytes) {

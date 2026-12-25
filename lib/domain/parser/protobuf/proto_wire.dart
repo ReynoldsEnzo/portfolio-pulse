@@ -18,13 +18,11 @@ class _ProtoWireHelpers {
     int scale = 0;
     Uint8List? rawVal;
     while (!r.isEof) {
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       if (field == 1) {
-        scale = r.readVarint();
+        scale = r.readVarintField(wire, field);
       } else if (field == 3) {
-        rawVal = r.readBytes();
+        rawVal = r.readBytesField(wire, field);
       } else {
         r.skipField(wire);
       }
@@ -100,11 +98,9 @@ class _ProtoWireHelpers {
     final r = _ProtoReader(bytes);
     int secs = 0;
     while (!r.isEof) {
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       if (field == 1) {
-        secs = r.readVarint();
+        secs = r.readVarintField(wire, field);
       } else {
         r.skipField(wire);
       }
@@ -176,6 +172,11 @@ class _ProtoWriter {
 }
 
 class _ProtoReader {
+  static const int wireVarint = 0;
+  static const int wireFixed64 = 1;
+  static const int wireLengthDelimited = 2;
+  static const int wireFixed32 = 5;
+
   final Uint8List _data;
   int _pos = 0;
 
@@ -183,6 +184,46 @@ class _ProtoReader {
 
   bool get isEof => _pos >= _data.length;
   int get position => _pos;
+
+  (int field, int wire) readTag() {
+    final tag = readVarint();
+    final field = tag >> 3;
+    final wire = tag & 0x7;
+    if (field <= 0) {
+      throw FormatException('Invalid protobuf field number: $field');
+    }
+    if (wire != wireVarint &&
+        wire != wireFixed64 &&
+        wire != wireLengthDelimited &&
+        wire != wireFixed32) {
+      throw FormatException('Unsupported protobuf wire type $wire for field $field');
+    }
+    return (field, wire);
+  }
+
+  void expectWireType(int actualWire, int expectedWire, int fieldNumber) {
+    if (actualWire != expectedWire) {
+      throw FormatException(
+        'Protobuf wire type mismatch for field $fieldNumber: '
+        'expected wire type $expectedWire, got $actualWire.',
+      );
+    }
+  }
+
+  int readVarintField(int wire, int fieldNumber) {
+    expectWireType(wire, wireVarint, fieldNumber);
+    return readVarint();
+  }
+
+  Uint8List readBytesField(int wire, int fieldNumber) {
+    expectWireType(wire, wireLengthDelimited, fieldNumber);
+    return readBytes();
+  }
+
+  String readStringField(int wire, int fieldNumber) {
+    expectWireType(wire, wireLengthDelimited, fieldNumber);
+    return readString();
+  }
 
   Uint8List captureUnknownField(int fieldStartPos, int wireType) {
     skipField(wireType);

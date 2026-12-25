@@ -12,51 +12,53 @@ class _ProtoTxDecoder {
 
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          uuid = r.readString();
+          uuid = r.readStringField(wire, field);
         case 2:
-          typeInt = r.readVarint();
+          typeInt = r.readVarintField(wire, field);
         case 3:
-          accUuid = r.readString();
+          accUuid = r.readStringField(wire, field);
         case 4:
-          portUuid = r.readString();
+          portUuid = r.readStringField(wire, field);
         case 5:
-          otherAccUuid = r.readString();
+          otherAccUuid = r.readStringField(wire, field);
         case 6:
-          otherPortUuid = r.readString();
+          otherPortUuid = r.readStringField(wire, field);
         case 7:
-          otherUuid = r.readString();
+          otherUuid = r.readStringField(wire, field);
         case 9:
-          date = _ProtoWireHelpers._decodeLocalDateTime(r.readBytes());
+          date = _ProtoWireHelpers._decodeLocalDateTime(r.readBytesField(wire, field));
         case 10:
-          curr = r.readString();
+          curr = r.readStringField(wire, field);
         case 11:
-          amount = r.readVarint();
+          amount = r.readVarintField(wire, field);
         case 12:
-          shares = r.readVarint();
+          shares = r.readVarintField(wire, field);
         case 13:
-          note = r.readString();
+          note = r.readStringField(wire, field);
         case 14:
-          secUuid = r.readString();
+          secUuid = r.readStringField(wire, field);
         case 15:
-          units.add(_decodeUnit(r.readBytes()));
+          units.add(_decodeUnit(r.readBytesField(wire, field)));
         case 16:
-          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytes());
+          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytesField(wire, field));
         case 17:
-          source = r.readString();
+          source = r.readStringField(wire, field);
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
 
+    if (typeInt < 0 || typeInt > 14) {
+      throw FormatException('Unsupported protobuf transaction type: $typeInt');
+    }
+
     final currencyCode = curr ?? client.baseCurrency;
 
     // Portfolio transactions (0..4, including SECURITY_TRANSFER = 4)
-    if (typeInt <= 4 && portUuid != null && secUuid != null) {
+    if (typeInt >= 0 && typeInt <= 4 && portUuid != null && secUuid != null) {
       final port = client.findPortfolioByUuid(portUuid);
       if (port == null) return;
       final pType = switch (typeInt) {
@@ -64,7 +66,8 @@ class _ProtoTxDecoder {
         1 => PortfolioTransactionType.sell,
         2 => PortfolioTransactionType.deliveryInbound,
         3 => PortfolioTransactionType.deliveryOutbound,
-        _ => PortfolioTransactionType.transferOut,
+        4 => PortfolioTransactionType.transferOut,
+        _ => throw FormatException('Unsupported protobuf portfolio transaction type: $typeInt'),
       };
       final pTx = PortfolioTransaction(
         uuid: uuid,
@@ -137,11 +140,13 @@ class _ProtoTxDecoder {
       return;
     }
 
-    // Account transactions (5..14)
+    // Account transactions (unpaired BUY=0 / SELL=1, and 5..14)
     if (accUuid != null) {
       final acc = client.findAccountByUuid(accUuid);
       if (acc == null) return;
       final aType = switch (typeInt) {
+        0 => AccountTransactionType.buy,
+        1 => AccountTransactionType.sell,
         5 => AccountTransactionType.transferOut,
         6 => AccountTransactionType.deposit,
         7 => AccountTransactionType.removal,
@@ -152,7 +157,7 @@ class _ProtoTxDecoder {
         12 => AccountTransactionType.taxRefund,
         13 => AccountTransactionType.fees,
         14 => AccountTransactionType.feesRefund,
-        _ => AccountTransactionType.deposit,
+        _ => throw FormatException('Unsupported protobuf account transaction type: $typeInt'),
       };
       final aTx = AccountTransaction(
         uuid: uuid,
@@ -222,22 +227,20 @@ class _ProtoTxDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          typeInt = r.readVarint();
+          typeInt = r.readVarintField(wire, field);
         case 2:
-          amount = r.readVarint();
+          amount = r.readVarintField(wire, field);
         case 3:
-          curr = r.readString();
+          curr = r.readStringField(wire, field);
         case 4:
-          fxAmt = r.readVarint();
+          fxAmt = r.readVarintField(wire, field);
         case 5:
-          fxCurr = r.readString();
+          fxCurr = r.readStringField(wire, field);
         case 6:
-          exRate = _ProtoWireHelpers._decodeDecimalValue(r.readBytes());
+          exRate = _ProtoWireHelpers._decodeDecimalValue(r.readBytesField(wire, field));
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -246,7 +249,8 @@ class _ProtoTxDecoder {
       type: switch (typeInt) {
         0 => TransactionUnitType.grossValue,
         1 => TransactionUnitType.tax,
-        _ => TransactionUnitType.fee,
+        2 => TransactionUnitType.fee,
+        _ => throw FormatException('Unsupported protobuf transaction unit type: $typeInt'),
       },
       currencyCode: curr,
       amountRaw: amount,
@@ -264,13 +268,11 @@ class _ProtoTxDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       if (field == 1) {
-        name = r.readString();
+        name = r.readStringField(wire, field);
       } else if (field == 2) {
-        secs.add(r.readString());
+        secs.add(r.readStringField(wire, field));
       } else {
         preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -288,34 +290,32 @@ class _ProtoTxDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          name = r.readString();
+          name = r.readStringField(wire, field);
         case 2:
-          note = r.readString();
+          note = r.readStringField(wire, field);
         case 3:
-          sec = r.readString();
+          sec = r.readStringField(wire, field);
         case 4:
-          port = r.readString();
+          port = r.readStringField(wire, field);
         case 5:
-          acc = r.readString();
+          acc = r.readStringField(wire, field);
         case 7:
-          autoGen = r.readVarint() != 0;
+          autoGen = r.readVarintField(wire, field) != 0;
         case 8:
-          epochDay = r.readVarint();
+          epochDay = r.readVarintField(wire, field);
         case 9:
-          interval = r.readVarint();
+          interval = r.readVarintField(wire, field);
         case 10:
-          amount = r.readVarint();
+          amount = r.readVarintField(wire, field);
         case 11:
-          fees = r.readVarint();
+          fees = r.readVarintField(wire, field);
         case 12:
-          txs.add(r.readString());
+          txs.add(r.readStringField(wire, field));
         case 13:
-          taxes = r.readVarint();
+          taxes = r.readVarintField(wire, field);
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -346,40 +346,83 @@ class _ProtoTxDecoder {
 
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          id = r.readString();
+          id = r.readStringField(wire, field);
         case 2:
-          name = r.readString();
+          name = r.readStringField(wire, field);
         case 3:
-          source = r.readString();
+          source = r.readStringField(wire, field);
         case 4:
-          dims.add(r.readString());
+          dims.add(r.readStringField(wire, field));
         case 5:
-          flat.add(_decodeClassificationNode(r.readBytes()));
+          flat.add(_decodeClassificationNode(r.readBytesField(wire, field)));
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
 
-    final byId = {for (final item in flat) item.$2.id: item.$2};
-    Classification? root;
+    final byId = <String, Classification>{};
+    for (final item in flat) {
+      byId.putIfAbsent(item.$2.id, () => item.$2);
+    }
+
+    final parentOf = Map<Classification, Classification>.identity();
+    bool isAncestor(Classification candidateAncestor, Classification node) {
+      Classification? cur = node;
+      final seen = Set<Classification>.identity();
+      while (cur != null && seen.add(cur)) {
+        if (identical(cur, candidateAncestor)) return true;
+        cur = parentOf[cur];
+      }
+      return false;
+    }
+
+    final explicitRoots = <Classification>[];
+    final orphanRoots = <Classification>[];
     for (final (parentId, cls) in flat) {
-      if (parentId == null || !byId.containsKey(parentId)) {
-        root ??= cls;
+      if (parentId == null || parentId.isEmpty) {
+        explicitRoots.add(cls);
+        continue;
+      }
+      final parent = byId[parentId];
+      if (parent == null || identical(parent, cls) || isAncestor(cls, parent)) {
+        // Missing parent (orphan) or cyclic parent edge: keep as top-level node
+        // so no classifications are dropped and no cycles can ever form.
+        orphanRoots.add(cls);
       } else {
-        byId[parentId]!.children.add(cls);
+        parent.children.add(cls);
+        parentOf[cls] = parent;
       }
     }
+
+    final Classification root;
+    if (explicitRoots.length == 1) {
+      root = explicitRoots.single;
+      for (final orphan in orphanRoots) {
+        root.children.add(orphan);
+      }
+    } else if (explicitRoots.length > 1) {
+      root = Classification(name: name ?? 'Root', weight: PpScale.weightFactor);
+      root.children
+        ..addAll(explicitRoots)
+        ..addAll(orphanRoots);
+    } else if (orphanRoots.length == 1) {
+      root = orphanRoots.single;
+    } else if (orphanRoots.length > 1) {
+      root = Classification(name: name ?? 'Root', weight: PpScale.weightFactor);
+      root.children.addAll(orphanRoots);
+    } else {
+      root = Classification(name: name ?? 'Root', weight: PpScale.weightFactor);
+    }
+
     return Taxonomy(
       id: id,
       name: name ?? 'Taxonomy',
       source: source,
       dimensions: dims,
-      root: root ?? Classification(name: name ?? 'Root', weight: 10000),
+      root: root,
       preservedProtobufFields: preserved,
     );
   }
@@ -393,26 +436,24 @@ class _ProtoTxDecoder {
 
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          id = r.readString();
+          id = r.readStringField(wire, field);
         case 2:
-          parentId = r.readString();
+          parentId = r.readStringField(wire, field);
         case 3:
-          name = r.readString();
+          name = r.readStringField(wire, field);
         case 4:
-          note = r.readString();
+          note = r.readStringField(wire, field);
         case 5:
-          color = r.readString();
+          color = r.readStringField(wire, field);
         case 6:
-          weight = r.readVarint();
+          weight = r.readVarintField(wire, field);
         case 7:
-          rank = r.readVarint();
+          rank = r.readVarintField(wire, field);
         case 9:
-          final a = _decodeAssignment(r.readBytes());
+          final a = _decodeAssignment(r.readBytesField(wire, field));
           if (a != null) assigns.add(a);
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
@@ -440,16 +481,14 @@ class _ProtoTxDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          vehicleUuid = r.readString();
+          vehicleUuid = r.readStringField(wire, field);
         case 2:
-          weight = r.readVarint();
+          weight = r.readVarintField(wire, field);
         case 3:
-          rank = r.readVarint();
+          rank = r.readVarintField(wire, field);
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -468,13 +507,11 @@ class _ProtoTxDecoder {
     final r = _ProtoReader(bytes);
     String? k, v;
     while (!r.isEof) {
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       if (field == 1) {
-        k = r.readString();
+        k = r.readStringField(wire, field);
       } else if (field == 2) {
-        v = r.readString();
+        v = r.readStringField(wire, field);
       } else {
         r.skipField(wire);
       }

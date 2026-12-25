@@ -8,6 +8,8 @@ class _XmlEncodeContext {
   final Map<String, Portfolio> portfolioByUuid;
   final Map<String, AccountTransaction> accountTxByUuid;
   final Map<String, PortfolioTransaction> portfolioTxByUuid;
+  final Map<String, Watchlist> watchlistById;
+  final Map<String, InvestmentPlan> planById;
   final Map<String, Taxonomy> taxonomyById = {};
   final Map<String, ({String taxId, Classification cls, Classification? parent})>
       classificationByKey = {};
@@ -42,7 +44,9 @@ class _XmlEncodeContext {
         portfolioTxByUuid = {
           for (final p in client.portfolios)
             for (final t in p.transactions) t.uuid: t,
-        } {
+        },
+        watchlistById = {for (final w in client.watchlists) w.internalId: w},
+        planById = {for (final p in client.plans) p.internalId: p} {
     for (final tax in client.taxonomies) {
       taxonomyById[tax.id] = tax;
       void indexCls(Classification cls, Classification? parent) {
@@ -335,13 +339,12 @@ class _XmlEncoder {
       return true;
     }
     if (refToken.startsWith('watchlist:')) {
-      final idx = int.tryParse(refToken.substring('watchlist:'.length));
-      if (idx == null || idx < 0 || idx >= ctx.client.watchlists.length) return false;
+      final wl = ctx.watchlistById[refToken.substring('watchlist:'.length)];
+      if (wl == null) return false;
       onWillEmit();
       _writeWatchlistOrRef(
         builder,
-        ctx.client.watchlists[idx],
-        idx,
+        wl,
         tagName,
         curPath,
         ctx,
@@ -350,13 +353,12 @@ class _XmlEncoder {
       return true;
     }
     if (refToken.startsWith('plan:')) {
-      final idx = int.tryParse(refToken.substring('plan:'.length));
-      if (idx == null || idx < 0 || idx >= ctx.client.plans.length) return false;
+      final plan = ctx.planById[refToken.substring('plan:'.length)];
+      if (plan == null) return false;
       onWillEmit();
       _writePlanOrRef(
         builder,
-        ctx.client.plans[idx],
-        idx,
+        plan,
         tagName,
         curPath,
         ctx,
@@ -671,7 +673,7 @@ class _XmlEncoder {
       for (int i = 0; i < ctx.client.watchlists.length; i++) {
         final wl = ctx.client.watchlists[i];
         final curWlPath = [...curPath, _XmlCodecHelpers._xpathSeg('watchlist', i)];
-        _writeWatchlistOrRef(builder, wl, i, 'watchlist', curWlPath, ctx);
+        _writeWatchlistOrRef(builder, wl, 'watchlist', curWlPath, ctx);
       }
     });
   }
@@ -679,13 +681,12 @@ class _XmlEncoder {
   static void _writeWatchlistOrRef(
     XmlBuilder builder,
     Watchlist wl,
-    int index,
     String tagName,
     List<String> curPath,
     _XmlEncodeContext ctx, {
     Map<String, String>? extraAttrs,
   }) {
-    final key = 'watchlist:$index';
+    final key = 'watchlist:${wl.internalId}';
     final existing = ctx.refTargetPaths[key];
     if (existing != null) {
       builder.element(tagName, attributes: {
@@ -1135,7 +1136,7 @@ class _XmlEncoder {
       for (int i = 0; i < ctx.client.plans.length; i++) {
         final plan = ctx.client.plans[i];
         final pPath = [...curPath, _XmlCodecHelpers._xpathSeg('plan', i)];
-        _writePlanOrRef(builder, plan, i, 'plan', pPath, ctx);
+        _writePlanOrRef(builder, plan, 'plan', pPath, ctx);
       }
     });
   }
@@ -1143,13 +1144,12 @@ class _XmlEncoder {
   static void _writePlanOrRef(
     XmlBuilder builder,
     InvestmentPlan plan,
-    int index,
     String tagName,
     List<String> curPath,
     _XmlEncodeContext ctx, {
     Map<String, String>? extraAttrs,
   }) {
-    final key = 'plan:$index';
+    final key = 'plan:${plan.internalId}';
     final existing = ctx.refTargetPaths[key];
     if (existing != null) {
       builder.element(tagName, attributes: {

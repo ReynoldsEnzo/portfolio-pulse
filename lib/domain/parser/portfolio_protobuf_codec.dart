@@ -145,31 +145,29 @@ class PortfolioProtobufCodec {
 
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          client.version = r.readVarint();
+          client.version = r.readVarintField(wire, field);
         case 2:
-          client.securities.add(_ProtoDecoder._decodeSecurity(r.readBytes()));
+          client.securities.add(_ProtoDecoder._decodeSecurity(r.readBytesField(wire, field)));
         case 3:
-          client.accounts.add(_ProtoDecoder._decodeAccount(r.readBytes()));
+          client.accounts.add(_ProtoDecoder._decodeAccount(r.readBytesField(wire, field)));
         case 4:
-          client.portfolios.add(_ProtoDecoder._decodePortfolio(r.readBytes()));
+          client.portfolios.add(_ProtoDecoder._decodePortfolio(r.readBytesField(wire, field)));
         case 5:
-          rawTxs.add(r.readBytes());
+          rawTxs.add(r.readBytesField(wire, field));
         case 6:
-          client.plans.add(_ProtoTxDecoder._decodePlan(r.readBytes()));
+          client.plans.add(_ProtoTxDecoder._decodePlan(r.readBytesField(wire, field)));
         case 7:
-          client.watchlists.add(_ProtoTxDecoder._decodeWatchlist(r.readBytes()));
+          client.watchlists.add(_ProtoTxDecoder._decodeWatchlist(r.readBytesField(wire, field)));
         case 8:
-          client.taxonomies.add(_ProtoTxDecoder._decodeTaxonomy(r.readBytes()));
+          client.taxonomies.add(_ProtoTxDecoder._decodeTaxonomy(r.readBytesField(wire, field)));
         case 10:
-          final kv = _ProtoTxDecoder._decodeMapEntry(r.readBytes());
+          final kv = _ProtoTxDecoder._decodeMapEntry(r.readBytesField(wire, field));
           if (kv != null) client.properties[kv.$1] = kv.$2;
         case 12:
-          client.baseCurrency = r.readString();
+          client.baseCurrency = r.readStringField(wire, field);
         default:
           client.preservedProtobufFields.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -182,7 +180,9 @@ class PortfolioProtobufCodec {
 
     // Fix vehicleType (account vs security) on taxonomy assignments using parsed account UUIDs
     final accountUuids = client.accounts.map((a) => a.uuid).toSet();
+    final visitedCls = Set<Classification>.identity();
     void fixClassificationVehicles(Classification cls) {
+      if (!visitedCls.add(cls)) return;
       for (int i = 0; i < cls.assignments.length; i++) {
         final a = cls.assignments[i];
         if (accountUuids.contains(a.vehicleUuid) &&
@@ -192,6 +192,8 @@ class PortfolioProtobufCodec {
             vehicleUuid: a.vehicleUuid,
             weight: a.weight,
             rank: a.rank,
+            preservedChildrenXml: a.preservedChildrenXml,
+            preservedProtobufFields: a.preservedProtobufFields,
           );
         }
       }

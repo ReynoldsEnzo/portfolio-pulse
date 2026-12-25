@@ -91,7 +91,6 @@ class _XmlDecoder {
             if (uuid != null) secUuids.add(uuid);
           }
         }
-        final wlIndex = client.watchlists.length;
         final wl = Watchlist(name: name, securityUuids: secUuids);
         _collectUnknownChildren(
           wlEl,
@@ -100,8 +99,8 @@ class _XmlDecoder {
           pendingPreserved,
         );
         client.watchlists.add(wl);
-        elementToRefToken[wlEl] = 'watchlist:$wlIndex';
-        elementToRefToken[rawWlEl] = 'watchlist:$wlIndex';
+        elementToRefToken[wlEl] = 'watchlist:${wl.internalId}';
+        elementToRefToken[rawWlEl] = 'watchlist:${wl.internalId}';
       }
     }
 
@@ -354,7 +353,11 @@ class _XmlDecoder {
           }
         }
 
-        final planIndex = client.plans.length;
+        final rawPlanDate = _XmlCodecHelpers._childText(planEl, 'date');
+        final parsedPlanDate = _XmlCodecHelpers._parseDateTime(rawPlanDate);
+        if (rawPlanDate != null && rawPlanDate.trim().isNotEmpty && parsedPlanDate == null) {
+          throw FormatException('Investment plan has unparseable <date> "$rawPlanDate".');
+        }
         final plan = InvestmentPlan(
           name: _XmlCodecHelpers._childText(planEl, 'name') ?? 'Plan',
           note: _XmlCodecHelpers._childText(planEl, 'note'),
@@ -362,7 +365,7 @@ class _XmlDecoder {
           portfolioUuid: portUuid,
           accountUuid: accUuid,
           autoGenerate: _XmlCodecHelpers._childText(planEl, 'autoGenerate') == 'true',
-          startDate: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(planEl, 'date')) ?? DateTime.now(),
+          startDate: parsedPlanDate ?? DateTime.now(),
           intervalMonths: int.tryParse(_XmlCodecHelpers._childText(planEl, 'interval') ?? '') ?? 1,
           amountRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'amount') ?? '') ?? 0,
           feesRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'fees') ?? '') ?? 0,
@@ -376,8 +379,8 @@ class _XmlDecoder {
           pendingPreserved,
         );
         client.plans.add(plan);
-        elementToRefToken[planEl] = 'plan:$planIndex';
-        elementToRefToken[rawPlanEl] = 'plan:$planIndex';
+        elementToRefToken[planEl] = 'plan:${plan.internalId}';
+        elementToRefToken[rawPlanEl] = 'plan:${plan.internalId}';
       }
     }
 
@@ -464,7 +467,7 @@ class _XmlDecoder {
           final v = double.tryParse(rEl.getAttribute('v') ?? '');
           if (d != null && v != null) map[d] = v;
         }
-        if (map.isNotEmpty) client.exchangeRates[pair] = map;
+        if (map.isNotEmpty) client.setExchangeRateSeries(pair, map);
       }
     }
 
@@ -507,17 +510,31 @@ class _XmlDecoder {
     }
 
     // Pre-assign stable internal anchors to any preserved element that is targeted
-    // by a `reference="..."` attribute anywhere in the preserved subtrees.
+    // by a `reference="..."` attribute anywhere in the preserved subtrees (including
+    // nested references inside non-domain targets that will be materialized inline).
     final anchorMap = <XmlElement, String>{};
     int anchorCounter = 0;
-    for (final el in preservedNodes) {
+    final scanQueue = <XmlElement>[...preservedNodes];
+    final scannedForAnchors = <XmlElement>{...preservedNodes};
+    for (int i = 0; i < scanQueue.length; i++) {
+      final el = scanQueue[i];
       final ref = el.getAttribute('reference');
       if (ref == null || ref.isEmpty) continue;
       final target = _resolveXStreamRef(el, idMap);
-      if (target != null &&
-          !elementToRefToken.containsKey(target) &&
-          preservedNodes.contains(target)) {
-        anchorMap.putIfAbsent(target, () => 'a${++anchorCounter}');
+      if (target == null) continue;
+      if (!elementToRefToken.containsKey(target)) {
+        if (preservedNodes.contains(target)) {
+          anchorMap.putIfAbsent(target, () => 'a${++anchorCounter}');
+        } else {
+          if (scannedForAnchors.add(target)) {
+            scanQueue.add(target);
+          }
+          for (final d in target.descendants.whereType<XmlElement>()) {
+            if (scannedForAnchors.add(d)) {
+              scanQueue.add(d);
+            }
+          }
+        }
       }
     }
 
@@ -619,9 +636,14 @@ class _XmlDecoder {
     required Map<XmlElement, String> elementToRefToken,
     required Map<XmlElement, String> anchorMap,
     required Set<XmlElement> visited,
+    bool preserveWhitespaceOnlyText = false,
   }) {
+    if (node is XmlCDATA) {
+      builder.cdata(node.value);
+      return true;
+    }
     if (node is XmlText) {
-      if (node.value.trim().isNotEmpty) {
+      if (node.value.isNotEmpty && (preserveWhitespaceOnlyText || node.value.trim().isNotEmpty)) {
         builder.text(node.value);
         return true;
       }
@@ -636,8 +658,9 @@ class _XmlDecoder {
     if (ref != null && ref.isNotEmpty) {
       final target = _resolveXStreamRef(node, idMap);
       if (target == null) {
-        // Broken reference in source XML: drop cleanly rather than propagate.
-        return false;
+        throw FormatException(
+          'Unresolved XStream <$tag> reference "$ref" in preserved XML.',
+        );
       }
 
       final domainToken = elementToRefToken[target];
@@ -667,6 +690,7 @@ class _XmlDecoder {
         ..._preservedNodeAttrs(node, isIdRefMode: isIdRefMode, stripReference: true),
       };
       if (nodeAnchor != null) mergedAttrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+      final isLeafTarget = target.childElements.isEmpty;
       builder.element(tag, attributes: mergedAttrs, nest: () {
         for (final child in target.children) {
           _buildPreservedNode(
@@ -677,6 +701,7 @@ class _XmlDecoder {
             elementToRefToken: elementToRefToken,
             anchorMap: anchorMap,
             visited: nextVisited,
+            preserveWhitespaceOnlyText: isLeafTarget,
           );
         }
       });
@@ -698,6 +723,7 @@ class _XmlDecoder {
 
     final attrs = _preservedNodeAttrs(node, isIdRefMode: isIdRefMode);
     if (nodeAnchor != null) attrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+    final isLeaf = node.childElements.isEmpty;
     builder.element(tag, attributes: attrs, nest: () {
       for (final child in node.children) {
         _buildPreservedNode(
@@ -708,6 +734,7 @@ class _XmlDecoder {
           elementToRefToken: elementToRefToken,
           anchorMap: anchorMap,
           visited: visited,
+          preserveWhitespaceOnlyText: isLeaf,
         );
       }
     });
@@ -898,9 +925,17 @@ class _XmlDecoder {
       }
     }
 
+    final rawTxDate = _XmlCodecHelpers._childText(txEl, 'date');
+    final parsedTxDate = _XmlCodecHelpers._parseDateTime(rawTxDate);
+    if (rawTxDate != null && rawTxDate.trim().isNotEmpty && parsedTxDate == null) {
+      throw FormatException(
+        'Account transaction ${txUuid ?? '(missing uuid)'} has unparseable <date> "$rawTxDate".',
+      );
+    }
+
     final tx = AccountTransaction(
       uuid: txUuid,
-      date: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(txEl, 'date')) ?? DateTime.now(),
+      date: parsedTxDate ?? DateTime.now(),
       currencyCode: _XmlCodecHelpers._childText(txEl, 'currencyCode') ?? defaultCurrency,
       amountRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'amount') ?? '') ?? 0,
       sharesRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'shares') ?? '') ?? 0,
@@ -963,9 +998,19 @@ class _XmlDecoder {
       );
     }
 
+    final rawTxDate = _XmlCodecHelpers._childText(txEl, 'date');
+    final parsedTxDate = _XmlCodecHelpers._parseDateTime(rawTxDate);
+    if (rawTxDate != null && rawTxDate.trim().isNotEmpty && parsedTxDate == null) {
+      throw FormatException(
+        'Portfolio transaction ${txUuid ?? '(missing uuid)'}'
+        '${portfolioName != null ? ' in portfolio "$portfolioName"' : ''}'
+        ' has unparseable <date> "$rawTxDate".',
+      );
+    }
+
     final tx = PortfolioTransaction(
       uuid: txUuid,
-      date: _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(txEl, 'date')) ?? DateTime.now(),
+      date: parsedTxDate ?? DateTime.now(),
       currencyCode: _XmlCodecHelpers._childText(txEl, 'currencyCode') ?? defaultCurrency,
       amountRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'amount') ?? '') ?? 0,
       sharesRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'shares') ?? '') ?? 0,
@@ -1123,8 +1168,9 @@ class _XmlDecoder {
     Map<String, XmlElement> idMap,
     Map<XmlElement, String> elementToRefToken,
     String? taxonomyId,
-    List<(List<String>, List<XmlElement>)> pendingPreserved,
-  ) {
+    List<(List<String>, List<XmlElement>)> pendingPreserved, [
+    Set<XmlElement>? activeElements,
+  ]) {
     const knownClassificationChildren = {
       'id',
       'name',
@@ -1138,12 +1184,13 @@ class _XmlDecoder {
     };
     const knownAssignmentChildren = {'investmentVehicle', 'weight', 'rank'};
 
+    final nextActive = <XmlElement>{...?activeElements, el};
     final children = <Classification>[];
     final childrenEl = el.getElement('children');
     if (childrenEl != null) {
       for (final rawCEl in childrenEl.childElements.where((e) => e.name.local == 'classification')) {
         final cEl = _resolveXStreamRef(rawCEl, idMap);
-        if (cEl != null) {
+        if (cEl != null && !nextActive.contains(cEl)) {
           final parsedChild = _parseClassification(
             cEl,
             securityMap,
@@ -1152,6 +1199,7 @@ class _XmlDecoder {
             elementToRefToken,
             taxonomyId,
             pendingPreserved,
+            nextActive,
           );
           children.add(parsedChild);
           if (taxonomyId != null) {

@@ -38,19 +38,19 @@ class PortfolioAnalyticsEngine {
     DateTime candidate;
     switch (period) {
       case ReportingPeriod.p1M:
-        candidate = DateTime(end.year, end.month - 1, end.day);
+        candidate = _subtractMonths(end, 1);
       case ReportingPeriod.p3M:
-        candidate = DateTime(end.year, end.month - 3, end.day);
+        candidate = _subtractMonths(end, 3);
       case ReportingPeriod.p6M:
-        candidate = DateTime(end.year, end.month - 6, end.day);
+        candidate = _subtractMonths(end, 6);
       case ReportingPeriod.ytd:
         candidate = DateTime(end.year, 1, 1);
       case ReportingPeriod.p1Y:
-        candidate = DateTime(end.year - 1, end.month, end.day);
+        candidate = _subtractMonths(end, 12);
       case ReportingPeriod.p3Y:
-        candidate = DateTime(end.year - 3, end.month, end.day);
+        candidate = _subtractMonths(end, 36);
       case ReportingPeriod.p5Y:
-        candidate = DateTime(end.year - 5, end.month, end.day);
+        candidate = _subtractMonths(end, 60);
       case ReportingPeriod.max:
         return first;
       case ReportingPeriod.custom:
@@ -137,11 +137,13 @@ class PortfolioAnalyticsEngine {
     required List<DateTime> dates,
     Security? security,
     double? constantAnnualRate,
+    PortfolioClient? client,
   }) =>
       _RiskMetricsEngine.computeBenchmarkCumulativeReturns(
         dates: dates,
         security: security,
         constantAnnualRate: constantAnnualRate,
+        client: client,
       );
 
   static Map<String, double> computeCurrencyExposure(
@@ -157,11 +159,13 @@ class PortfolioAnalyticsEngine {
     PortfolioClient client, {
     StatementOfAssets? statement,
     int maxAssets = 6,
+    DateTime? asOfDate,
   }) =>
       _RiskMetricsEngine.computeCorrelationMatrix(
         client,
         statement: statement,
         maxAssets: maxAssets,
+        asOfDate: asOfDate,
       );
 
   static ({
@@ -276,6 +280,18 @@ class PortfolioAnalyticsEngine {
   static DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
   static int _dayKey(DateTime dt) => dt.year * 10000 + dt.month * 100 + dt.day;
 
+  /// Subtracts [months] calendar months from [date], clamping the day of month
+  /// to the last valid day of the target month (e.g. Mar 31 - 1M -> Feb 28/29,
+  /// Feb 29 - 1Y -> Feb 28) instead of overflowing into the next month.
+  static DateTime _subtractMonths(DateTime date, int months) {
+    final totalMonths = date.year * 12 + (date.month - 1) - months;
+    final targetYear = totalMonths ~/ 12;
+    final targetMonth = (totalMonths % 12) + 1;
+    final lastDayOfTargetMonth = DateTime(targetYear, targetMonth + 1, 0).day;
+    final clampedDay = min(date.day, lastDayOfTargetMonth);
+    return DateTime(targetYear, targetMonth, clampedDay);
+  }
+
   /// DST-safe calendar day difference (strictly UTC, never loses a day on spring-forward).
   static int _calendarDaysBetween(DateTime start, DateTime end) {
     final s = DateTime.utc(start.year, start.month, start.day);
@@ -296,25 +312,73 @@ class PortfolioAnalyticsEngine {
     List<TransactionUnit> units, {
     void Function(String currency)? onFallbackCurrency,
   }) {
-    final base = client.baseCurrency.toUpperCase();
-    final txCurr = currencyCode.toUpperCase();
-    if (txCurr.isEmpty || txCurr == base) return amount;
+    final rawBase = client.baseCurrency.trim();
+    final rawTxCurr = currencyCode.trim();
+    if (rawTxCurr.isEmpty || rawTxCurr == rawBase) return amount;
+    final baseUnit = PortfolioClient.resolveCurrencyUnit(rawBase);
 
     for (final u in units) {
       if (u.type != TransactionUnitType.grossValue) continue;
-      if (u.forexCurrencyCode != null && u.forexCurrencyCode!.toUpperCase() == base) {
-        if (u.forexAmount != null && u.forexAmount! > 1e-9 && u.amount > 1e-9) {
-          return amount * (u.forexAmount! / u.amount);
-        }
-        if (u.exchangeRate != null && u.exchangeRate! > 1e-9) {
-          return amount / u.exchangeRate!;
+      if (u.currencyCode.trim().isNotEmpty &&
+          !PortfolioClient.isSameCurrencyUnit(u.currencyCode, rawTxCurr)) {
+        continue;
+      }
+      final forexRaw = u.forexCurrencyCode?.trim();
+      if (forexRaw != null && forexRaw.isNotEmpty) {
+        final forexUnit = PortfolioClient.resolveCurrencyUnit(forexRaw);
+        if (forexUnit.major == baseUnit.major) {
+          final forexToBaseScale = baseUnit.divisor / forexUnit.divisor;
+          if (u.forexAmount != null && u.forexAmount! > 1e-9 && u.amount > 1e-9) {
+            return amount * (u.forexAmount! / u.amount) * forexToBaseScale;
+          }
+          if (u.exchangeRate != null && u.exchangeRate! > 1e-9) {
+            return (amount / u.exchangeRate!) * forexToBaseScale;
+          }
         }
       }
     }
 
-    final info = client.getExchangeRateInfo(txCurr, base, date);
-    if (info.isFallback) onFallbackCurrency?.call(txCurr);
+    final info = client.getExchangeRateInfo(rawTxCurr, rawBase, date);
+    if (info.isFallback) {
+      onFallbackCurrency?.call(PortfolioClient.resolveCurrencyUnit(rawTxCurr).major);
+    }
     return amount * info.rate;
+  }
+
+  /// Sums all [TransactionUnit] entries matching [unitType] in [client.baseCurrency],
+  /// honoring both direct forex metadata on the unit itself and broker-embedded
+  /// `GROSS_VALUE` forex units on the parent transaction.
+  static double _txUnitTotalInBase(
+    PortfolioClient client,
+    List<TransactionUnit> units,
+    TransactionUnitType unitType,
+    String txCurrencyCode,
+    DateTime date,
+  ) {
+    final rawBase = client.baseCurrency.trim();
+    final baseUnit = PortfolioClient.resolveCurrencyUnit(rawBase);
+    double total = 0.0;
+    for (final u in units) {
+      if (u.type != unitType || u.amount <= 0) continue;
+      final forexRaw = u.forexCurrencyCode?.trim();
+      if (forexRaw != null && forexRaw.isNotEmpty) {
+        final forexUnit = PortfolioClient.resolveCurrencyUnit(forexRaw);
+        if (forexUnit.major == baseUnit.major) {
+          final forexToBaseScale = baseUnit.divisor / forexUnit.divisor;
+          if (u.forexAmount != null && u.forexAmount! > 1e-9) {
+            total += u.forexAmount! * forexToBaseScale;
+            continue;
+          }
+          if (u.exchangeRate != null && u.exchangeRate! > 1e-9) {
+            total += (u.amount / u.exchangeRate!) * forexToBaseScale;
+            continue;
+          }
+        }
+      }
+      final unitCurr = u.currencyCode.trim().isNotEmpty ? u.currencyCode : txCurrencyCode;
+      total += _txAmountInBase(client, u.amount, unitCurr, date, units);
+    }
+    return total;
   }
 
 }

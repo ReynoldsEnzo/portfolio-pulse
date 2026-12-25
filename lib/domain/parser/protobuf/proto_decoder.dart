@@ -17,44 +17,42 @@ class _ProtoDecoder {
 
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          uuid = r.readString();
+          uuid = r.readStringField(wire, field);
         case 2:
-          onlineId = r.readString();
+          onlineId = r.readStringField(wire, field);
         case 3:
-          name = r.readString();
+          name = r.readStringField(wire, field);
         case 4:
-          currency = r.readString();
+          currency = r.readStringField(wire, field);
         case 6:
-          note = r.readString();
+          note = r.readStringField(wire, field);
         case 7:
-          isin = r.readString();
+          isin = r.readStringField(wire, field);
         case 8:
-          ticker = r.readString();
+          ticker = r.readStringField(wire, field);
         case 9:
-          wkn = r.readString();
+          wkn = r.readStringField(wire, field);
         case 11:
-          feed = r.readString();
+          feed = r.readStringField(wire, field);
         case 12:
-          feedUrl = r.readString();
+          feedUrl = r.readStringField(wire, field);
         case 13:
-          prices.add(_decodeHistoricalPrice(r.readBytes()));
+          prices.add(_decodeHistoricalPrice(r.readBytesField(wire, field)));
         case 14:
-          lFeed = r.readString();
+          lFeed = r.readStringField(wire, field);
         case 15:
-          lFeedUrl = r.readString();
+          lFeedUrl = r.readStringField(wire, field);
         case 16:
-          latest = _decodeFullPrice(r.readBytes());
+          latest = _decodeFullPrice(r.readBytesField(wire, field));
         case 18:
-          events.add(_decodeSecurityEvent(r.readBytes()));
+          events.add(_decodeSecurityEvent(r.readBytesField(wire, field)));
         case 20:
-          isRetired = r.readVarint() != 0;
+          isRetired = r.readVarintField(wire, field) != 0;
         case 21:
-          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytes());
+          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytesField(wire, field));
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -91,18 +89,16 @@ class _ProtoDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          epochDay = r.readVarint();
+          epochDay = r.readVarintField(wire, field);
         case 2:
-          type = r.readString();
+          type = r.readStringField(wire, field);
         case 3:
-          details = r.readString();
+          details = r.readStringField(wire, field);
         case 4:
-          source = r.readString();
+          source = r.readStringField(wire, field);
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -120,13 +116,11 @@ class _ProtoDecoder {
     final r = _ProtoReader(bytes);
     int epochDay = 0, close = 0;
     while (!r.isEof) {
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       if (field == 1) {
-        epochDay = r.readVarint();
+        epochDay = r.readVarintField(wire, field);
       } else if (field == 2) {
-        close = r.readVarint();
+        close = r.readVarintField(wire, field);
       } else {
         r.skipField(wire);
       }
@@ -140,20 +134,18 @@ class _ProtoDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          epochDay = r.readVarint();
+          epochDay = r.readVarintField(wire, field);
         case 2:
-          close = r.readVarint();
+          close = r.readVarintField(wire, field);
         case 3:
-          high = r.readVarint();
+          high = r.readVarintField(wire, field);
         case 4:
-          low = r.readVarint();
+          low = r.readVarintField(wire, field);
         case 5:
-          vol = r.readVarint();
+          vol = r.readVarintField(wire, field);
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -176,22 +168,20 @@ class _ProtoDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          uuid = r.readString();
+          uuid = r.readStringField(wire, field);
         case 2:
-          name = r.readString();
+          name = r.readStringField(wire, field);
         case 3:
-          curr = r.readString();
+          curr = r.readStringField(wire, field);
         case 4:
-          note = r.readString();
+          note = r.readStringField(wire, field);
         case 5:
-          retired = r.readVarint() != 0;
+          retired = r.readVarintField(wire, field) != 0;
         case 7:
-          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytes());
+          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytesField(wire, field));
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
@@ -215,22 +205,20 @@ class _ProtoDecoder {
     final preserved = <Uint8List>[];
     while (!r.isEof) {
       final fieldStart = r.position;
-      final tag = r.readVarint();
-      final field = tag >> 3;
-      final wire = tag & 0x7;
+      final (field, wire) = r.readTag();
       switch (field) {
         case 1:
-          uuid = r.readString();
+          uuid = r.readStringField(wire, field);
         case 2:
-          name = r.readString();
+          name = r.readStringField(wire, field);
         case 3:
-          note = r.readString();
+          note = r.readStringField(wire, field);
         case 4:
-          retired = r.readVarint() != 0;
+          retired = r.readVarintField(wire, field) != 0;
         case 5:
-          refAcc = r.readString();
+          refAcc = r.readStringField(wire, field);
         case 7:
-          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytes());
+          updatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytesField(wire, field));
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }

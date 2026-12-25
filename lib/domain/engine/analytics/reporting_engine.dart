@@ -9,9 +9,55 @@ class _ReportingEngine {
   }) {
     final end = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
     // Exact trailing 12-month window (J-1yr, J]: excludes J-1yr to avoid 366-day double-counting
-    final ttmStart = DateTime(end.year - 1, end.month, end.day + 1);
+    final oneYearAgo = PortfolioAnalyticsEngine._subtractMonths(end, 12);
+    final ttmStart = DateTime(oneYearAgo.year, oneYearAgo.month, oneYearAgo.day + 1);
     final stmt = statement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: end);
-    final heldSecUuids = {for (final p in stmt.positions) p.security.uuid};
+    final currentSharesBySec = {for (final p in stmt.positions) p.security.uuid: p.shares};
+
+    // Build cumulative share timelines per security so portfolio-level YoC scales
+    // TTM dividends by current held shares (consistent with per-security YoC).
+    final rawDeltasBySec = <String, List<(int dayKey, double delta)>>{};
+    for (final p in client.portfolios) {
+      for (final tx in p.transactions) {
+        rawDeltasBySec
+            .putIfAbsent(tx.securityUuid, () => [])
+            .add((PortfolioAnalyticsEngine._dayKey(tx.date), tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares));
+      }
+    }
+    final cumSharesBySec = <String, List<(int dayKey, double cumShares)>>{};
+    rawDeltasBySec.forEach((secUuid, deltas) {
+      deltas.sort((a, b) => a.$1.compareTo(b.$1));
+      final timeline = <(int, double)>[];
+      double running = 0.0;
+      for (final d in deltas) {
+        running += d.$2;
+        if (timeline.isNotEmpty && timeline.last.$1 == d.$1) {
+          timeline[timeline.length - 1] = (d.$1, running);
+        } else {
+          timeline.add((d.$1, running));
+        }
+      }
+      cumSharesBySec[secUuid] = timeline;
+    });
+
+    double sharesOnDate(String secUuid, DateTime date) {
+      final tl = cumSharesBySec[secUuid];
+      if (tl == null || tl.isEmpty) return 0.0;
+      final target = PortfolioAnalyticsEngine._dayKey(date);
+      int lo = 0;
+      int hi = tl.length - 1;
+      int best = -1;
+      while (lo <= hi) {
+        final mid = (lo + hi) >> 1;
+        if (tl[mid].$1 <= target) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      return best >= 0 ? tl[best].$2 : 0.0;
+    }
 
     double totalAll = 0.0;
     double ttm = 0.0;
@@ -42,10 +88,15 @@ class _ReportingEngine {
         final inTtm = !txDay.isBefore(ttmStart);
         if (inTtm) {
           ttm += signedAmt;
-          if (tx.type == AccountTransactionType.dividends &&
-              tx.securityUuid != null &&
-              heldSecUuids.contains(tx.securityUuid)) {
-            ttmHeldSecDividends += baseAmt;
+          if (tx.type == AccountTransactionType.dividends && tx.securityUuid != null) {
+            final curShares = currentSharesBySec[tx.securityUuid!] ?? 0.0;
+            if (curShares > 1e-8) {
+              final pastShares = tx.shares > 1e-8 ? tx.shares : sharesOnDate(tx.securityUuid!, txDay);
+              final scaledAmt = (pastShares > 1e-8 && (curShares / pastShares).isFinite)
+                  ? baseAmt * (curShares / pastShares)
+                  : baseAmt;
+              ttmHeldSecDividends += scaledAmt;
+            }
           }
         }
         if (txDay.year == end.year) ytd += signedAmt;
@@ -86,7 +137,10 @@ class _ReportingEngine {
     final secValMap = {for (final p in stmt.positions) p.security.uuid: p.marketValueBase};
     final accValMap = {for (final a in stmt.cashAccounts) a.account.uuid: a.balanceBase};
 
+    final rawValues = Map<Classification, double>.identity();
     double sumRawValue(Classification cls) {
+      final cached = rawValues[cls];
+      if (cached != null) return cached;
       double val = 0.0;
       for (final a in cls.assignments) {
         final baseVal = a.vehicleType == InvestmentVehicleType.account
@@ -97,6 +151,7 @@ class _ReportingEngine {
       for (final c in cls.children) {
         val += sumRawValue(c);
       }
+      rawValues[cls] = val;
       return val;
     }
 
