@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.11.0 — Deep Security, Financial Math, Sync & Architecture Hardening + Official FOSS Releases
+
+- **Security & Privacy Hardening (Android & iOS)**:
+  - Encrypted Android home-screen widget and WorkManager background alert preferences with hardware-backed Android Keystore AES-256-GCM (`NativeEncryptedStore`, fail-closed, scrubbing legacy plaintext keys) and cleared widget/worker state on portfolio deletion, blank/demo creation, or failed unlock.
+  - Applied `NotificationCompat.VISIBILITY_PRIVATE` with localized redacted lock-screen `publicVersion` across foreground and background alerts, plus Discreet Mode masking for DCA reminder payloads.
+  - Enforced fail-closed cold-start `FLAG_SECURE` in `MainActivity.onCreate()`, strict `content://` + non-self-provider SAF URI validation (`SafUriValidator`), separate SAF/PDF executors with PDF size/page/character caps, and bounded HTTP reads in `PortfolioPulseBackgroundWorker`.
+  - Closed the `BiometricLockGate` in-app-auth lifecycle bypass, enforced fail-closed biometric toggles & strict-biometric enrollment checks, hardened `SecureVaultService` (`resetOnError: false`, iOS `unlocked_this_device`, iCloud backup exclusion), and improved `AppLogger` redaction (`content://`, paths with spaces, bare hostnames).
+  - Added iOS `PrivacyOverlayManager` (`SceneDelegate` / `AppDelegate`) for app-switcher & screen-capture protection and gated iOS Google Sign-In on verified `GIDClientID` + `CFBundleURLTypes` configuration.
+- **Financial Math, Multi-Currency & Quotes**:
+  - Added full minor-unit currency support (`GBp`/`GBX`, `ZAc`, `ILA`, `USc`, `EUc`) and BFS cross-pair FX triangulation in `PortfolioClient`, preventing 100x valuation errors and eliminating 1:1 fallbacks across 40+ currencies.
+  - Solved XIRR in dimensionless log-return space (`u = x * maxT`) with exact `-100%` handling on total wipeouts, fixed month-end overflow in `resolvePeriodStart`, fixed FIRE negative-return scenario ordering, fixed share-scaled Yield on Cost & dividend projections, and prevented stock-split crash cliffs via automatic full-history refetch & earliest-transaction backfill.
+  - Preserved carried-over FIFO lots on single-portfolio depot transfers without booking fake realized gains, handled delayed transfers and negative wealth in TTWROR, added FX conversion & 1-day baseline alignment to benchmarks, fixed correlation matrix DST/base-currency/no-backfill sampling, and eliminated fee/tax double-counting.
+- **Codecs, PDF Importer, Sync & Updater**:
+  - Added Protobuf wire-type validation, taxonomy cycle guards, preserved account assignment fields, and strict unpaired `BUY`/`SELL` decoding; preserved XML seconds, CDATA, whitespace-only leaf strings, legacy XStream dates, and Zip-Slip validation; rejected unknown encryption method bytes fail-closed.
+  - Hardened `BrokerPdfImporter` against `DD.MM.YYYY` false US-decimal triggers (1000x price bug), boilerplate/ETF-name misclassification, and currency detection errors.
+  - Fixed Google Drive v3 download integrity verification (`md5Checksum` + size + post-meta checks) and upload preconditions, closed WebDAV TOCTOU & weak-ETag fail-open races, cleared stale Keystore passwords on decrypted SAF/remote reloads, and fixed SemVer 2.0.0 pre-release & compound ABI + FOSS flavor selection in `GitHubUpdateService`.
+- **Architecture, UI Performance & Official FOSS Builds**:
+  - Decomposed `PortfolioController` into dedicated services (`PortfolioCrudService`, `PortfolioFilesService`, `SyncCoordinator`, `QuoteRefreshService`, `HomeWidgetSyncService`), split domain models into focused modules, and replaced UI-thread `statSync()` / non-virtualized lists with async metadata & `SliverList.builder`.
+  - Fixed cross-portfolio backup restore races, 1-tap delete confirmations, cross-currency `TransactionEditorScreen` FX handling, international number parsing (`1.234,56`, `1 234,56`, `1,234.56`), and all Discreet Mode chart tooltip & screen leaks.
+  - Tightened ProGuard/R8 rules, hardened `scripts/generate_release_keystore.sh` & CI `java.util.Properties` escaping (PKCS12 single-password), added Gradle `:app:verifyFossDependencies` to CI, and published official Google-free FOSS APKs alongside standard APKs in GitHub Releases.
+
+---
+
 ## v1.10.6 — CI/Release Hygiene, Android & Sync Hardening, Analytics/Parser Edge Cases & UI Polish
 
 - **CI & Release Hygiene**:

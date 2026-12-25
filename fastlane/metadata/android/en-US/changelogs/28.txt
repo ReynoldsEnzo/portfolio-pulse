@@ -1,0 +1,3 @@
+• Security & privacy: Android Keystore AES-256-GCM widget/alert prefs, private lock-screen notifications, cold-start FLAG_SECURE, SAF URI validation, biometric gate & iOS privacy overlay.
+• Financial math & quotes: GBp/GBX & FX triangulation, dimensionless XIRR, split-cliff refetch, FIFO depot transfers, share-scaled YoC, FX benchmarks & PDF importer fixes.
+• Sync, updater & FOSS: Drive/WebDAV TOCTOU & ETag fixes, modular services, faster UI lists & official FOSS APKs.
