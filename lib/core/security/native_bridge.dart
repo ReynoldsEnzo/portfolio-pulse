@@ -1,16 +1,112 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import '../logging/app_logger.dart';
 
-/// Bridge to native Android capabilities (FLAG_SECURE screenshot protection,
-/// Home Screen AppWidget updates with sparkline, local notifications, APK install,
-/// and accelerometer shake detection for smart discreet mode).
-class NativeBridge {
-  static const _channel = MethodChannel('com.portfoliopulse/native');
-  static VoidCallback? _onShakeCallback;
-  static bool _handlerRegistered = false;
+/// Injectable interface abstracting native OS capabilities & feature availability
+/// so controllers, settings, and sync services never depend directly on static
+/// `Platform.isAndroid` / `MethodChannel` calls and never silently fake unsupported toggles.
+abstract interface class PlatformBridge {
+  bool get supportsScreenshotProtection;
+  bool get supportsShakeToDiscreet;
+  bool get supportsLocalNotifications;
+  bool get supportsBackgroundAlerts;
+  bool get supportsHomeWidget;
+  bool get supportsSaf;
+  bool get supportsApkInstall;
+  bool get supportsBackupExclusion;
 
-  static void registerShakeListener(VoidCallback? callback) {
+  bool get shouldDispatchHomeWidgetUpdate;
+  bool get shouldDispatchHomeWidgetClear;
+
+  void registerShakeListener(VoidCallback? callback);
+  Future<bool> setShakeDetectorEnabled(bool enabled);
+  Future<bool> setFlagSecure(bool enabled);
+
+  Future<bool> updateHomeWidget({
+    required String name,
+    required String wealth,
+    required String perf,
+    required String updated,
+    String daily = '',
+    List<double> sparkline = const [],
+    bool discreet = false,
+    bool? isPerfNegative,
+    bool? isDailyNegative,
+  });
+
+  Future<bool> clearHomeWidget();
+
+  Future<bool> hasNotificationPermission();
+  Future<bool> requestNotificationPermission();
+
+  Future<bool> showLocalNotification({
+    required int id,
+    required String title,
+    required String body,
+    String lang = '',
+  });
+
+  Future<bool> scheduleBackgroundAlerts({
+    required String alertsJson,
+    required String dcaJson,
+    String lang = '',
+    bool requestPermission = false,
+  });
+
+  Future<bool> isIosGoogleSignInConfigured();
+  Future<String> getDeviceAbi();
+  Future<void> installApk(String filePath);
+  Future<String?> getAppVersion();
+  Future<String?> extractPdfText(Uint8List pdfBytes);
+  Future<({String uri, String name, Uint8List bytes})?> openSafDocument();
+  Future<Uint8List?> readSafUri(String uri);
+  Future<bool> writeSafUri(String uri, Uint8List bytes);
+  Future<bool> excludeFromBackup(String path);
+}
+
+/// Default [PlatformBridge] backed by the `com.portfoliopulse/native` MethodChannel.
+class MethodChannelPlatformBridge implements PlatformBridge {
+  static const MethodChannel _channel = MethodChannel('com.portfoliopulse/native');
+  VoidCallback? _onShakeCallback;
+  bool _handlerRegistered = false;
+
+  MethodChannelPlatformBridge();
+
+  @override
+  bool get supportsScreenshotProtection => Platform.isAndroid || Platform.isIOS;
+
+  @override
+  bool get supportsShakeToDiscreet => Platform.isAndroid;
+
+  @override
+  bool get supportsLocalNotifications => Platform.isAndroid;
+
+  @override
+  bool get supportsBackgroundAlerts => Platform.isAndroid;
+
+  @override
+  bool get supportsHomeWidget => Platform.isAndroid;
+
+  @override
+  bool get supportsSaf => Platform.isAndroid;
+
+  @override
+  bool get supportsApkInstall => Platform.isAndroid;
+
+  @override
+  bool get supportsBackupExclusion => Platform.isIOS;
+
+  @override
+  bool get shouldDispatchHomeWidgetUpdate =>
+      supportsHomeWidget || NativeBridge.debugOnUpdateHomeWidget != null;
+
+  @override
+  bool get shouldDispatchHomeWidgetClear =>
+      supportsHomeWidget || NativeBridge.debugOnClearHomeWidget != null;
+
+  @override
+  void registerShakeListener(VoidCallback? callback) {
     _onShakeCallback = callback;
     if (!_handlerRegistered) {
       _handlerRegistered = true;
@@ -22,25 +118,38 @@ class NativeBridge {
     }
   }
 
-  static Future<void> setShakeDetectorEnabled(bool enabled) async {
-    if (!Platform.isAndroid) return;
+  @override
+  Future<bool> setShakeDetectorEnabled(bool enabled) async {
+    if (!supportsShakeToDiscreet) return false;
     try {
-      await _channel.invokeMethod('setShakeDetectorEnabled', {'enabled': enabled});
+      final ok = await _channel.invokeMethod<bool>(
+        'setShakeDetectorEnabled',
+        {'enabled': enabled},
+      );
+      return ok ?? false;
     } catch (e) {
       AppLogger.warn('NativeBridge', 'setShakeDetectorEnabled failed', e);
+      return false;
     }
   }
 
-  static Future<void> setFlagSecure(bool enabled) async {
-    if (!Platform.isAndroid) return;
+  @override
+  Future<bool> setFlagSecure(bool enabled) async {
+    if (!supportsScreenshotProtection) return false;
     try {
-      await _channel.invokeMethod('setFlagSecure', {'enabled': enabled});
+      final ok = await _channel.invokeMethod<bool>(
+        'setFlagSecure',
+        {'enabled': enabled},
+      );
+      return ok ?? false;
     } catch (e) {
       AppLogger.warn('NativeBridge', 'setFlagSecure failed', e);
+      return false;
     }
   }
 
-  static Future<void> updateHomeWidget({
+  @override
+  Future<bool> updateHomeWidget({
     required String name,
     required String wealth,
     required String perf,
@@ -51,9 +160,19 @@ class NativeBridge {
     bool? isPerfNegative,
     bool? isDailyNegative,
   }) async {
-    if (!Platform.isAndroid) return;
+    if (NativeBridge.debugOnUpdateHomeWidget != null) {
+      NativeBridge.debugOnUpdateHomeWidget!(
+        name: name,
+        wealth: wealth,
+        perf: perf,
+        daily: daily,
+        discreet: discreet,
+      );
+      return true;
+    }
+    if (!supportsHomeWidget) return false;
     try {
-      await _channel.invokeMethod('updateHomeWidget', {
+      final ok = await _channel.invokeMethod<bool>('updateHomeWidget', {
         'name': name,
         'wealth': wealth,
         'perf': perf,
@@ -64,29 +183,119 @@ class NativeBridge {
         'perfNegative': ?isPerfNegative,
         'dailyNegative': ?isDailyNegative,
       });
+      return ok ?? false;
     } catch (e) {
       AppLogger.warn('NativeBridge', 'updateHomeWidget failed', e);
+      return false;
     }
   }
 
-  static Future<void> showLocalNotification({
+  @override
+  Future<bool> clearHomeWidget() async {
+    if (NativeBridge.debugOnClearHomeWidget != null) {
+      NativeBridge.debugOnClearHomeWidget!();
+      return true;
+    }
+    if (!supportsHomeWidget) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('clearHomeWidget');
+      return ok ?? false;
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'clearHomeWidget failed', e);
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> hasNotificationPermission() async {
+    if (!supportsLocalNotifications) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('hasNotificationPermission');
+      return ok ?? false;
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'hasNotificationPermission failed', e);
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> requestNotificationPermission() async {
+    if (!supportsLocalNotifications) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('requestNotificationPermission');
+      return ok ?? false;
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'requestNotificationPermission failed', e);
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> showLocalNotification({
     required int id,
     required String title,
     required String body,
+    String lang = '',
   }) async {
-    if (!Platform.isAndroid) return;
+    if (!supportsLocalNotifications) return false;
     try {
-      await _channel.invokeMethod('showLocalNotification', {
+      final ok = await _channel.invokeMethod<bool>('showLocalNotification', {
         'id': id,
         'title': title,
         'body': body,
+        'lang': lang,
       });
+      return ok ?? false;
     } catch (e) {
       AppLogger.warn('NativeBridge', 'showLocalNotification failed', e);
+      return false;
     }
   }
 
-  static Future<String> getDeviceAbi() async {
+  @override
+  Future<bool> scheduleBackgroundAlerts({
+    required String alertsJson,
+    required String dcaJson,
+    String lang = '',
+    bool requestPermission = false,
+  }) async {
+    if (NativeBridge.debugOnScheduleBackgroundAlerts != null) {
+      NativeBridge.debugOnScheduleBackgroundAlerts!(
+        alertsJson: alertsJson,
+        dcaJson: dcaJson,
+        lang: lang,
+      );
+      return true;
+    }
+    if (!supportsBackgroundAlerts) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('scheduleBackgroundAlerts', {
+        'alertsJson': alertsJson,
+        'dcaJson': dcaJson,
+        'lang': lang,
+        'requestPermission': requestPermission,
+      });
+      return ok ?? false;
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'scheduleBackgroundAlerts failed', e);
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> isIosGoogleSignInConfigured() async {
+    if (!Platform.isIOS) return Platform.isAndroid;
+    try {
+      final ok = await _channel.invokeMethod<bool>('isGoogleSignInConfigured');
+      return ok ?? false;
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'isIosGoogleSignInConfigured check failed', e);
+      return false;
+    }
+  }
+
+  @override
+  Future<String> getDeviceAbi() async {
     if (!Platform.isAndroid) return 'universal';
     try {
       final abi = await _channel.invokeMethod<String>('getDeviceAbi');
@@ -96,14 +305,16 @@ class NativeBridge {
     }
   }
 
-  static Future<void> installApk(String filePath) async {
-    if (!Platform.isAndroid) {
+  @override
+  Future<void> installApk(String filePath) async {
+    if (!supportsApkInstall) {
       throw UnsupportedError('L\'installation APK directe est disponible sur Android.');
     }
     await _channel.invokeMethod('installApk', {'path': filePath});
   }
 
-  static Future<String?> getAppVersion() async {
+  @override
+  Future<String?> getAppVersion() async {
     if (!Platform.isAndroid) return null;
     try {
       return await _channel.invokeMethod<String>('getAppVersion');
@@ -112,7 +323,8 @@ class NativeBridge {
     }
   }
 
-  static Future<String?> extractPdfText(Uint8List pdfBytes) async {
+  @override
+  Future<String?> extractPdfText(Uint8List pdfBytes) async {
     if (!Platform.isAndroid) return null;
     try {
       return await _channel.invokeMethod<String>('extractPdfText', {'bytes': pdfBytes});
@@ -121,11 +333,9 @@ class NativeBridge {
     }
   }
 
-  /// Opens Android Storage Access Framework (SAF) document picker with persistent
-  /// read/write URI permission (works with Syncthing, Nextcloud, Drive, Proton Drive, etc.
-  /// without needing any OAuth scope!).
-  static Future<({String uri, String name, Uint8List bytes})?> openSafDocument() async {
-    if (!Platform.isAndroid) return null;
+  @override
+  Future<({String uri, String name, Uint8List bytes})?> openSafDocument() async {
+    if (!supportsSaf) return null;
     try {
       final res = await _channel.invokeMapMethod<String, dynamic>('openSafDocument');
       if (res == null) return null;
@@ -139,8 +349,12 @@ class NativeBridge {
     }
   }
 
-  static Future<Uint8List?> readSafUri(String uri) async {
-    if (!Platform.isAndroid) return null;
+  @override
+  Future<Uint8List?> readSafUri(String uri) async {
+    if (!NativeBridge.isValidSafUri(uri)) {
+      throw ArgumentError.value(uri, 'uri', 'Only external content:// SAF URIs are permitted');
+    }
+    if (!supportsSaf) return null;
     try {
       return await _channel.invokeMethod<Uint8List>('readSafUri', {'uri': uri});
     } catch (e) {
@@ -149,8 +363,12 @@ class NativeBridge {
     }
   }
 
-  static Future<bool> writeSafUri(String uri, Uint8List bytes) async {
-    if (!Platform.isAndroid) return false;
+  @override
+  Future<bool> writeSafUri(String uri, Uint8List bytes) async {
+    if (!NativeBridge.isValidSafUri(uri)) {
+      throw ArgumentError.value(uri, 'uri', 'Only external content:// SAF URIs are permitted');
+    }
+    if (!supportsSaf) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('writeSafUri', {
         'uri': uri,
@@ -163,20 +381,156 @@ class NativeBridge {
     }
   }
 
-  static Future<void> scheduleBackgroundAlerts({
+  @override
+  Future<bool> excludeFromBackup(String path) async {
+    if (!supportsBackupExclusion) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('excludeFromBackup', {
+        'path': path,
+        'excluded': true,
+      });
+      return ok ?? false;
+    } catch (e) {
+      AppLogger.warn('NativeBridge', 'excludeFromBackup failed', e);
+      return false;
+    }
+  }
+}
+
+/// Static convenience facade delegating to [bridge] ([MethodChannelPlatformBridge]).
+/// New services and controllers should depend on [PlatformBridge] via DI rather than
+/// calling static methods directly.
+class NativeBridge {
+  static PlatformBridge bridge = MethodChannelPlatformBridge();
+
+  @visibleForTesting
+  static void Function({
+    required String name,
+    required String wealth,
+    required String perf,
+    required String daily,
+    required bool discreet,
+  })? debugOnUpdateHomeWidget;
+
+  @visibleForTesting
+  static VoidCallback? debugOnClearHomeWidget;
+
+  @visibleForTesting
+  static void Function({
+    required String alertsJson,
+    required String dcaJson,
+    required String lang,
+  })? debugOnScheduleBackgroundAlerts;
+
+  static bool get supportsScreenshotProtection => bridge.supportsScreenshotProtection;
+  static bool get supportsShakeToDiscreet => bridge.supportsShakeToDiscreet;
+  static bool get supportsLocalNotifications => bridge.supportsLocalNotifications;
+  static bool get supportsBackgroundAlerts => bridge.supportsBackgroundAlerts;
+  static bool get supportsHomeWidget => bridge.supportsHomeWidget;
+  static bool get supportsSaf => bridge.supportsSaf;
+
+  static void registerShakeListener(VoidCallback? callback) =>
+      bridge.registerShakeListener(callback);
+
+  static Future<bool> setShakeDetectorEnabled(bool enabled) =>
+      bridge.setShakeDetectorEnabled(enabled);
+
+  static Future<bool> setFlagSecure(bool enabled) => bridge.setFlagSecure(enabled);
+
+  static bool get shouldDispatchHomeWidgetUpdate => bridge.shouldDispatchHomeWidgetUpdate;
+
+  static bool get shouldDispatchHomeWidgetClear => bridge.shouldDispatchHomeWidgetClear;
+
+  static Future<bool> updateHomeWidget({
+    required String name,
+    required String wealth,
+    required String perf,
+    required String updated,
+    String daily = '',
+    List<double> sparkline = const [],
+    bool discreet = false,
+    bool? isPerfNegative,
+    bool? isDailyNegative,
+  }) =>
+      bridge.updateHomeWidget(
+        name: name,
+        wealth: wealth,
+        perf: perf,
+        updated: updated,
+        daily: daily,
+        sparkline: sparkline,
+        discreet: discreet,
+        isPerfNegative: isPerfNegative,
+        isDailyNegative: isDailyNegative,
+      );
+
+  static Future<bool> clearHomeWidget() => bridge.clearHomeWidget();
+
+  static Future<bool> hasNotificationPermission() => bridge.hasNotificationPermission();
+
+  static Future<bool> requestNotificationPermission() => bridge.requestNotificationPermission();
+
+  static Future<bool> showLocalNotification({
+    required int id,
+    required String title,
+    required String body,
+    String lang = '',
+  }) =>
+      bridge.showLocalNotification(id: id, title: title, body: body, lang: lang);
+
+  static Future<String> getDeviceAbi() => bridge.getDeviceAbi();
+
+  static Future<void> installApk(String filePath) => bridge.installApk(filePath);
+
+  static Future<String?> getAppVersion() => bridge.getAppVersion();
+
+  static Future<String?> extractPdfText(Uint8List pdfBytes) => bridge.extractPdfText(pdfBytes);
+
+  static Future<({String uri, String name, Uint8List bytes})?> openSafDocument() =>
+      bridge.openSafDocument();
+
+  /// Validates that [uri] is a well-formed external Android `content://` SAF URI.
+  /// Rejects `file://` and other schemes that could target internal app files.
+  static bool isValidSafUri(String uri) {
+    if (uri.isEmpty || uri != uri.trim()) return false;
+    for (final codeUnit in uri.codeUnits) {
+      if (codeUnit < 0x20 || codeUnit == 0x7F) return false;
+    }
+    if (!uri.startsWith('content://')) return false;
+    final rest = uri.substring('content://'.length);
+    final slashIdx = rest.indexOf(RegExp(r'[/?#]'));
+    final authority = slashIdx < 0 ? rest : rest.substring(0, slashIdx);
+    if (authority.isEmpty ||
+        authority.contains('@') ||
+        authority.contains(RegExp(r'\s'))) {
+      return false;
+    }
+    final lowerAuth = authority.toLowerCase();
+    if (lowerAuth == 'com.portfoliopulse.portfolio_pulse' ||
+        lowerAuth.startsWith('com.portfoliopulse.portfolio_pulse.')) {
+      return false;
+    }
+    return true;
+  }
+
+  static Future<Uint8List?> readSafUri(String uri) => bridge.readSafUri(uri);
+
+  static Future<bool> writeSafUri(String uri, Uint8List bytes) => bridge.writeSafUri(uri, bytes);
+
+  static Future<bool> scheduleBackgroundAlerts({
     required String alertsJson,
     required String dcaJson,
     String lang = '',
-  }) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod('scheduleBackgroundAlerts', {
-        'alertsJson': alertsJson,
-        'dcaJson': dcaJson,
-        'lang': lang,
-      });
-    } catch (e) {
-      AppLogger.warn('NativeBridge', 'scheduleBackgroundAlerts failed', e);
-    }
-  }
+    bool requestPermission = false,
+  }) =>
+      bridge.scheduleBackgroundAlerts(
+        alertsJson: alertsJson,
+        dcaJson: dcaJson,
+        lang: lang,
+        requestPermission: requestPermission,
+      );
+
+  static Future<bool> isIosGoogleSignInConfigured() => bridge.isIosGoogleSignInConfigured();
+
+  static Future<bool> excludeFromBackup(String path) => bridge.excludeFromBackup(path);
 }

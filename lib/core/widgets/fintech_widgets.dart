@@ -31,6 +31,57 @@ class FintechCard extends StatelessWidget {
   }
 }
 
+/// Virtualization-friendly row tile that visually groups consecutive items inside a
+/// `SliverList.builder` into a single rounded [FintechCard]-styled container without
+/// eagerly building every item inside a `Column`.
+class FintechGroupedCardRow extends StatelessWidget {
+  final int index;
+  final int count;
+  final Widget child;
+
+  const FintechGroupedCardRow({
+    super.key,
+    required this.index,
+    required this.count,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isFirst = index == 0;
+    final isLast = index == count - 1;
+    final radius = BorderRadius.vertical(
+      top: isFirst ? const Radius.circular(18) : Radius.zero,
+      bottom: isLast ? const Radius.circular(18) : Radius.zero,
+    );
+    final bgColor = theme.cardTheme.color ?? theme.colorScheme.surface;
+    final borderColor = theme.colorScheme.outline;
+
+    return Material(
+      color: bgColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: borderColor.withValues(alpha: 0.45), width: 0.5),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!isFirst) const Divider(height: 1, indent: 16, endIndent: 16),
+          Padding(
+            padding: EdgeInsets.only(
+              top: isFirst ? 4 : 0,
+              bottom: isLast ? 4 : 0,
+            ),
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class GainPill extends StatelessWidget {
   final double ratio;
   final String? overrideText;

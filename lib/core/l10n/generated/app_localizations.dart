@@ -3756,6 +3756,66 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Désactivé par défaut (cache local uniquement) pour éviter les conflits avec Portfolio Performance PC'**
   String get setPersistQuotesSubtitle;
+
+  /// No description provided for @setDeletePortfolioTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Supprimer le portefeuille ?'**
+  String get setDeletePortfolioTitle;
+
+  /// No description provided for @setDeletePortfolioBody.
+  ///
+  /// In fr, this message translates to:
+  /// **'Cette action supprimera définitivement « {name} », ses sauvegardes locales (.bak) et son mot de passe enregistré dans le coffre sécurisé.'**
+  String setDeletePortfolioBody(String name);
+
+  /// No description provided for @accDeleteWatchlistTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Supprimer la liste de suivi ?'**
+  String get accDeleteWatchlistTitle;
+
+  /// No description provided for @accDeleteWatchlistBody.
+  ///
+  /// In fr, this message translates to:
+  /// **'Retirer la liste de suivi « {name} » de ce portefeuille ?'**
+  String accDeleteWatchlistBody(String name);
+
+  /// No description provided for @alertDeleteTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Supprimer l\'alerte de prix ?'**
+  String get alertDeleteTitle;
+
+  /// No description provided for @alertDeleteBody.
+  ///
+  /// In fr, this message translates to:
+  /// **'Supprimer l\'alerte de prix pour « {name} » ?'**
+  String alertDeleteBody(String name);
+
+  /// No description provided for @dataDriveDisabledInFoss.
+  ///
+  /// In fr, this message translates to:
+  /// **'La synchronisation Google Drive est désactivée dans les versions FOSS.'**
+  String get dataDriveDisabledInFoss;
+
+  /// No description provided for @dataDriveIosNotConfigured.
+  ///
+  /// In fr, this message translates to:
+  /// **'Google Sign-In n\'est pas configuré sur cet appareil iOS (GIDClientID / CFBundleURLTypes manquant).'**
+  String get dataDriveIosNotConfigured;
+
+  /// No description provided for @setAndroidOnlyHint.
+  ///
+  /// In fr, this message translates to:
+  /// **'{subtitle} (Android uniquement)'**
+  String setAndroidOnlyHint(String subtitle);
+
+  /// No description provided for @alertAndroidOnlyBanner.
+  ///
+  /// In fr, this message translates to:
+  /// **'Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l\'application sur cette plateforme.'**
+  String get alertAndroidOnlyBanner;
 }
 
 class _AppLocalizationsDelegate

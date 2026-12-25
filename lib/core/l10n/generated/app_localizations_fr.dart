@@ -2161,4 +2161,45 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get setPersistQuotesSubtitle =>
       'Désactivé par défaut (cache local uniquement) pour éviter les conflits avec Portfolio Performance PC';
+
+  @override
+  String get setDeletePortfolioTitle => 'Supprimer le portefeuille ?';
+
+  @override
+  String setDeletePortfolioBody(String name) {
+    return 'Cette action supprimera définitivement « $name », ses sauvegardes locales (.bak) et son mot de passe enregistré dans le coffre sécurisé.';
+  }
+
+  @override
+  String get accDeleteWatchlistTitle => 'Supprimer la liste de suivi ?';
+
+  @override
+  String accDeleteWatchlistBody(String name) {
+    return 'Retirer la liste de suivi « $name » de ce portefeuille ?';
+  }
+
+  @override
+  String get alertDeleteTitle => 'Supprimer l\'alerte de prix ?';
+
+  @override
+  String alertDeleteBody(String name) {
+    return 'Supprimer l\'alerte de prix pour « $name » ?';
+  }
+
+  @override
+  String get dataDriveDisabledInFoss =>
+      'La synchronisation Google Drive est désactivée dans les versions FOSS.';
+
+  @override
+  String get dataDriveIosNotConfigured =>
+      'Google Sign-In n\'est pas configuré sur cet appareil iOS (GIDClientID / CFBundleURLTypes manquant).';
+
+  @override
+  String setAndroidOnlyHint(String subtitle) {
+    return '$subtitle (Android uniquement)';
+  }
+
+  @override
+  String get alertAndroidOnlyBanner =>
+      'Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l\'application sur cette plateforme.';
 }

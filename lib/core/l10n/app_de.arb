@@ -609,5 +609,15 @@
   "setCrossFormatConvertAnywayButton": "Trotzdem konvertieren",
   "setFormatConvertErrorSnack": "Formatkonvertierung fehlgeschlagen: {error}",
   "setPersistQuotesTitle": "Abgerufene Kurse in Portfoliodatei schreiben",
-  "setPersistQuotesSubtitle": "Standardmäßig aus (nur lokaler Cache), um Sync-Konflikte mit Portfolio Performance Desktop zu vermeiden"
+  "setPersistQuotesSubtitle": "Standardmäßig aus (nur lokaler Cache), um Sync-Konflikte mit Portfolio Performance Desktop zu vermeiden",
+  "setDeletePortfolioTitle": "Portfolio löschen?",
+  "setDeletePortfolioBody": "Dadurch werden „{name}“, alle lokalen Sicherungen (.bak) und das gespeicherte Verschlüsselungspasswort dauerhaft von diesem Gerät gelöscht.",
+  "accDeleteWatchlistTitle": "Watchlist löschen?",
+  "accDeleteWatchlistBody": "Watchlist „{name}“ aus diesem Portfolio entfernen?",
+  "alertDeleteTitle": "Preisalarm löschen?",
+  "alertDeleteBody": "Den Preisalarm für „{name}“ entfernen?",
+  "dataDriveDisabledInFoss": "Die Google Drive-Synchronisierung ist in FOSS-Builds deaktiviert.",
+  "dataDriveIosNotConfigured": "Google Sign-In ist auf diesem iOS-Gerät nicht konfiguriert (GIDClientID / CFBundleURLTypes fehlt).",
+  "setAndroidOnlyHint": "{subtitle} (nur Android)",
+  "alertAndroidOnlyBanner": "Native Push- und Hintergrund-Benachrichtigungen werden nur unter Android unterstützt. Alarme bleiben auf dieser Plattform in der App sichtbar."
 }

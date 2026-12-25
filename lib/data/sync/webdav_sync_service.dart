@@ -106,6 +106,27 @@ class WebDavSyncService {
     }
   }
 
+  static bool isWeakEtag(String? etag) {
+    final trimmed = etag?.trim();
+    if (trimmed == null || trimmed.isEmpty) return false;
+    return trimmed.startsWith('W/') || trimmed.startsWith('w/');
+  }
+
+  static bool isStrongEtag(String? etag) {
+    final trimmed = etag?.trim();
+    return trimmed != null && trimmed.isNotEmpty && !isWeakEtag(trimmed);
+  }
+
+  /// RFC 9110 §8.8.3.2 weak ETag comparison (strips optional `W/` prefix and compares opaque-tag).
+  static bool _etagsMatchWeak(String a, String b) {
+    String opaque(String raw) {
+      final t = raw.trim();
+      return (t.startsWith('W/') || t.startsWith('w/')) ? t.substring(2).trim() : t;
+    }
+
+    return opaque(a) == opaque(b);
+  }
+
   /// Lists `.portfolio` and `.xml` files in the target WebDAV folder using PROPFIND.
   Future<List<WebDavFileEntry>> listPortfolioFiles({
     required String baseUrl,
@@ -127,6 +148,7 @@ class WebDavSyncService {
     <D:displayname/>
     <D:getetag/>
     <D:getcontentlength/>
+    <D:resourcetype/>
   </D:prop>
 </D:propfind>''';
 
@@ -153,6 +175,12 @@ class WebDavSyncService {
     for (final resp in doc.findAllElements('response', namespace: '*')) {
       final href = resp.findAllElements('href', namespace: '*').firstOrNull?.innerText.trim();
       if (href == null || href.isEmpty) continue;
+      // Filter out WebDAV collections (directories) even if named `*.portfolio/` or `*.xml/`.
+      if (href.endsWith('/')) continue;
+      final isCollection = resp
+          .findAllElements('resourcetype', namespace: '*')
+          .any((rt) => rt.findAllElements('collection', namespace: '*').isNotEmpty);
+      if (isCollection) continue;
       final rawSegment = href.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
       String name;
       try {
@@ -212,6 +240,17 @@ class WebDavSyncService {
   }
 
   /// Uploads a `.portfolio` file via HTTP PUT (with redirects strictly disabled).
+  ///
+  /// Precondition handling (RFC 9110 §13.1):
+  /// - When [forceOverwrite] is `true`, no conditional headers are sent.
+  /// - When [expectedEtag] is a strong ETag, sends `If-Match: <etag>`.
+  /// - When [expectedEtag] is a weak ETag (`W/"..."`), NEVER sends `If-Match` with a weak
+  ///   tag (RFC 9110 strong comparison would guarantee a permanent HTTP 412 loop on
+  ///   Nginx/Apache/Synology); instead validates the remote ETag via fail-closed preflight
+  ///   `HEAD` with weak comparison first. Any HEAD failure (timeout, network error, redirect,
+  ///   non-2xx, or missing ETag) aborts instead of failing open into an unconditional PUT.
+  /// - When [expectedEtag] is absent and [forceOverwrite] is `false`, sends `If-None-Match: *`
+  ///   so first upload never blindly overwrites an existing remote file.
   Future<String?> uploadFile({
     required String baseUrl,
     required String fileName,
@@ -219,14 +258,49 @@ class WebDavSyncService {
     required String username,
     required String password,
     String? expectedEtag,
+    bool forceOverwrite = false,
   }) async {
     _validateHttpsUrl(baseUrl);
     final targetUri = _resolveFileUri(baseUrl, fileName);
     final headers = <String, String>{
       ..._authHeaders(username, password),
       'Content-Type': 'application/octet-stream',
-      if (expectedEtag != null && expectedEtag.isNotEmpty) 'If-Match': expectedEtag,
     };
+
+    if (!forceOverwrite) {
+      final trimmedEtag = expectedEtag?.trim();
+      if (trimmedEtag != null && trimmedEtag.isNotEmpty) {
+        if (isStrongEtag(trimmedEtag)) {
+          headers['If-Match'] = trimmedEtag;
+        } else {
+          // Weak ETag (W/"..."): verify via fail-closed preflight HEAD weak comparison
+          // without sending a weak If-Match. Any HEAD failure/non-2xx/missing ETag MUST
+          // abort instead of failing open into an unconditional PUT.
+          final currentRemoteEtag = await fetchEtag(
+            baseUrl: baseUrl,
+            fileHrefOrName: fileName,
+            username: username,
+            password: password,
+            throwOnError: true,
+          );
+          if (currentRemoteEtag == null) {
+            throw const WebDavConflictException(
+              'Conflit WebDAV (412) : impossible de vérifier l\'ETag distant avant l\'envoi.',
+            );
+          }
+          if (!_etagsMatchWeak(currentRemoteEtag, trimmedEtag)) {
+            throw const WebDavConflictException(
+              'Conflit WebDAV (412) : le fichier distant a été modifié par un autre appareil.',
+            );
+          }
+          if (isStrongEtag(currentRemoteEtag)) {
+            headers['If-Match'] = currentRemoteEtag.trim();
+          }
+        }
+      } else {
+        headers['If-None-Match'] = '*';
+      }
+    }
 
     final req = http.Request('PUT', targetUri)
       ..followRedirects = false
@@ -249,7 +323,7 @@ class WebDavSyncService {
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
       throw Exception('Erreur upload WebDAV (${streamed.statusCode})');
     }
-    final putEtag = streamed.headers['etag'];
+    final putEtag = streamed.headers['etag']?.trim();
     if (putEtag != null && putEtag.isNotEmpty) {
       return putEtag;
     }
@@ -264,11 +338,15 @@ class WebDavSyncService {
   }
 
   /// Queries the latest ETag for [fileHrefOrName] via HTTP HEAD (redirects disabled).
+  ///
+  /// When [throwOnError] is `true` (used for fail-closed weak-ETag precondition checks),
+  /// redirects, non-2xx responses, and network/timeout exceptions throw instead of returning `null`.
   Future<String?> fetchEtag({
     required String baseUrl,
     required String fileHrefOrName,
     required String username,
     required String password,
+    bool throwOnError = false,
   }) async {
     _validateHttpsUrl(baseUrl);
     final targetUri = _resolveFileUri(baseUrl, fileHrefOrName);
@@ -278,14 +356,35 @@ class WebDavSyncService {
     try {
       final streamed = await _http.send(req).timeout(const Duration(seconds: 10));
       await _drainSafely(streamed.stream);
-      if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
-        final etag = streamed.headers['etag'];
-        return (etag != null && etag.isNotEmpty) ? etag : null;
+      if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+        if (throwOnError) {
+          throw const FormatException(
+            'Sécurité WebDAV : redirection HTTP bloquée lors de la vérification HEAD.',
+          );
+        }
+        return null;
       }
+      if (streamed.statusCode == 404 || streamed.statusCode == 410) {
+        if (throwOnError) {
+          throw const WebDavConflictException(
+            'Conflit WebDAV (412) : le fichier distant a été supprimé ou déplacé par un autre appareil.',
+          );
+        }
+        return null;
+      }
+      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+        if (throwOnError) {
+          throw Exception('Erreur vérification WebDAV HEAD (${streamed.statusCode})');
+        }
+        return null;
+      }
+      final etag = streamed.headers['etag']?.trim();
+      return (etag != null && etag.isNotEmpty) ? etag : null;
     } catch (_) {
+      if (throwOnError) rethrow;
       // Server may not support HEAD or ETag — return null rather than a stale ETag.
+      return null;
     }
-    return null;
   }
 
   Uri _resolveFileUri(String baseUrl, String hrefOrName) {

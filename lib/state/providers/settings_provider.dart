@@ -1,8 +1,9 @@
-part of '../portfolio_providers.dart';
-
-// =============================================================================
-// APP SETTINGS (Theme, Locale, Discreet Mode)
-// =============================================================================
+import 'dart:ui' show PlatformDispatcher;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../core/formatting/formatters.dart';
+import '../../core/preferences/app_preferences.dart';
+import '../../core/security/native_bridge.dart';
 
 class AppSettingsState {
   final ThemeMode themeMode;
@@ -24,13 +25,13 @@ class AppSettingsState {
     this.locale,
     this.discreetMode = false,
     this.discreetOnLaunch = false,
-    this.shakeToToggleDiscreet = true,
+    this.shakeToToggleDiscreet = false,
     this.autoSyncDriveOnLaunch = true,
     this.persistQuotesToFile = false,
     this.widgetDiscreetMode = false,
     this.biometricLockEnabled = false,
     this.biometricStrictOnly = false,
-    this.screenshotProtectionEnabled = true,
+    this.screenshotProtectionEnabled = false,
     this.inactivityTimeoutMinutes = 5,
     this.isLoaded = false,
   });
@@ -72,24 +73,41 @@ class AppSettingsState {
 }
 
 class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
-  AppSettingsNotifier() : super(const AppSettingsState()) {
+  final AppPreferencesStore _prefs;
+  final PlatformBridge _platform;
+
+  AppSettingsNotifier({
+    AppPreferencesStore? preferences,
+    PlatformBridge? platform,
+  })  : _prefs = preferences ?? const SharedPreferencesAppStore(),
+        _platform = platform ?? NativeBridge.bridge,
+        super(const AppSettingsState()) {
     _load();
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final themeStr = prefs.getString('app_theme_mode') ?? 'dark';
-    final localeStr = prefs.getString('app_locale');
-    final discreetOnLaunch = prefs.getBool('app_discreet_on_launch') ?? false;
-    final discreet = discreetOnLaunch ? true : (prefs.getBool('app_discreet_mode') ?? false);
-    final shakeDiscreet = prefs.getBool('app_shake_discreet') ?? true;
-    final autoSyncDrive = prefs.getBool('app_auto_sync_drive') ?? true;
-    final persistQuotes = prefs.getBool('app_persist_quotes_to_file') ?? false;
-    final widgetDiscreet = prefs.getBool('app_widget_discreet') ?? false;
-    final biometricLock = prefs.getBool('app_biometric_lock') ?? false;
-    final biometricStrict = prefs.getBool('app_biometric_strict') ?? false;
-    final screenshotProtection = prefs.getBool('app_screenshot_protection') ?? true;
-    final timeoutMin = prefs.getInt('app_inactivity_timeout') ?? 5;
+    final themeStr = await _prefs.getString(AppPrefKeys.themeMode) ?? 'dark';
+    final localeStr = await _prefs.getString(AppPrefKeys.locale);
+    final discreetOnLaunch = await _prefs.getBool(AppPrefKeys.discreetOnLaunch) ?? false;
+    final discreet = discreetOnLaunch
+        ? true
+        : (await _prefs.getBool(AppPrefKeys.discreetMode) ?? false);
+    final shakeDiscreet = _platform.supportsShakeToDiscreet
+        ? (await _prefs.getBool(AppPrefKeys.shakeDiscreet) ?? true)
+        : false;
+    final autoSyncDrive = await _prefs.getBool(AppPrefKeys.autoSyncDrive) ?? true;
+    final persistQuotes = await _prefs.getBool(AppPrefKeys.persistQuotesToFile) ?? false;
+    final widgetDiscreet = _platform.supportsHomeWidget
+        ? (await _prefs.getBool(AppPrefKeys.widgetDiscreet) ?? false)
+        : false;
+    final biometricLock = await _prefs.getBool(AppPrefKeys.biometricLock) ?? false;
+    final biometricStrict = await _prefs.getBool(AppPrefKeys.biometricStrict) ?? false;
+    final screenshotProtection = _platform.supportsScreenshotProtection
+        ? (await _prefs.getBool(AppPrefKeys.screenshotProtection) ?? true)
+        : false;
+    final timeoutMin = await _prefs.getInt(AppPrefKeys.inactivityTimeout) ?? 5;
+
+    if (!mounted || state.isLoaded) return;
 
     final themeMode = switch (themeStr) {
       'light' => ThemeMode.light,
@@ -117,8 +135,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     state = state.copyWith(themeMode: mode);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('app_theme_mode', mode.name);
+    await _prefs.setString(AppPrefKeys.themeMode, mode.name);
   }
 
   static String _resolveFormatterLocale(Locale? explicitLocale) {
@@ -133,15 +150,13 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
   Future<void> setLocale(Locale? locale) async {
     AppFormatters.defaultLocale = _resolveFormatterLocale(locale);
     state = state.copyWith(locale: locale, clearLocale: locale == null);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('app_locale', locale?.languageCode ?? '');
+    await _prefs.setString(AppPrefKeys.locale, locale?.languageCode ?? '');
   }
 
   Future<void> toggleDiscreetMode() async {
     final next = !state.discreetMode;
     state = state.copyWith(discreetMode: next);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_discreet_mode', next);
+    await _prefs.setBool(AppPrefKeys.discreetMode, next);
   }
 
   Future<void> setDiscreetOnLaunch(bool enabled) async {
@@ -149,65 +164,75 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
       discreetOnLaunch: enabled,
       discreetMode: enabled ? true : state.discreetMode,
     );
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_discreet_on_launch', enabled);
+    await _prefs.setBool(AppPrefKeys.discreetOnLaunch, enabled);
   }
 
-  Future<void> setShakeToToggleDiscreet(bool enabled) async {
+  /// Returns `false` if shake-to-discreet is unsupported on the current platform
+  /// or failed to activate natively (never fakes an enabled toggle).
+  Future<bool> setShakeToToggleDiscreet(bool enabled) async {
+    if (!_platform.supportsShakeToDiscreet) {
+      state = state.copyWith(shakeToToggleDiscreet: false);
+      return false;
+    }
+    final applied = await _platform.setShakeDetectorEnabled(enabled);
+    if (!applied && enabled) {
+      state = state.copyWith(shakeToToggleDiscreet: false);
+      return false;
+    }
     state = state.copyWith(shakeToToggleDiscreet: enabled);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_shake_discreet', enabled);
-    await NativeBridge.setShakeDetectorEnabled(enabled);
+    await _prefs.setBool(AppPrefKeys.shakeDiscreet, enabled);
+    return true;
   }
 
   Future<void> setAutoSyncDriveOnLaunch(bool enabled) async {
     state = state.copyWith(autoSyncDriveOnLaunch: enabled);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_auto_sync_drive', enabled);
+    await _prefs.setBool(AppPrefKeys.autoSyncDrive, enabled);
   }
 
   Future<void> setPersistQuotesToFile(bool enabled) async {
     state = state.copyWith(persistQuotesToFile: enabled);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_persist_quotes_to_file', enabled);
+    await _prefs.setBool(AppPrefKeys.persistQuotesToFile, enabled);
   }
 
-  Future<void> setWidgetDiscreetMode(bool enabled) async {
+  Future<bool> setWidgetDiscreetMode(bool enabled) async {
+    if (!_platform.supportsHomeWidget) {
+      state = state.copyWith(widgetDiscreetMode: false);
+      return false;
+    }
     state = state.copyWith(widgetDiscreetMode: enabled);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_widget_discreet', enabled);
+    await _prefs.setBool(AppPrefKeys.widgetDiscreet, enabled);
+    return true;
   }
 
   Future<void> setBiometricLockEnabled(bool enabled) async {
     state = state.copyWith(biometricLockEnabled: enabled);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_biometric_lock', enabled);
+    await _prefs.setBool(AppPrefKeys.biometricLock, enabled);
   }
 
   Future<void> setBiometricStrictOnly(bool strict) async {
     state = state.copyWith(biometricStrictOnly: strict);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_biometric_strict', strict);
+    await _prefs.setBool(AppPrefKeys.biometricStrict, strict);
   }
 
-  Future<void> setScreenshotProtection(bool enabled) async {
+  /// Returns `false` if native screenshot protection (`FLAG_SECURE`) is
+  /// unsupported on this platform or failed to apply (never fakes an enabled toggle).
+  Future<bool> setScreenshotProtection(bool enabled) async {
+    if (!_platform.supportsScreenshotProtection) {
+      state = state.copyWith(screenshotProtectionEnabled: false);
+      return false;
+    }
+    final applied = await _platform.setFlagSecure(enabled);
+    if (!applied && enabled) {
+      state = state.copyWith(screenshotProtectionEnabled: false);
+      return false;
+    }
     state = state.copyWith(screenshotProtectionEnabled: enabled);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('app_screenshot_protection', enabled);
-    await NativeBridge.setFlagSecure(enabled);
+    await _prefs.setBool(AppPrefKeys.screenshotProtection, enabled);
+    return true;
   }
 
   Future<void> setInactivityTimeout(int minutes) async {
     state = state.copyWith(inactivityTimeoutMinutes: minutes);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('app_inactivity_timeout', minutes);
+    await _prefs.setInt(AppPrefKeys.inactivityTimeout, minutes);
   }
 }
-
-final appSettingsProvider =
-    StateNotifierProvider<AppSettingsNotifier, AppSettingsState>((ref) => AppSettingsNotifier());
-
-// =============================================================================
-// REPOSITORIES & SERVICES
-// =============================================================================
-

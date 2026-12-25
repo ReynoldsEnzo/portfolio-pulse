@@ -1526,5 +1526,43 @@
     }
   },
   "setPersistQuotesTitle": "Écrire les cours téléchargés dans le fichier",
-  "setPersistQuotesSubtitle": "Désactivé par défaut (cache local uniquement) pour éviter les conflits avec Portfolio Performance PC"
+  "setPersistQuotesSubtitle": "Désactivé par défaut (cache local uniquement) pour éviter les conflits avec Portfolio Performance PC",
+  "setDeletePortfolioTitle": "Supprimer le portefeuille ?",
+  "setDeletePortfolioBody": "Cette action supprimera définitivement « {name} », ses sauvegardes locales (.bak) et son mot de passe enregistré dans le coffre sécurisé.",
+  "@setDeletePortfolioBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "accDeleteWatchlistTitle": "Supprimer la liste de suivi ?",
+  "accDeleteWatchlistBody": "Retirer la liste de suivi « {name} » de ce portefeuille ?",
+  "@accDeleteWatchlistBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "alertDeleteTitle": "Supprimer l'alerte de prix ?",
+  "alertDeleteBody": "Supprimer l'alerte de prix pour « {name} » ?",
+  "@alertDeleteBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "dataDriveDisabledInFoss": "La synchronisation Google Drive est désactivée dans les versions FOSS.",
+  "dataDriveIosNotConfigured": "Google Sign-In n'est pas configuré sur cet appareil iOS (GIDClientID / CFBundleURLTypes manquant).",
+  "setAndroidOnlyHint": "{subtitle} (Android uniquement)",
+  "@setAndroidOnlyHint": {
+    "placeholders": {
+      "subtitle": {
+        "type": "String"
+      }
+    }
+  },
+  "alertAndroidOnlyBanner": "Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l'application sur cette plateforme."
 }

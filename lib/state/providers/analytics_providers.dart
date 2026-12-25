@@ -1,4 +1,11 @@
-part of '../portfolio_providers.dart';
+import 'dart:async' show unawaited;
+import 'dart:isolate';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/logging/app_logger.dart';
+import '../../data/storage/portfolio_storage.dart';
+import '../../domain/engine/portfolio_analytics.dart';
+import '../../domain/models/portfolio_models.dart';
+import '../portfolio_providers.dart';
 
 // =============================================================================
 // DERIVED ANALYTICS PROVIDERS (Isolate-offloaded + zero-flicker + single dispatch)
@@ -45,8 +52,19 @@ class AnalyticsComputeState {
   }
 }
 
+typedef AnalyticsComputedCallback = void Function({
+  required PortfolioFileEntry? activeEntry,
+  required int revision,
+  required ReportingPeriod period,
+  required DateTime? customStartDate,
+  required bool isScopeFiltered,
+  required StatementOfAssets statement,
+  required PerformanceReport performance,
+});
+
 class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
   final bool useIsolate;
+  final AnalyticsComputedCallback? onComputed;
   int _requestId = 0;
   int _isolateLaunchCount = 0;
   Object? _lastStatementKey;
@@ -54,16 +72,20 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
   /// Exposed for unit/integration tests to verify single-dispatch Isolate behavior.
   int get isolateLaunchCount => _isolateLaunchCount;
 
-  AsyncAnalyticsNotifier({required this.useIsolate})
+  AsyncAnalyticsNotifier({required this.useIsolate, this.onComputed})
       : super(const AnalyticsComputeState());
 
   void compute({
     required PortfolioClient? client,
-    required String? entryId,
+    String? entryId,
+    PortfolioFileEntry? activeEntry,
+    int revision = 0,
+    bool isScopeFiltered = false,
     required Object statementKey,
     required ReportingPeriod period,
     required DateTime? customStartDate,
   }) {
+    final resolvedEntryId = entryId ?? activeEntry?.id;
     final reqId = ++_requestId;
     if (client == null) {
       _lastStatementKey = null;
@@ -71,7 +93,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       return;
     }
 
-    final isSamePortfolio = entryId != null && entryId == state.entryId;
+    final isSamePortfolio = resolvedEntryId != null && resolvedEntryId == state.entryId;
     final canReuseStatement =
         isSamePortfolio && _lastStatementKey == statementKey && state.statement != null;
     final reusedStatement = canReuseStatement ? state.statement : null;
@@ -92,11 +114,20 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       );
       _lastStatementKey = statementKey;
       state = AnalyticsComputeState(
-        entryId: entryId,
+        entryId: resolvedEntryId,
         statementKey: statementKey,
         statement: stmt,
         performance: perf,
         isComputing: false,
+      );
+      onComputed?.call(
+        activeEntry: activeEntry,
+        revision: revision,
+        period: period,
+        customStartDate: customStartDate,
+        isScopeFiltered: isScopeFiltered,
+        statement: stmt,
+        performance: perf,
       );
       return;
     }
@@ -107,13 +138,16 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       state = state.copyWith(isComputing: true, clearError: true);
     } else {
       _lastStatementKey = null;
-      state = AnalyticsComputeState(entryId: entryId, isComputing: true);
+      state = AnalyticsComputeState(entryId: resolvedEntryId, isComputing: true);
     }
 
     _isolateLaunchCount++;
     unawaited(_runInIsolate(
       reqId: reqId,
-      entryId: entryId,
+      entryId: resolvedEntryId,
+      activeEntry: activeEntry,
+      revision: revision,
+      isScopeFiltered: isScopeFiltered,
       statementKey: statementKey,
       client: client,
       reusedStatement: reusedStatement,
@@ -126,6 +160,9 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
   Future<void> _runInIsolate({
     required int reqId,
     required String? entryId,
+    required PortfolioFileEntry? activeEntry,
+    required int revision,
+    required bool isScopeFiltered,
     required Object statementKey,
     required PortfolioClient client,
     required StatementOfAssets? reusedStatement,
@@ -164,6 +201,15 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
         statement: stmt,
         performance: perf,
         isComputing: false,
+      );
+      onComputed?.call(
+        activeEntry: activeEntry,
+        revision: revision,
+        period: period,
+        customStartDate: customStartDate,
+        isScopeFiltered: isScopeFiltered,
+        statement: stmt,
+        performance: perf,
       );
     } catch (e) {
       AppLogger.error('Analytics', 'Background isolate analytics failed', e);
@@ -240,7 +286,35 @@ final filteredClientProvider = Provider<PortfolioClient?>((ref) {
 final analyticsBundleProvider =
     StateNotifierProvider<AsyncAnalyticsNotifier, AnalyticsComputeState>((ref) {
   final useIsolate = ref.watch(useIsolateAnalyticsProvider);
-  final notifier = AsyncAnalyticsNotifier(useIsolate: useIsolate);
+  final homeWidget = ref.read(homeWidgetSyncServiceProvider);
+  homeWidget.attachAnalyticsBridge();
+  ref.onDispose(homeWidget.detachAnalyticsBridge);
+
+  final notifier = AsyncAnalyticsNotifier(
+    useIsolate: useIsolate,
+    onComputed: ({
+      required activeEntry,
+      required revision,
+      required period,
+      required customStartDate,
+      required isScopeFiltered,
+      required statement,
+      required performance,
+    }) {
+      if (activeEntry != null && !isScopeFiltered) {
+        unawaited(
+          homeWidget.syncWidgetFromAnalytics(
+            entry: activeEntry,
+            revision: revision,
+            period: period,
+            customStartDate: customStartDate,
+            statement: statement,
+            performance: performance,
+          ),
+        );
+      }
+    },
+  );
 
   void schedule() {
     final pState = ref.read(portfolioProvider);
@@ -252,7 +326,8 @@ final analyticsBundleProvider =
             portfolioUuid: pState.selectedPortfolioUuid,
             accountUuid: pState.selectedAccountUuid,
           );
-    final entryId = pState.activeEntry?.id;
+    final activeEntry = pState.activeEntry;
+    final entryId = activeEntry?.id;
     final statementKey = (
       entryId,
       pState.revision,
@@ -261,7 +336,9 @@ final analyticsBundleProvider =
     );
     notifier.compute(
       client: client,
-      entryId: entryId,
+      activeEntry: activeEntry,
+      revision: pState.revision,
+      isScopeFiltered: pState.hasScopeFilter,
       statementKey: statementKey,
       period: pState.period,
       customStartDate: pState.customStartDate,
@@ -371,10 +448,11 @@ class RiskAndFeesAnalytics {
   });
 }
 
-/// Memoized provider for Risk & Fees analytics strictly scoped to [filteredClientProvider]
-/// and synchronized with [statementOfAssetsProvider] (zero heavy computation in widget `build()`).
-final riskAndFeesAnalyticsProvider = Provider<RiskAndFeesAnalytics?>((ref) {
-  final client = ref.watch(filteredClientProvider);
+/// Memoized taxonomy allocation & rebalancing report keyed by taxonomy ID and
+/// synchronized with [statementOfAssetsProvider] so UI keystrokes (e.g. cash-flow
+/// rebalancing input) never recompute taxonomy trees in `build()`.
+final taxonomyReportProvider = Provider.family<TaxonomyReport?, String>((ref, taxonomyId) {
+  final client = ref.watch(portfolioProvider.select((s) => s.client));
   if (client == null) return null;
   final expectedKey = ref.watch(
     portfolioProvider.select((s) => (
@@ -388,9 +466,113 @@ final riskAndFeesAnalyticsProvider = Provider<RiskAndFeesAnalytics?>((ref) {
     analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
   );
   final stmt = stmtState.$1;
-  // Never combine a newly-filtered client with a stale StatementOfAssets while the Isolate runs
   if (stmt == null || stmtState.$2 != expectedKey) return null;
+  final tax = client.taxonomies.where((t) => t.id == taxonomyId).firstOrNull;
+  if (tax == null) return null;
+  return PortfolioAnalyticsEngine.computeTaxonomyReport(client, tax, statement: stmt);
+});
 
+class RiskAndFeesComputeState {
+  final String? entryId;
+  final Object? statementKey;
+  final RiskAndFeesAnalytics? data;
+  final bool isComputing;
+
+  const RiskAndFeesComputeState({
+    this.entryId,
+    this.statementKey,
+    this.data,
+    this.isComputing = false,
+  });
+}
+
+class AsyncRiskAndFeesNotifier extends StateNotifier<RiskAndFeesComputeState> {
+  final bool useIsolate;
+  int _requestId = 0;
+  int _isolateLaunchCount = 0;
+
+  int get isolateLaunchCount => _isolateLaunchCount;
+
+  AsyncRiskAndFeesNotifier({required this.useIsolate})
+      : super(const RiskAndFeesComputeState());
+
+  void compute({
+    required PortfolioClient? client,
+    required StatementOfAssets? statement,
+    required String? entryId,
+    required Object? statementKey,
+  }) {
+    final reqId = ++_requestId;
+    if (client == null || statement == null || statementKey == null) {
+      state = const RiskAndFeesComputeState();
+      return;
+    }
+    if (state.statementKey == statementKey && state.data != null && !state.isComputing) {
+      return;
+    }
+
+    if (!useIsolate) {
+      final result = _computeRiskAndFeesSync(client, statement);
+      state = RiskAndFeesComputeState(
+        entryId: entryId,
+        statementKey: statementKey,
+        data: result,
+        isComputing: false,
+      );
+      return;
+    }
+
+    final isSamePortfolio = entryId != null && entryId == state.entryId;
+    state = RiskAndFeesComputeState(
+      entryId: entryId,
+      statementKey: statementKey,
+      data: isSamePortfolio ? state.data : null,
+      isComputing: true,
+    );
+
+    _isolateLaunchCount++;
+    unawaited(_runInIsolate(
+      reqId: reqId,
+      entryId: entryId,
+      statementKey: statementKey,
+      client: client,
+      statement: statement,
+    ));
+  }
+
+  Future<void> _runInIsolate({
+    required int reqId,
+    required String? entryId,
+    required Object statementKey,
+    required PortfolioClient client,
+    required StatementOfAssets statement,
+  }) async {
+    try {
+      final result = await _computeRiskAndFeesInIsolate(client, statement);
+      if (!mounted || reqId != _requestId) return;
+      state = RiskAndFeesComputeState(
+        entryId: entryId,
+        statementKey: statementKey,
+        data: result,
+        isComputing: false,
+      );
+    } catch (e) {
+      AppLogger.error('RiskAnalytics', 'Background isolate risk analytics failed', e);
+      if (!mounted || reqId != _requestId) return;
+      state = RiskAndFeesComputeState(
+        entryId: entryId,
+        statementKey: statementKey,
+        data: state.data,
+        isComputing: false,
+      );
+    }
+  }
+}
+
+RiskAndFeesAnalytics _computeRiskAndFeesSync(
+  PortfolioClient client,
+  StatementOfAssets stmt,
+) {
   final fxExposure = PortfolioAnalyticsEngine.computeCurrencyExposure(client, statement: stmt);
   final fxEntries = fxExposure.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
   final correlation = PortfolioAnalyticsEngine.computeCorrelationMatrix(client, statement: stmt);
@@ -406,4 +588,61 @@ final riskAndFeesAnalyticsProvider = Provider<RiskAndFeesAnalytics?>((ref) {
     feesReport: feesReport,
     feeAndTaxYears: allYears,
   );
+}
+
+/// Top-level Isolate runner for Risk & Fees (correlation matrix, FX exposure, yearly fees/taxes)
+/// with zero lexical `this` capture so `computeCorrelationMatrix` never blocks the UI thread.
+Future<RiskAndFeesAnalytics> _computeRiskAndFeesInIsolate(
+  PortfolioClient client,
+  StatementOfAssets stmt,
+) {
+  return Isolate.run(() => _computeRiskAndFeesSync(client, stmt));
+}
+
+final riskAndFeesBundleProvider =
+    StateNotifierProvider<AsyncRiskAndFeesNotifier, RiskAndFeesComputeState>((ref) {
+  final useIsolate = ref.watch(useIsolateAnalyticsProvider);
+  final notifier = AsyncRiskAndFeesNotifier(useIsolate: useIsolate);
+
+  void schedule() {
+    final client = ref.read(filteredClientProvider);
+    final pState = ref.read(portfolioProvider);
+    final expectedKey = (
+      pState.activeEntry?.id,
+      pState.revision,
+      pState.selectedPortfolioUuid,
+      pState.selectedAccountUuid,
+    );
+    final bundle = ref.read(analyticsBundleProvider);
+    final stmt = bundle.statement;
+    if (client == null || stmt == null || bundle.statementKey != expectedKey) {
+      notifier.compute(
+        client: null,
+        statement: null,
+        entryId: pState.activeEntry?.id,
+        statementKey: null,
+      );
+      return;
+    }
+    notifier.compute(
+      client: client,
+      statement: stmt,
+      entryId: pState.activeEntry?.id,
+      statementKey: expectedKey,
+    );
+  }
+
+  ref.listen(filteredClientProvider, (_, _) => schedule());
+  ref.listen(
+    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+    (_, _) => schedule(),
+  );
+  schedule();
+  return notifier;
 });
+
+/// Isolate-offloaded provider for Risk & Fees analytics strictly scoped to [filteredClientProvider]
+/// and synchronized with [statementOfAssetsProvider] (zero correlation computation on the UI thread).
+final riskAndFeesAnalyticsProvider = Provider<RiskAndFeesAnalytics?>(
+  (ref) => ref.watch(riskAndFeesBundleProvider.select((s) => s.data)),
+);

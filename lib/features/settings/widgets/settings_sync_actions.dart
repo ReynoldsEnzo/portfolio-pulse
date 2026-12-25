@@ -3,44 +3,16 @@ part of '../settings_and_sync_screen.dart';
 extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   Future<void> _uploadToWebDav({bool ignoreEtag = false}) async {
     final l10n = context.l10n;
-    final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
+    final sync = ref.read(syncCoordinatorProvider);
+    final res = await sync.syncWithWebDav(forceOverwriteRemote: ignoreEtag);
     if (!mounted) return;
-    final notifier = ref.read(portfolioProvider.notifier);
-    final entry = ref.read(portfolioProvider).activeEntry;
-    final syncSnapshot = notifier.captureSyncSnapshot();
-    if (creds == null || entry == null || syncSnapshot == null || syncSnapshot.entryId != entry.id) {
-      return;
-    }
-    final ext = entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
-    final targetHref = entry.webdavHref ??
-        WebDavSyncService.normalizeRemoteFileName(entry.name, extension: ext);
-    try {
-      final bytes = await File(entry.localPath).readAsBytes();
-      if (!mounted) return;
-      final newEtag = await ref.read(webDavSyncServiceProvider).uploadFile(
-            baseUrl: creds.$1,
-            fileName: targetHref,
-            bytes: bytes,
-            username: creds.$2,
-            password: creds.$3,
-            expectedEtag: ignoreEtag ? null : entry.webdavEtag,
-          );
-      await notifier.updateActiveEntryWebDav(
-        href: targetHref,
-        etag: newEtag,
-        entryId: syncSnapshot.entryId,
-        startEpoch: syncSnapshot.epoch,
-        startMutationSeq: syncSnapshot.mutationSeq,
-      );
-      if (!mounted) return;
-      _snack(l10n.setWebDavUploadSuccessSnack(Uri.decodeComponent(targetHref)));
-    } on WebDavConflictException catch (e) {
-      if (!mounted) return;
+
+    if (res.status == SyncStatus.conflict && res.remoteId != null) {
       final choice = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.setWebDavConflictTitle),
-          content: Text(l10n.setWebDavConflictBody(e.message)),
+          content: Text(l10n.setWebDavConflictBody(res.message)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             TextButton(
@@ -59,51 +31,43 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         await _uploadToWebDav(ignoreEtag: true);
       } else if (choice == 'remote') {
         try {
-          final (remoteBytes, remoteEtag) =
-              await ref.read(webDavSyncServiceProvider).downloadFile(
-                    baseUrl: creds.$1,
-                    fileHrefOrName: targetHref,
-                    username: creds.$2,
-                    password: creds.$3,
-                  );
-          if (!mounted) return;
-          String? pwd;
-          if (PortfolioXmlCodec.isEncrypted(remoteBytes)) {
-            pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
-            if (pwd == null || !mounted) return;
+          SyncTransportResult out;
+          try {
+            out = await sync.resolveWebDavConflictKeepRemote(res.remoteId!);
+          } on IncorrectPortfolioPasswordException {
+            if (!mounted) return;
+            final pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
+            if (pwd == null || pwd.isEmpty || !mounted) return;
+            out = await sync.resolveWebDavConflictKeepRemote(
+              res.remoteId!,
+              password: pwd,
+            );
           }
-          await ref.read(portfolioProvider.notifier).replaceActivePortfolioBytes(
-                bytes: remoteBytes,
-                password: pwd,
-                webdavHref: targetHref,
-                webdavEtag: remoteEtag,
-              );
-          _snack(l10n.setWebDavReloadedSnack);
+          if (!mounted) return;
+          _snack(out.message);
         } catch (err) {
           _snack(l10n.setWebDavReloadErrorSnack('$err'));
         }
       }
-    } catch (e) {
-      _snack(l10n.setWebDavErrorSnack('$e'));
+      return;
+    }
+
+    if (res.status != SyncStatus.notConnected) {
+      _snack(res.message);
     }
   }
 
   Future<void> _browseWebDavFiles() async {
     final l10n = context.l10n;
-    final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
-    if (creds == null || !mounted) return;
+    final sync = ref.read(syncCoordinatorProvider);
     try {
-      final files = await ref.read(webDavSyncServiceProvider).listPortfolioFiles(
-            baseUrl: creds.$1,
-            username: creds.$2,
-            password: creds.$3,
-          );
+      final files = await sync.listWebDavFiles();
       if (!mounted) return;
       if (files.isEmpty) {
         _snack(l10n.setWebDavNoFilesSnack);
         return;
       }
-      final picked = await showModalBottomSheet<WebDavFileEntry>(
+      final picked = await showModalBottomSheet<RemoteSyncFile>(
         context: context,
         builder: (ctx) => ListView.separated(
           padding: const EdgeInsets.all(16),
@@ -117,18 +81,13 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         ),
       );
       if (picked != null && mounted) {
-        final (bytes, etag) = await ref.read(webDavSyncServiceProvider).downloadFile(
-              baseUrl: creds.$1,
-              fileHrefOrName: picked.href,
-              username: creds.$2,
-              password: creds.$3,
-            );
+        final (downloadedFile, bytes) = await sync.downloadWebDavFile(picked.remoteId);
         if (!mounted) return;
         await _importBytesWithOptionalPassword(
           p.basenameWithoutExtension(picked.name),
           bytes,
-          webdavHref: picked.href,
-          webdavEtag: etag ?? picked.etag,
+          webdavHref: picked.remoteId,
+          webdavEtag: downloadedFile.versionTag ?? picked.versionTag,
         );
       }
     } catch (e) {
@@ -139,12 +98,15 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   Future<void> _toggleBiometricLock(bool enable) async {
     final l10n = context.l10n;
     final bio = ref.read(biometricLockServiceProvider);
+    final settings = ref.read(appSettingsProvider);
     if (!enable) {
-      // Fintech security: require biometric re-authentication before disabling lock!
-      if (bio.isPlatformSupported && await bio.isBiometricAvailable()) {
-        if (!mounted) return;
+      // Fintech security: fail-closed — ALWAYS require re-authentication on supported
+      // platforms before disabling biometric lock, honoring biometricStrictOnly.
+      // Never gate auth on isBiometricAvailable(), which catches transient errors.
+      if (bio.isPlatformSupported) {
         final verified = await bio.authenticate(
           reason: l10n.setBiometricDisableReason,
+          biometricOnly: settings.biometricStrictOnly,
         );
         if (!mounted) return;
         if (!verified) {
@@ -161,14 +123,25 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       _snack(l10n.setBiometricPlatformOnlySnack);
       return;
     }
-    final available = await bio.isBiometricAvailable();
+    var useStrict = settings.biometricStrictOnly;
+    final available = useStrict
+        ? await bio.hasEnrolledBiometrics()
+        : await bio.isBiometricAvailable();
     if (!mounted) return;
     if (!available) {
-      _snack(l10n.setBiometricNotConfiguredSnack);
-      return;
+      if (useStrict && await bio.isBiometricAvailable()) {
+        if (!mounted) return;
+        useStrict = false;
+        await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(false);
+        if (!mounted) return;
+      } else {
+        _snack(l10n.setBiometricNotConfiguredSnack);
+        return;
+      }
     }
     final verified = await bio.authenticate(
       reason: l10n.setBiometricEnableReason,
+      biometricOnly: useStrict,
     );
     if (!mounted) return;
     if (verified) {
@@ -179,11 +152,59 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     }
   }
 
+  Future<void> _toggleBiometricStrictOnly(bool enable) async {
+    final l10n = context.l10n;
+    final bio = ref.read(biometricLockServiceProvider);
+    if (!bio.isPlatformSupported) {
+      _snack(l10n.setBiometricPlatformOnlySnack);
+      return;
+    }
+    if (enable) {
+      // Prevent permanent lockout for PIN-only users: require enrolled biometric
+      // hardware AND a live strict biometric verification before enabling.
+      final hasEnrolled = await bio.hasEnrolledBiometrics();
+      if (!mounted) return;
+      if (!hasEnrolled) {
+        _snack(l10n.setBiometricNotConfiguredSnack);
+        return;
+      }
+      final verified = await bio.authenticate(
+        reason: l10n.setBiometricEnableReason,
+        biometricOnly: true,
+      );
+      if (!mounted) return;
+      if (!verified) {
+        _snack(l10n.setBiometricEnableCancelledSnack);
+        return;
+      }
+      await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(true);
+      return;
+    }
+
+    // Disabling strict-biometric mode weakens the lock policy (re-enables PIN fallback):
+    // fail-closed and require strict biometric authentication first.
+    final verified = await bio.authenticate(
+      reason: l10n.setBiometricDisableReason,
+      biometricOnly: true,
+    );
+    if (!mounted) return;
+    if (!verified) {
+      _snack(l10n.setBiometricDisableCancelledSnack);
+      return;
+    }
+    await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(false);
+  }
+
   Future<void> _connectGoogleDrive() async {
     final l10n = context.l10n;
     final drive = ref.read(driveSyncServiceProvider);
     if (!drive.isPlatformSupported) {
       _snack(l10n.setDrivePlatformOnlySnack);
+      return;
+    }
+    if (!await drive.isConfigurationReady()) {
+      if (!mounted) return;
+      _snack(l10n.dataDriveIosNotConfigured);
       return;
     }
     final user = await drive.signIn();
@@ -242,7 +263,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
 
   Future<void> _runSync({bool forceOverwriteRemote = false}) async {
     final res = await ref
-        .read(portfolioProvider.notifier)
+        .read(syncCoordinatorProvider)
         .syncWithGoogleDrive(forceOverwriteRemote: forceOverwriteRemote);
 
     if (!mounted) return;
@@ -281,16 +302,16 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     if (action == 'local') {
       await _runSync(forceOverwriteRemote: true);
     } else if (action == 'remote' && res.remoteInfo != null) {
-      final notifier = ref.read(portfolioProvider.notifier);
+      final sync = ref.read(syncCoordinatorProvider);
       try {
         SyncResult out;
         try {
-          out = await notifier.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
+          out = await sync.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
         } on IncorrectPortfolioPasswordException {
           if (!mounted) return;
           final pwd = await _askPasswordDialog(title: l10n.dashEncryptedDriveFileTitle);
           if (pwd == null || pwd.isEmpty || !mounted) return;
-          out = await notifier.resolveDriveConflictKeepRemote(
+          out = await sync.resolveDriveConflictKeepRemote(
             res.remoteInfo!.id,
             password: pwd,
           );
@@ -300,15 +321,9 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         _snack(l10n.setDriveErrorSnack('$e'));
       }
     } else if (action == 'copy') {
-      final entry = ref.read(portfolioProvider).activeEntry;
-      if (entry != null) {
-        final bytes = await File(entry.localPath).readAsBytes();
-        if (!mounted) return;
-        final drive = ref.read(driveSyncServiceProvider);
-        final ts = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
-        await drive.saveAsNewCopyOnDrive('${entry.name}_mobile_$ts.portfolio', bytes);
-        _snack(l10n.setDriveBackupCopyUploadedSnack);
-      }
+      final saved = await ref.read(syncCoordinatorProvider).saveDriveBackupCopyForActive();
+      if (!mounted || saved == null) return;
+      _snack(l10n.setDriveBackupCopyUploadedSnack);
     }
   }
 
@@ -335,7 +350,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   }
 
   Future<void> _openViaAndroidSaf() async {
-    final doc = await NativeBridge.openSafDocument();
+    final doc = await ref.read(platformBridgeProvider).openSafDocument();
     if (doc == null || !mounted) return;
     final name = p.basenameWithoutExtension(doc.name);
     await _importBytesWithOptionalPassword(
@@ -362,7 +377,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       if (password == null || !mounted) return;
     }
     try {
-      await ref.read(portfolioProvider.notifier).importPortfolioBytes(
+      await ref.read(portfolioFilesProvider).importPortfolioBytes(
             name: name,
             bytes: bytes,
             password: password,
@@ -402,7 +417,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     if (newName == null || !mounted) return;
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return;
-    await ref.read(portfolioProvider.notifier).renamePortfolioFile(entry, trimmed);
+    await ref.read(portfolioFilesProvider).renamePortfolioFile(entry, trimmed);
     _snack(l10n.setRenamedSnack(trimmed));
   }
 
@@ -415,7 +430,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     final name = result.name.trim();
     if (name.isEmpty) return;
     final currency = result.currency.trim().isEmpty ? 'EUR' : result.currency.trim().toUpperCase();
-    await ref.read(portfolioProvider.notifier).createBlankPortfolio(name, currency);
+    await ref.read(portfolioFilesProvider).createBlankPortfolio(name, currency);
   }
 
   Future<void> _checkGitHubUpdate() async {

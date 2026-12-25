@@ -1,20 +1,65 @@
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 import '../../data/quotes/quote_service.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../formatting/formatters.dart';
+import '../preferences/app_preferences.dart';
 import 'native_bridge.dart';
+import 'secure_vault_service.dart';
 
 /// Synchronizes enabled price alerts and recurring DCA plans from [PortfolioClient]
 /// into Android's `WorkManager` (`PortfolioPulseBackgroundWorker`), called automatically
 /// on app launch, portfolio switch, DCA creation/execution, and alert changes.
 class BackgroundAlertsScheduler {
-  static const _alertsKey = 'pp_price_alerts_v1';
+  static Future<bool> clearAll({PlatformBridge? platform}) {
+    return (platform ?? NativeBridge.bridge).scheduleBackgroundAlerts(
+      alertsJson: '[]',
+      dcaJson: '[]',
+      lang: '',
+    );
+  }
 
-  static Future<void> syncForClient(PortfolioClient client) async {
-    final prefs = await SharedPreferences.getInstance();
-    final rawAlerts = prefs.getString(_alertsKey);
-    final configuredLang = prefs.getString('app_locale') ?? '';
+  static Future<String?> _readStoredAlertsJson(
+    AppPreferencesStore prefs,
+    SecureVaultService vault,
+  ) async {
+    final secureRaw = await vault.readPriceAlertsJson();
+    if (secureRaw != null && secureRaw.isNotEmpty) {
+      if (await prefs.containsKey(AppPrefKeys.legacyPriceAlerts)) {
+        await prefs.remove(AppPrefKeys.legacyPriceAlerts);
+      }
+      return secureRaw;
+    }
+    final legacyRaw = await prefs.getString(AppPrefKeys.legacyPriceAlerts);
+    if (legacyRaw != null && legacyRaw.isNotEmpty) {
+      try {
+        await vault.savePriceAlertsJson(legacyRaw);
+        await prefs.remove(AppPrefKeys.legacyPriceAlerts);
+      } on MissingPluginException {
+        // Headless unit-test runtime without native secure storage plugin.
+      } catch (_) {
+        // Keep legacy value only if migration could not persist yet.
+      }
+      return legacyRaw;
+    }
+    return null;
+  }
+
+  static Future<bool> syncForClient(
+    PortfolioClient client, {
+    SecureVaultService? vault,
+    PlatformBridge? platform,
+    AppPreferencesStore? preferences,
+    bool requestPermission = false,
+    bool? discreetMode,
+  }) async {
+    final prefs = preferences ?? const SharedPreferencesAppStore();
+    final bridge = platform ?? NativeBridge.bridge;
+    final rawAlerts = await _readStoredAlertsJson(prefs, vault ?? SecureVaultService());
+    final configuredLang = await prefs.getString(AppPrefKeys.locale) ?? '';
+    final effectiveDiscreet = discreetMode ??
+        ((await prefs.getBool(AppPrefKeys.discreetMode) ?? false) ||
+            (await prefs.getBool(AppPrefKeys.discreetOnLaunch) ?? false));
 
     final alertPayload = <Map<String, dynamic>>[];
     if (rawAlerts != null && rawAlerts.isNotEmpty) {
@@ -58,18 +103,32 @@ class BackgroundAlertsScheduler {
       final acc = client.findAccountByUuid(plan.accountUuid);
       final sec = client.findSecurityByUuid(plan.securityUuid);
       final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
+      final stablePlanId =
+          '${plan.name}|${plan.securityUuid ?? ''}|${plan.portfolioUuid ?? ''}|${plan.accountUuid ?? ''}';
       dcaPayload.add({
+        'id': stablePlanId,
         'name': plan.name,
         'startDate': startIso,
         'intervalMonths': plan.intervalMonths <= 0 ? 1 : plan.intervalMonths,
-        'amountLabel': AppFormatters.currency(plan.amount, currencyCode: planCurrency),
+        'amountLabel': AppFormatters.currency(
+          plan.amount,
+          currencyCode: planCurrency,
+          discreet: effectiveDiscreet,
+        ),
       });
     }
 
-    await NativeBridge.scheduleBackgroundAlerts(
+    if (requestPermission &&
+        bridge.supportsLocalNotifications &&
+        (alertPayload.isNotEmpty || dcaPayload.isNotEmpty)) {
+      await bridge.requestNotificationPermission();
+    }
+
+    return bridge.scheduleBackgroundAlerts(
       alertsJson: jsonEncode(alertPayload),
       dcaJson: jsonEncode(dcaPayload),
       lang: configuredLang,
+      requestPermission: requestPermission,
     );
   }
 }

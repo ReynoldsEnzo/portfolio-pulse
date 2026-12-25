@@ -4,6 +4,17 @@ import 'dart:typed_data';
 /// Compile-time flag indicating this FOSS build strips Google Drive / Play Services.
 const bool kGoogleDriveSupportedBuild = false;
 
+class DrivePreconditionFailedException implements Exception {
+  final String message;
+
+  const DrivePreconditionFailedException([
+    this.message = 'Google Drive precondition failed (HTTP 412): remote file changed concurrently.',
+  ]);
+
+  @override
+  String toString() => message;
+}
+
 class DriveAccount {
   final String email;
   final String? displayName;
@@ -20,6 +31,8 @@ class DriveFileSummary {
   final String? md5Checksum;
   final DateTime? modifiedTime;
   final int? sizeBytes;
+  final String? etag;
+  final String? version;
 
   const DriveFileSummary({
     required this.id,
@@ -27,6 +40,8 @@ class DriveFileSummary {
     this.md5Checksum,
     this.modifiedTime,
     this.sizeBytes,
+    this.etag,
+    this.version,
   });
 }
 
@@ -38,7 +53,13 @@ abstract interface class DriveApiSession {
     int maxBytes = GoogleDriveTransport.maxDownloadBytes,
   });
   Future<DriveFileSummary> uploadNewFile(String fileName, Uint8List bytes);
-  Future<DriveFileSummary> updateExistingFile(String fileId, Uint8List bytes);
+  Future<DriveFileSummary> updateExistingFile(
+    String fileId,
+    Uint8List bytes, {
+    String? ifMatchEtag,
+    String? expectedMd5,
+    String? expectedVersion,
+  });
   void close();
 }
 
@@ -75,13 +96,30 @@ class GoogleDriveTransport {
     return builder.toBytes();
   }
 
+  GoogleDriveTransport({
+    Future<bool> Function()? iosConfigurationChecker,
+  });
+
   DriveAccount? get currentUser => null;
   bool get isSignedIn => false;
   bool get isPlatformSupported => false;
+
+  Future<bool> isConfigurationReady() async => false;
 
   Future<DriveAccount?> signIn({bool silent = false}) async => null;
 
   Future<void> signOut() async {}
 
   Future<DriveApiSession?> openSession() async => null;
+
+  /// Stub matching the standard package's test hook so FOSS builds compile cleanly
+  /// with zero external HTTP or Google dependencies.
+  static DriveApiSession createSessionForClient(
+    Object client, {
+    Duration requestTimeout = defaultRequestTimeout,
+    Duration streamChunkTimeout = defaultStreamChunkTimeout,
+    Duration totalTransferTimeout = defaultTotalTransferTimeout,
+  }) {
+    throw UnsupportedError('Google Drive transport is disabled in FOSS builds.');
+  }
 }

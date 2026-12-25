@@ -36,12 +36,14 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   bool? _lastFlagSecure;
   bool? _lastShakeEnabled;
   AppLifecycleState? _lastLifecycleState;
+  late final PlatformBridge _platform;
 
   @override
   void initState() {
     super.initState();
+    _platform = ref.read(platformBridgeProvider);
     WidgetsBinding.instance.addObserver(this);
-    NativeBridge.registerShakeListener(_handleDeviceShake);
+    _platform.registerShakeListener(_handleDeviceShake);
   }
 
   void _handleDeviceShake() {
@@ -63,12 +65,18 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   @override
   void dispose() {
     _inactivityTimer?.cancel();
-    NativeBridge.registerShakeListener(null);
+    _platform.registerShakeListener(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  bool get _isAuthInProgress =>
+  /// True ONLY when this lock gate itself is running an unlock prompt while the
+  /// app is already locked. In-app authentication prompts triggered from an
+  /// unlocked session (e.g. Settings toggles) MUST NOT suppress the privacy veil
+  /// or background re-locking.
+  bool get _isGateAuthInProgress => _isAuthenticating && !_unlocked;
+
+  bool get _isAnyAuthInProgress =>
       _isAuthenticating || ref.read(biometricLockServiceProvider).isAuthenticating;
 
   void _resetInactivityTimer() {
@@ -84,7 +92,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     _inactivityTimer = Timer(
       Duration(minutes: settings.inactivityTimeoutMinutes),
       () {
-        if (mounted && _unlocked && !_isAuthInProgress) {
+        if (mounted && _unlocked && !_isGateAuthInProgress) {
           FocusManager.instance.primaryFocus?.unfocus();
           _isCurrentlyHidden = true;
           setState(() {
@@ -107,7 +115,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
           prevLifecycle == null || prevLifecycle == AppLifecycleState.resumed;
       if (isLeavingForeground &&
           (settings.biometricLockEnabled || settings.screenshotProtectionEnabled) &&
-          !_isAuthInProgress &&
+          !_isGateAuthInProgress &&
           mounted) {
         _isCurrentlyHidden = true;
         setState(() => _privacyVeilVisible = true);
@@ -123,7 +131,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
     if (isEnteringBackground) {
       _inactivityTimer?.cancel();
-      if (settings.biometricLockEnabled && !_isAuthInProgress) {
+      if (settings.biometricLockEnabled && !_isGateAuthInProgress) {
         _wasBackgrounded = true;
         if (mounted && (_unlocked || !_privacyVeilVisible)) {
           FocusManager.instance.primaryFocus?.unfocus();
@@ -141,7 +149,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       }
       if (settings.biometricLockEnabled && _wasBackgrounded) {
         _wasBackgrounded = false;
-        if (!_unlocked && !_isAuthInProgress) {
+        if (!_unlocked && !_isAnyAuthInProgress) {
           _triggerUnlock();
         }
       } else if (_unlocked) {
@@ -183,12 +191,13 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
 
   @override
   Widget build(BuildContext context) {
+    final platform = ref.read(platformBridgeProvider);
     // Sync native Android flags and runtime biometric toggle transitions via ref.listen
     ref.listen<AppSettingsState>(appSettingsProvider, (prev, next) {
       if (!next.isLoaded) return;
       if (_lastFlagSecure != next.screenshotProtectionEnabled) {
         _lastFlagSecure = next.screenshotProtectionEnabled;
-        NativeBridge.setFlagSecure(next.screenshotProtectionEnabled);
+        platform.setFlagSecure(next.screenshotProtectionEnabled);
       }
 
       // Enabling biometric lock from Settings already required biometric verification;
@@ -224,7 +233,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     if (settings.isLoaded && _lastFlagSecure == null) {
       _lastFlagSecure = settings.screenshotProtectionEnabled;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        NativeBridge.setFlagSecure(settings.screenshotProtectionEnabled);
+        platform.setFlagSecure(settings.screenshotProtectionEnabled);
       });
     }
 
@@ -248,7 +257,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     if (settings.isLoaded && _lastShakeEnabled != effectiveShakeEnabled) {
       _lastShakeEnabled = effectiveShakeEnabled;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        NativeBridge.setShakeDetectorEnabled(effectiveShakeEnabled);
+        platform.setShakeDetectorEnabled(effectiveShakeEnabled);
       });
     }
 

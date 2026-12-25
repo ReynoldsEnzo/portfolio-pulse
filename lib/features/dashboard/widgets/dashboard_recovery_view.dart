@@ -22,7 +22,7 @@ class _DashboardRecoveryViewState extends ConsumerState<_DashboardRecoveryView> 
   bool _obscurePassword = true;
   bool _isBusy = false;
   bool _loadingSnapshots = false;
-  List<File> _snapshots = const [];
+  List<SnapshotFileInfo> _snapshots = const [];
   String? _loadedSnapshotsForEntryId;
 
   @override
@@ -59,7 +59,7 @@ class _DashboardRecoveryViewState extends ConsumerState<_DashboardRecoveryView> 
     }
     if (mounted) setState(() => _loadingSnapshots = true);
     try {
-      final snaps = await ref.read(portfolioProvider.notifier).listSnapshotsForActive();
+      final snaps = await ref.read(portfolioFilesProvider).listSnapshotInfosForActive();
       if (mounted && _loadedSnapshotsForEntryId == entryId) {
         setState(() {
           _snapshots = snaps;
@@ -119,14 +119,14 @@ class _DashboardRecoveryViewState extends ConsumerState<_DashboardRecoveryView> 
 
     setState(() => _isBusy = true);
     try {
-      final notifier = ref.read(portfolioProvider.notifier);
+      final files = ref.read(portfolioFilesProvider);
       try {
-        await notifier.restoreSnapshot(snap);
+        await files.restoreSnapshot(snap);
       } on IncorrectPortfolioPasswordException {
         if (!mounted) return;
         final pwd = await widget.onAskPassword(context, context.l10n.setEncryptedPortfolioTitle);
         if (pwd == null || pwd.isEmpty || !mounted) return;
-        await notifier.restoreSnapshot(snap, password: pwd);
+        await files.restoreSnapshot(snap, password: pwd);
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -391,9 +391,8 @@ class _DashboardRecoveryViewState extends ConsumerState<_DashboardRecoveryView> 
                                 if (i > 0) const Divider(indent: 16, endIndent: 16),
                                 Builder(builder: (_) {
                                   final snap = _snapshots[i];
-                                  final stat = snap.statSync();
-                                  final kb = (stat.size / 1024).toStringAsFixed(1);
-                                  final mod = stat.modified;
+                                  final kb = (snap.sizeBytes / 1024).toStringAsFixed(1);
+                                  final mod = snap.modified;
                                   final dateStr =
                                       '${mod.day.toString().padLeft(2, '0')}/${mod.month.toString().padLeft(2, '0')}/${mod.year}';
                                   final timeStr =
@@ -408,7 +407,7 @@ class _DashboardRecoveryViewState extends ConsumerState<_DashboardRecoveryView> 
                                     subtitle: Text(l10n.setFileSizeKb(kb)),
                                     trailing: OutlinedButton(
                                       onPressed:
-                                          _isBusy ? null : () => _restoreSnapshot(snap, label),
+                                          _isBusy ? null : () => _restoreSnapshot(snap.file, label),
                                       child: Text(l10n.commonRestore),
                                     ),
                                   );
@@ -424,7 +423,7 @@ class _DashboardRecoveryViewState extends ConsumerState<_DashboardRecoveryView> 
               child: TextButton.icon(
                 onPressed: _isBusy
                     ? null
-                    : () => ref.read(portfolioProvider.notifier).loadNewDemoPortfolio(),
+                    : () => ref.read(portfolioFilesProvider).loadNewDemoPortfolio(),
                 icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                 label: Text(l10n.loadDemo),
               ),

@@ -61,6 +61,62 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   final _taxesCtrl = TextEditingController(text: '0');
   final _noteCtrl = TextEditingController();
 
+  ({String securityUuid, String txCurrency, String secCurrency, DateTime date, double secToTxRate})?
+      _preservedFx;
+
+  static bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  Security? _selectedSecurity(PortfolioClient client) {
+    final pendingSec = widget.pendingNewSecurity;
+    if (pendingSec != null && _securityUuid == pendingSec.uuid) {
+      return client.findSecurityByUuid(pendingSec.uuid) ?? pendingSec;
+    }
+    return client.findSecurityByUuid(_securityUuid);
+  }
+
+  String _resolveTradeCurrency(PortfolioClient client) {
+    final sec = _selectedSecurity(client);
+    if (_needsAccount) {
+      final acc = client.findAccountByUuid(_accountUuid);
+      return acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
+    }
+    final existingPortTx = widget.existing?.portfolioTx;
+    if (existingPortTx != null && existingPortTx.securityUuid == _securityUuid) {
+      return existingPortTx.currencyCode;
+    }
+    return sec?.currencyCode ?? client.baseCurrency;
+  }
+
+  double _resolveSecToTxRate(PortfolioClient client, String secCurrency, String txCurrency) {
+    final fx = _preservedFx;
+    if (fx != null &&
+        fx.securityUuid == _securityUuid &&
+        PortfolioClient.isSameCurrencyUnit(fx.txCurrency, txCurrency) &&
+        PortfolioClient.isSameCurrencyUnit(fx.secCurrency, secCurrency) &&
+        _isSameDay(fx.date, _date)) {
+      return fx.secToTxRate;
+    }
+    return client.getExchangeRate(secCurrency, txCurrency, _date);
+  }
+
+  TransactionUnit? _findMatchingGrossUnit(
+    PortfolioTransaction ptx,
+    String txCurrency,
+    String secCurrency,
+  ) {
+    TransactionUnit? match;
+    for (final u in ptx.units) {
+      if (u.type != TransactionUnitType.grossValue) continue;
+      if (PortfolioClient.isSameCurrencyUnit(u.currencyCode, txCurrency) &&
+          u.forexCurrencyCode != null &&
+          PortfolioClient.isSameCurrencyUnit(u.forexCurrencyCode!, secCurrency)) {
+        match = u;
+      }
+    }
+    return match;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -102,18 +158,43 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         _targetAccountUuid =
             client.accounts.where((a) => a.uuid != _accountUuid).firstOrNull?.uuid;
       }
+      _mode = _modeFromExisting(ex);
       _amountCtrl.text = ex.amountNative.toStringAsFixed(2);
       _feesCtrl.text = ex.fees.toStringAsFixed(2);
       _taxesCtrl.text = ex.taxes.toStringAsFixed(2);
       _noteCtrl.text = ex.note ?? '';
-      if (ex.shares > 0) {
+      if (ex.portfolioTx != null && ex.shares > 0) {
         _sharesCtrl.text = ex.shares.toString();
-        final gross = ex.portfolioTx?.grossValue ?? ex.amountNative;
-        if (ex.shares > 0) {
-          _priceCtrl.text = (gross / ex.shares).toStringAsFixed(2);
+        final ptx = ex.portfolioTx!;
+        final sec = ex.security ?? client?.findSecurityByUuid(ptx.securityUuid);
+        final secCurr = sec?.currencyCode ?? ptx.currencyCode;
+        final isCross = !PortfolioClient.isSameCurrencyUnit(ptx.currencyCode, secCurr);
+        double grossInSecCurrency = ptx.grossValue;
+        if (isCross) {
+          final grossUnit = _findMatchingGrossUnit(ptx, ptx.currencyCode, secCurr);
+          if (grossUnit != null &&
+              grossUnit.forexAmount != null &&
+              grossUnit.forexAmount! > 1e-9 &&
+              grossUnit.amount > 1e-9) {
+            grossInSecCurrency = grossUnit.forexAmount!;
+            _preservedFx = (
+              securityUuid: ptx.securityUuid,
+              txCurrency: ptx.currencyCode,
+              secCurrency: secCurr,
+              date: ptx.date,
+              secToTxRate: grossUnit.amount / grossUnit.forexAmount!,
+            );
+          } else if (client != null) {
+            grossInSecCurrency = client.convertCurrency(
+              ptx.grossValue,
+              ptx.currencyCode,
+              secCurr,
+              ptx.date,
+            );
+          }
         }
+        _priceCtrl.text = AppFormatters.editablePrice(grossInSecCurrency / ex.shares);
       }
-      _mode = _modeFromExisting(ex);
     } else if (widget.prefilledFromPdf != null) {
       final p = widget.prefilledFromPdf!;
       _mode = switch (p.mode) {
@@ -123,7 +204,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       };
       _date = p.date;
       if (p.shares > 0) _sharesCtrl.text = p.shares.toString();
-      if (p.unitPrice > 0) _priceCtrl.text = p.unitPrice.toStringAsFixed(2);
+      if (p.unitPrice > 0) _priceCtrl.text = AppFormatters.editablePrice(p.unitPrice);
       if (p.totalAmount > 0) _amountCtrl.text = p.totalAmount.toStringAsFixed(2);
       _feesCtrl.text = p.fees.toStringAsFixed(2);
       _taxesCtrl.text = p.taxes.toStringAsFixed(2);
@@ -131,7 +212,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     } else if (_securityUuid != null && client != null) {
       final sec = client.findSecurityByUuid(_securityUuid);
       if (sec != null && sec.latestPrice > 0) {
-        _priceCtrl.text = sec.latestPrice.toStringAsFixed(2);
+        _priceCtrl.text = AppFormatters.editablePrice(sec.latestPrice);
       }
     }
   }
@@ -198,20 +279,32 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
 
   void _recalcTotalFromSharesAndPrice() {
     if (!_isSecurityTrade) return;
+    final client = ref.read(portfolioProvider).client;
+    if (client == null) return;
     final shares = _parseNum(_sharesCtrl.text);
     final price = _parseNum(_priceCtrl.text);
     final fees = _parseNum(_feesCtrl.text);
     final taxes = _parseNum(_taxesCtrl.text);
-    if (shares > 0 && price > 0) {
-      final gross = shares * price;
+    if (shares != null && shares > 0 && price != null && price > 0) {
+      final grossInSecCurrency = shares * price;
+      final sec = _selectedSecurity(client);
+      final txCurr = _resolveTradeCurrency(client);
+      final grossInTxCurrency = (sec != null &&
+              !PortfolioClient.isSameCurrencyUnit(txCurr, sec.currencyCode))
+          ? grossInSecCurrency * _resolveSecToTxRate(client, sec.currencyCode, txCurr)
+          : grossInSecCurrency;
+      final safeFees = (fees != null && fees > 0) ? fees : 0.0;
+      final safeTaxes = (taxes != null && taxes > 0) ? taxes : 0.0;
       final isBuy = _mode == TransactionEditorMode.buy ||
           _mode == TransactionEditorMode.deliveryInbound;
-      final total = isBuy ? gross + fees + taxes : (gross - fees - taxes).clamp(0.0, double.infinity);
+      final total = isBuy
+          ? grossInTxCurrency + safeFees + safeTaxes
+          : (grossInTxCurrency - safeFees - safeTaxes).clamp(0.0, double.infinity);
       _amountCtrl.text = total.toStringAsFixed(2);
     }
   }
 
-  double _parseNum(String s) => double.tryParse(s.replaceAll(',', '.').trim()) ?? 0.0;
+  double? _parseNum(String s) => AppFormatters.parseNumber(s);
 
   @override
   Widget build(BuildContext context) {
@@ -228,6 +321,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         pendingSec,
       ...client.securities,
     ];
+    final selectedSec = _selectedSecurity(client);
+    final txCurr = _resolveTradeCurrency(client);
+    final isCrossCurrencyTrade = _isSecurityTrade &&
+        selectedSec != null &&
+        !PortfolioClient.isSameCurrencyUnit(txCurr, selectedSec.currencyCode);
+    final activeSecToTxRate = isCrossCurrencyTrade
+        ? _resolveSecToTxRate(client, selectedSec.currencyCode, txCurr)
+        : null;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -320,7 +421,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                 ),
               ],
               onChanged: (v) {
-                if (v != null) setState(() => _mode = v);
+                if (v != null) {
+                  setState(() {
+                    _mode = v;
+                    if (_isSecurityTrade) {
+                      _recalcTotalFromSharesAndPrice();
+                    }
+                  });
+                }
               },
             ),
             const SizedBox(height: 14),
@@ -328,13 +436,24 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Date Picker
             InkWell(
               onTap: () async {
+                final defaultFirst = DateTime(1900);
+                final firstDate = _date.isBefore(defaultFirst) ? _date : defaultFirst;
+                final defaultLast = DateTime.now().add(const Duration(days: 365 * 5));
+                final lastDate = _date.isAfter(defaultLast) ? _date : defaultLast;
                 final picked = await showDatePicker(
                   context: context,
                   initialDate: _date,
-                  firstDate: DateTime(1990),
-                  lastDate: DateTime.now().add(const Duration(days: 365)),
+                  firstDate: firstDate,
+                  lastDate: lastDate,
                 );
-                if (picked != null && mounted) setState(() => _date = picked);
+                if (picked != null && mounted) {
+                  setState(() {
+                    _date = picked;
+                    if (_isSecurityTrade) {
+                      _recalcTotalFromSharesAndPrice();
+                    }
+                  });
+                }
               },
               child: InputDecorator(
                 decoration: InputDecoration(
@@ -366,12 +485,19 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     )
                     .toList(),
                 onChanged: (v) {
+                  if (v == _securityUuid) return;
                   setState(() {
                     _securityUuid = v;
+                    _preservedFx = null;
                     final sec = availableSecurities.where((s) => s.uuid == v).firstOrNull;
                     if (sec != null && sec.latestPrice > 0) {
-                      _priceCtrl.text = sec.latestPrice.toStringAsFixed(2);
+                      _priceCtrl.text = AppFormatters.editablePrice(sec.latestPrice);
                       _recalcTotalFromSharesAndPrice();
+                    } else {
+                      _priceCtrl.clear();
+                      if (_isSecurityTrade) {
+                        _amountCtrl.clear();
+                      }
                     }
                   });
                 },
@@ -420,6 +546,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                         ? prevSource
                         : client.accounts.where((a) => a.uuid != v).firstOrNull?.uuid;
                   }
+                  if (_isSecurityTrade) {
+                    _recalcTotalFromSharesAndPrice();
+                  }
                 }),
                 validator: (v) => v == null ? l10n.txSelectAccountError : null,
               ),
@@ -446,7 +575,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
               const SizedBox(height: 14),
             ],
 
-            // Shares & Unit Price (for trades & optional for dividends)
+            // Shares & Unit Price (for trades)
             if (_isSecurityTrade) ...[
               Row(
                 children: [
@@ -456,7 +585,10 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(labelText: l10n.txSharesLabel),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
-                      validator: (v) => _parseNum(v ?? '') <= 0 ? l10n.txRequiredError : null,
+                      validator: (v) {
+                        final parsed = _parseNum(v ?? '');
+                        return (parsed == null || parsed <= 0) ? l10n.txRequiredError : null;
+                      },
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -464,12 +596,32 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     child: TextFormField(
                       controller: _priceCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(labelText: l10n.txUnitPriceLabel),
+                      decoration: InputDecoration(
+                        labelText: selectedSec != null
+                            ? '${l10n.txUnitPriceLabel} (${selectedSec.currencyCode})'
+                            : l10n.txUnitPriceLabel,
+                      ),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
+                      validator: (v) {
+                        final raw = (v ?? '').trim();
+                        if (raw.isEmpty) return null;
+                        final parsed = _parseNum(raw);
+                        return (parsed == null || parsed < 0) ? l10n.txInvalidAmountError : null;
+                      },
                     ),
                   ),
                 ],
               ),
+              if (isCrossCurrencyTrade && activeSecToTxRate != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'FX: 1 ${selectedSec.currencyCode} ≈ ${AppFormatters.editablePrice(activeSecToTxRate, minDecimals: 4, maxDecimals: 6)} $txCurr',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AppColors.primaryLight,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ],
               const SizedBox(height: 14),
             ],
 
@@ -478,10 +630,13 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
               controller: _amountCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: l10n.txTotalAmountLabel,
+                labelText: '${l10n.txTotalAmountLabel} ($txCurr)',
                 helperText: l10n.txTotalAmountHelper,
               ),
-              validator: (v) => _parseNum(v ?? '') <= 0 ? l10n.txInvalidAmountError : null,
+              validator: (v) {
+                final parsed = _parseNum(v ?? '');
+                return (parsed == null || parsed <= 0) ? l10n.txInvalidAmountError : null;
+              },
             ),
             const SizedBox(height: 14),
 
@@ -493,8 +648,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     child: TextFormField(
                       controller: _feesCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(labelText: l10n.commonFees),
+                      decoration: InputDecoration(labelText: '${l10n.commonFees} ($txCurr)'),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
+                      validator: (v) {
+                        final raw = (v ?? '').trim();
+                        if (raw.isEmpty) return null;
+                        final parsed = _parseNum(raw);
+                        return (parsed == null || parsed < 0) ? l10n.txInvalidAmountError : null;
+                      },
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -502,8 +663,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
                     child: TextFormField(
                       controller: _taxesCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(labelText: l10n.txModeTaxes),
+                      decoration: InputDecoration(labelText: '${l10n.txModeTaxes} ($txCurr)'),
                       onChanged: (_) => _recalcTotalFromSharesAndPrice(),
+                      validator: (v) {
+                        final raw = (v ?? '').trim();
+                        if (raw.isEmpty) return null;
+                        final parsed = _parseNum(raw);
+                        return (parsed == null || parsed < 0) ? l10n.txInvalidAmountError : null;
+                      },
                     ),
                   ),
                 ],
@@ -546,14 +713,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   Future<void> _save() async {
     if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
-    final notifier = ref.read(portfolioProvider.notifier);
+    final crud = ref.read(portfolioCrudProvider);
     final client = ref.read(portfolioProvider).client;
     if (client == null) return;
 
     final amount = _parseNum(_amountCtrl.text);
-    final shares = _parseNum(_sharesCtrl.text);
-    final fees = _parseNum(_feesCtrl.text);
-    final taxes = _parseNum(_taxesCtrl.text);
+    if (amount == null || amount <= 0) return;
+    final parsedFees = _feesCtrl.text.trim().isEmpty ? 0.0 : _parseNum(_feesCtrl.text);
+    final parsedTaxes = _taxesCtrl.text.trim().isEmpty ? 0.0 : _parseNum(_taxesCtrl.text);
     final note = _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim();
     final pendingSec = widget.pendingNewSecurity;
     final usePendingSec = _needsSecurity &&
@@ -562,21 +729,64 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         client.findSecurityByUuid(pendingSec.uuid) == null;
 
     if (_isSecurityTrade) {
+      final shares = _parseNum(_sharesCtrl.text);
+      final price = _priceCtrl.text.trim().isEmpty ? null : _parseNum(_priceCtrl.text);
+      if (shares == null || shares <= 0) return;
+      if (parsedFees == null || parsedFees < 0 || parsedTaxes == null || parsedTaxes < 0) return;
+      if (_priceCtrl.text.trim().isNotEmpty && (price == null || price < 0)) return;
+
       final port = client.findPortfolioByUuid(_portfolioUuid);
       final sec = usePendingSec ? pendingSec : client.findSecurityByUuid(_securityUuid);
       final acc = _needsAccount ? client.findAccountByUuid(_accountUuid) : null;
       if (port == null || sec == null) return;
 
+      final txCurr = _resolveTradeCurrency(client);
+      final isCrossCurrency = !PortfolioClient.isSameCurrencyUnit(txCurr, sec.currencyCode);
+      final pType = switch (_mode) {
+        TransactionEditorMode.buy => PortfolioTransactionType.buy,
+        TransactionEditorMode.sell => PortfolioTransactionType.sell,
+        TransactionEditorMode.deliveryInbound => PortfolioTransactionType.deliveryInbound,
+        _ => PortfolioTransactionType.deliveryOutbound,
+      };
+
+      TransactionUnit? grossValueUnit;
+      if (isCrossCurrency) {
+        final grossInTxCurrency = pType.isPurchaseOrInbound
+            ? (amount - parsedFees - parsedTaxes).clamp(0.0, double.infinity)
+            : (amount + parsedFees + parsedTaxes).clamp(0.0, double.infinity);
+        if (grossInTxCurrency > 1e-9) {
+          final grossInSecCurrency = (price != null && price > 0)
+              ? shares * price
+              : client.convertCurrency(grossInTxCurrency, txCurr, sec.currencyCode, _date);
+          if (grossInSecCurrency > 1e-9) {
+            final grossAmtRaw = PpScale.doubleToAmount(grossInTxCurrency);
+            final forexAmtRaw = PpScale.doubleToAmount(grossInSecCurrency);
+            final existingPtx = widget.existing?.portfolioTx;
+            final matchingOld = existingPtx != null && existingPtx.securityUuid == sec.uuid
+                ? _findMatchingGrossUnit(existingPtx, txCurr, sec.currencyCode)
+                : null;
+            final preserveMetadata = matchingOld != null &&
+                matchingOld.amountRaw == grossAmtRaw &&
+                matchingOld.forexAmountRaw == forexAmtRaw;
+            grossValueUnit = TransactionUnit(
+              type: TransactionUnitType.grossValue,
+              currencyCode: txCurr,
+              amountRaw: grossAmtRaw,
+              forexCurrencyCode: sec.currencyCode,
+              forexAmountRaw: forexAmtRaw,
+              exchangeRate: grossInTxCurrency / grossInSecCurrency,
+              preservedChildrenXml:
+                  preserveMetadata ? matchingOld.preservedChildrenXml.toList() : null,
+              preservedProtobufFields:
+                  preserveMetadata ? matchingOld.preservedProtobufFields.toList() : null,
+            );
+          }
+        }
+      }
+
       setState(() => _isSaving = true);
       try {
-        final pType = switch (_mode) {
-          TransactionEditorMode.buy => PortfolioTransactionType.buy,
-          TransactionEditorMode.sell => PortfolioTransactionType.sell,
-          TransactionEditorMode.deliveryInbound => PortfolioTransactionType.deliveryInbound,
-          _ => PortfolioTransactionType.deliveryOutbound,
-        };
-
-        await notifier.addBuyOrSell(
+        await crud.addBuyOrSell(
           portfolio: port,
           account: acc,
           security: sec,
@@ -584,10 +794,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           type: pType,
           shares: shares,
           totalAmount: amount,
-          currencyCode: acc?.currencyCode ?? sec.currencyCode,
-          fees: fees,
-          taxes: taxes,
+          currencyCode: txCurr,
+          fees: parsedFees,
+          taxes: parsedTaxes,
           note: note,
+          grossValueUnit: grossValueUnit,
           existingTx: widget.existing?.portfolioTx,
           originalPortfolio: widget.existing?.portfolio,
           originalAccount: widget.existing?.account,
@@ -608,6 +819,19 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     } else {
       final acc = client.findAccountByUuid(_accountUuid);
       if (acc == null) return;
+      final supportsFeesAndTaxes = _mode == TransactionEditorMode.dividend;
+      if (supportsFeesAndTaxes &&
+          (parsedFees == null || parsedFees < 0 || parsedTaxes == null || parsedTaxes < 0)) {
+        return;
+      }
+
+      // Never attach hidden _sharesCtrl from trade mode to dividends or other account
+      // transactions; preserve existing dividend shares only when editing an existing dividend.
+      final preservedDividendShares = (_mode == TransactionEditorMode.dividend &&
+              widget.existing?.accountTx?.type == AccountTransactionType.dividends &&
+              widget.existing?.accountTx?.securityUuid == _securityUuid)
+          ? widget.existing!.accountTx!.shares
+          : 0.0;
 
       setState(() => _isSaving = true);
       try {
@@ -625,15 +849,15 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           _ => AccountTransactionType.deposit,
         };
 
-        await notifier.addAccountTransaction(
+        await crud.addAccountTransaction(
           account: acc,
           date: _date,
           type: aType,
           amount: amount,
           securityUuid: _mode == TransactionEditorMode.dividend ? _securityUuid : null,
-          shares: shares,
-          fees: fees,
-          taxes: taxes,
+          shares: preservedDividendShares,
+          fees: supportsFeesAndTaxes ? (parsedFees ?? 0.0) : 0.0,
+          taxes: supportsFeesAndTaxes ? (parsedTaxes ?? 0.0) : 0.0,
           note: note,
           transferTargetAccount: _mode == TransactionEditorMode.accountTransfer
               ? client.findAccountByUuid(_targetAccountUuid)
@@ -681,11 +905,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
 
     setState(() => _isSaving = true);
     try {
-      final notifier = ref.read(portfolioProvider.notifier);
+      final crud = ref.read(portfolioCrudProvider);
       if (ex.portfolio != null && ex.portfolioTx != null) {
-        await notifier.deletePortfolioTransaction(ex.portfolio!, ex.portfolioTx!);
+        await crud.deletePortfolioTransaction(ex.portfolio!, ex.portfolioTx!);
       } else if (ex.account != null && ex.accountTx != null) {
-        await notifier.deleteAccountTransaction(ex.account!, ex.accountTx!);
+        await crud.deleteAccountTransaction(ex.account!, ex.accountTx!);
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {

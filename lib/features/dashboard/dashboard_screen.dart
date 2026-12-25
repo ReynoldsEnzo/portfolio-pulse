@@ -180,10 +180,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             onPressed: pState.isUpdatingQuotes
                 ? null
                 : () async {
-                    final summary = await ref.read(portfolioProvider.notifier).refreshLiveQuotes();
+                    final summary =
+                        await ref.read(quoteRefreshServiceProvider).refreshLiveQuotes();
                     final updatedClient = ref.read(portfolioProvider).client;
                     if (updatedClient != null) {
-                      await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(updatedClient);
+                      await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(
+                            updatedClient,
+                            discreet: ref.read(appSettingsProvider).discreetMode,
+                          );
                     }
                     if (context.mounted && summary != null) {
                       final activeL10n = context.l10n;
@@ -209,10 +213,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.read(portfolioProvider.notifier).refreshLiveQuotes(),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-          children: [
+        onRefresh: () => ref.read(quoteRefreshServiceProvider).refreshLiveQuotes(),
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
             // Pending Google Drive Conflict Banner
             if (pState.pendingDriveConflict != null) ...[
               FintechCard(
@@ -323,7 +332,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           onPressed: () async {
                             try {
                               await ref
-                                  .read(portfolioProvider.notifier)
+                                  .read(syncCoordinatorProvider)
                                   .resolveSafConflictKeepExternal();
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -348,7 +357,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           onPressed: () async {
                             try {
                               await ref
-                                  .read(portfolioProvider.notifier)
+                                  .read(syncCoordinatorProvider)
                                   .resolveSafConflictForceLocal();
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -394,7 +403,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     TextButton(
                       onPressed: pState.isUpdatingQuotes
                           ? null
-                          : () => ref.read(portfolioProvider.notifier).refreshLiveQuotes(),
+                          : () => ref.read(quoteRefreshServiceProvider).refreshLiveQuotes(),
                       child: Text(l10n.commonRefresh),
                     ),
                   ],
@@ -655,75 +664,93 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ],
             ),
             const SizedBox(height: 10),
+                  ],
+                ),
+              ),
+            ),
 
             if (riskAssets.isEmpty)
-              FintechCard(
-                child: Text(l10n.dashNoRiskAssets),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverToBoxAdapter(
+                  child: FintechCard(
+                    child: Text(l10n.dashNoRiskAssets),
+                  ),
+                ),
               )
             else
-              ...riskAssets.map(
-                (pos) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _RiskAssetCard(
-                    position: pos,
-                    baseCurrency: curr,
-                    discreet: discreet,
-                    onTap: () => context.push('/security/${pos.security.uuid}'),
-                  ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverList.builder(
+                  itemCount: riskAssets.length,
+                  itemBuilder: (context, index) {
+                    final pos = riskAssets[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _RiskAssetCard(
+                        position: pos,
+                        baseCurrency: curr,
+                        discreet: discreet,
+                        onTap: () => context.push('/security/${pos.security.uuid}'),
+                      ),
+                    );
+                  },
                 ),
               ),
 
-            const SizedBox(height: 6),
-
-            // Compact Cash / Safe Accounts footer card
-            FintechCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              onTap: () => context.push('/accounts'),
-              child: Row(
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppColors.gainSoft,
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: const Icon(
-                      Icons.account_balance_wallet_rounded,
-                      color: AppColors.gain,
-                      size: 19,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.dashCashAndAccountsCount(stmt.cashAccounts.length),
-                          style: theme.textTheme.titleMedium,
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+              sliver: SliverToBoxAdapter(
+                child: FintechCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  onTap: () => context.push('/accounts'),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: AppColors.gainSoft,
+                          borderRadius: BorderRadius.circular(11),
                         ),
-                        Text(
-                          stmt.totalWealthBase > 0
-                              ? l10n.dashPercentOfWealth(
-                                  (stmt.totalCashBase / stmt.totalWealthBase * 100)
-                                      .toStringAsFixed(1),
-                                )
-                              : l10n.dashCashAccounts,
-                          style: theme.textTheme.bodySmall,
+                        child: const Icon(
+                          Icons.account_balance_wallet_rounded,
+                          color: AppColors.gain,
+                          size: 19,
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.dashCashAndAccountsCount(stmt.cashAccounts.length),
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            Text(
+                              stmt.totalWealthBase > 0
+                                  ? l10n.dashPercentOfWealth(
+                                      (stmt.totalCashBase / stmt.totalWealthBase * 100)
+                                          .toStringAsFixed(1),
+                                    )
+                                  : l10n.dashCashAccounts,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        AppFormatters.currency(
+                          stmt.totalCashBase,
+                          currencyCode: curr,
+                          discreet: discreet,
+                        ),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                    ],
                   ),
-                  Text(
-                    AppFormatters.currency(
-                      stmt.totalCashBase,
-                      currencyCode: curr,
-                      discreet: discreet,
-                    ),
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                  ),
-                ],
+                ),
               ),
             ),
           ],

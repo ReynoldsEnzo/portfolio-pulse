@@ -72,6 +72,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
           benchReturns = PortfolioAnalyticsEngine.computeBenchmarkCumulativeReturns(
             dates: dates,
             security: sec,
+            client: client,
           );
         }
       }
@@ -100,11 +101,15 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
             onPickCustomDate: () async {
               final now = DateTime.now();
               final initial = pState.customStartDate ?? perf.startDate;
+              final clampedInitial = initial.isAfter(now) ? now : initial;
+              final defaultFirst = DateTime(1900);
+              final firstDate =
+                  clampedInitial.isBefore(defaultFirst) ? clampedInitial : defaultFirst;
               final picked = await showDatePicker(
                 context: context,
                 helpText: l10n.perfCustomStartDateHelp,
-                initialDate: initial.isAfter(now) ? now : initial,
-                firstDate: DateTime(1990),
+                initialDate: clampedInitial,
+                firstDate: firstDate,
                 lastDate: now,
               );
               if (picked != null && mounted) {

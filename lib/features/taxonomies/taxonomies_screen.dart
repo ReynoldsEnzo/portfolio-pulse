@@ -28,9 +28,9 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final client = ref.watch(portfolioProvider).client;
+    final client = ref.watch(portfolioProvider.select((s) => s.client));
     final stmt = ref.watch(statementOfAssetsProvider);
-    final discreet = ref.watch(appSettingsProvider).discreetMode;
+    final discreet = ref.watch(appSettingsProvider.select((s) => s.discreetMode));
 
     if (client == null || stmt == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -43,9 +43,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
     if (_selectedIdx >= taxonomies.length) _selectedIdx = 0;
     final activeTax = taxonomies.isNotEmpty ? taxonomies[_selectedIdx] : null;
-    final report = activeTax != null
-        ? PortfolioAnalyticsEngine.computeTaxonomyReport(client, activeTax, statement: stmt)
-        : null;
+    final report = activeTax != null ? ref.watch(taxonomyReportProvider(activeTax.id)) : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -58,7 +56,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
           ),
         ],
       ),
-      body: activeTax == null || report == null
+      body: activeTax == null
           ? Center(
               child: FilledButton.icon(
                 onPressed: () => _showCreateTaxonomyDialog(context, ref),
@@ -66,189 +64,222 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                 label: Text(l10n.taxoCreateTaxonomyButton),
               ),
             )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
-              children: [
-                // Taxonomy switcher chips
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (int i = 0; i < taxonomies.length; i++)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(taxonomies[i].name),
-                            selected: i == _selectedIdx,
-                            onSelected: (_) => setState(() => _selectedIdx = i),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
+          : report == null
+              ? const Center(child: CircularProgressIndicator())
+              : CustomScrollView(
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Taxonomy switcher chips
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (int i = 0; i < taxonomies.length; i++)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: ChoiceChip(
+                                        label: Text(taxonomies[i].name),
+                                        selected: i == _selectedIdx,
+                                        onSelected: (_) => setState(() => _selectedIdx = i),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
 
-                // Donut Chart Card
-                FintechCard(
-                  child: Column(
-                    children: [
-                      SizedBox(
-                        height: 200,
-                        child: PieChart(
-                          PieChartData(
-                            sectionsSpace: 3,
-                            centerSpaceRadius: 48,
-                            sections: [
-                              for (int i = 0; i < report.root.children.length; i++)
-                                PieChartSectionData(
-                                  value: report.root.children[i].actualValueBase,
-                                  color: _parseColor(
-                                    report.root.children[i].classification.colorHex,
-                                    i,
+                            // Donut Chart Card
+                            FintechCard(
+                              child: Column(
+                                children: [
+                                  SizedBox(
+                                    height: 200,
+                                    child: PieChart(
+                                      PieChartData(
+                                        sectionsSpace: 3,
+                                        centerSpaceRadius: 48,
+                                        sections: [
+                                          for (int i = 0; i < report.root.children.length; i++)
+                                            PieChartSectionData(
+                                              value: report.root.children[i].actualValueBase,
+                                              color: _parseColor(
+                                                report.root.children[i].classification.colorHex,
+                                                i,
+                                              ),
+                                              radius: 30,
+                                              title:
+                                                  '${(report.root.children[i].actualWeightRatio * 100).toStringAsFixed(0)}%',
+                                              titleStyle: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                                  radius: 30,
-                                  title:
-                                      '${(report.root.children[i].actualWeightRatio * 100).toStringAsFixed(0)}%',
-                                  titleStyle: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 11,
-                                  ),
+                                  if (report.unassignedBase > 1.0) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      l10n.taxoUnassigned(
+                                        AppFormatters.currency(
+                                          report.unassignedBase,
+                                          currencyCode: curr,
+                                          discreet: discreet,
+                                        ),
+                                      ),
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(height: 16),
+
+                            // Buy-Only Cash-Flow Rebalancing Calculator (Ideal for PEA / DCA)
+                            // Rebuilds strictly inside itself via ValueListenableBuilder so
+                            // keystrokes never trigger full-screen rebuilds or taxonomy recomputation.
+                            _BuyOnlyRebalanceCard(
+                              client: client,
+                              report: report,
+                              cashCtrl: _cashCtrl,
+                              baseCurrency: curr,
+                              discreet: discreet,
+                            ),
+
+                            const SizedBox(height: 16),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(l10n.taxoRebalanceSectionTitle, style: theme.textTheme.titleLarge),
+                                TextButton.icon(
+                                  onPressed: () => _showAddCategoryDialog(context, ref, activeTax),
+                                  icon: const Icon(Icons.add_rounded, size: 18),
+                                  label: Text(l10n.taxoAddCategoryButton),
                                 ),
-                            ],
-                          ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                          ],
                         ),
                       ),
-                      if (report.unassignedBase > 1.0) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          l10n.taxoUnassigned(
-                            AppFormatters.currency(report.unassignedBase, currencyCode: curr, discreet: discreet),
-                          ),
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
+                      sliver: SliverList.builder(
+                        itemCount: report.root.children.length,
+                        itemBuilder: (context, idx) {
+                          final node = report.root.children[idx];
+                          final color = _parseColor(node.classification.colorHex, idx);
+                          final delta = node.rebalanceDeltaBase;
+                          final isBuy = delta >= 0;
 
-                const SizedBox(height: 16),
-
-                // Buy-Only Cash-Flow Rebalancing Calculator (Ideal for PEA / DCA)
-                _BuyOnlyRebalanceCard(
-                  client: client,
-                  report: report,
-                  cashCtrl: _cashCtrl,
-                  baseCurrency: curr,
-                  discreet: discreet,
-                  onCashChanged: () => setState(() {}),
-                ),
-
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(l10n.taxoRebalanceSectionTitle, style: theme.textTheme.titleLarge),
-                    TextButton.icon(
-                      onPressed: () => _showAddCategoryDialog(context, ref, activeTax),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: Text(l10n.taxoAddCategoryButton),
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: FintechCard(
+                              padding: const EdgeInsets.all(14),
+                              onTap: () => _showEditCategorySheet(context, ref, node.classification),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 12,
+                                        height: 12,
+                                        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          node.classification.name,
+                                          style: theme.textTheme.titleMedium,
+                                        ),
+                                      ),
+                                      Text(
+                                        AppFormatters.currency(
+                                          node.actualValueBase,
+                                          currencyCode: curr,
+                                          discreet: discreet,
+                                        ),
+                                        style: const TextStyle(fontWeight: FontWeight.w800),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        l10n.taxoActualWeight(
+                                          (node.actualWeightRatio * 100).toStringAsFixed(1),
+                                        ),
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                      Text(
+                                        l10n.taxoTargetWeight(
+                                          (node.targetWeightRatio * 100).toStringAsFixed(1),
+                                        ),
+                                        style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: isBuy ? AppColors.gainSoft : AppColors.lossSoft,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          isBuy
+                                              ? l10n.taxoActionBuyAmount(
+                                                  AppFormatters.currency(
+                                                    delta.abs(),
+                                                    currencyCode: curr,
+                                                    discreet: discreet,
+                                                  ),
+                                                )
+                                              : l10n.taxoActionSellAmount(
+                                                  AppFormatters.currency(
+                                                    delta.abs(),
+                                                    currencyCode: curr,
+                                                    discreet: discreet,
+                                                  ),
+                                                ),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: isBuy ? AppColors.gain : AppColors.loss,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: LinearProgressIndicator(
+                                      value: node.actualWeightRatio.clamp(0.0, 1.0),
+                                      minHeight: 7,
+                                      color: color,
+                                      backgroundColor:
+                                          theme.colorScheme.outline.withValues(alpha: 0.25),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-
-                ...report.root.children.asMap().entries.map((entry) {
-                  final idx = entry.key;
-                  final node = entry.value;
-                  final color = _parseColor(node.classification.colorHex, idx);
-                  final delta = node.rebalanceDeltaBase;
-                  final isBuy = delta >= 0;
-
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: FintechCard(
-                      padding: const EdgeInsets.all(14),
-                      onTap: () => _showEditCategorySheet(context, ref, node.classification),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  node.classification.name,
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                              ),
-                              Text(
-                                AppFormatters.currency(
-                                  node.actualValueBase,
-                                  currencyCode: curr,
-                                  discreet: discreet,
-                                ),
-                                style: const TextStyle(fontWeight: FontWeight.w800),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                l10n.taxoActualWeight((node.actualWeightRatio * 100).toStringAsFixed(1)),
-                                style: theme.textTheme.bodySmall,
-                              ),
-                              Text(
-                                l10n.taxoTargetWeight((node.targetWeightRatio * 100).toStringAsFixed(1)),
-                                style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: isBuy ? AppColors.gainSoft : AppColors.lossSoft,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  isBuy
-                                      ? l10n.taxoActionBuyAmount(
-                                          AppFormatters.currency(delta.abs(), currencyCode: curr, discreet: discreet),
-                                        )
-                                      : l10n.taxoActionSellAmount(
-                                          AppFormatters.currency(delta.abs(), currencyCode: curr, discreet: discreet),
-                                        ),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: isBuy ? AppColors.gain : AppColors.loss,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: LinearProgressIndicator(
-                              value: node.actualWeightRatio.clamp(0.0, 1.0),
-                              minHeight: 7,
-                              color: color,
-                              backgroundColor: theme.colorScheme.outline.withValues(alpha: 0.25),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-              ],
-            ),
     );
   }
 
@@ -268,7 +299,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
       builder: (_) => const _CreateTaxonomyDialog(),
     );
     if (name == null || name.isEmpty || !context.mounted) return;
-    await ref.read(portfolioProvider.notifier).saveTaxonomy(
+    await ref.read(portfolioCrudProvider).saveTaxonomy(
           Taxonomy(
             name: name,
             dimensions: [name],
@@ -290,7 +321,7 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
         rank: tax.root.children.length,
       ),
     );
-    await ref.read(portfolioProvider.notifier).saveTaxonomy(tax);
+    await ref.read(portfolioCrudProvider).saveTaxonomy(tax);
   }
 
   Future<void> _showEditCategorySheet(
@@ -354,6 +385,7 @@ class _AddCategoryDialog extends StatefulWidget {
 class _AddCategoryDialogState extends State<_AddCategoryDialog> {
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _targetCtrl = TextEditingController(text: '20');
+  String? _targetError;
 
   @override
   void dispose() {
@@ -378,17 +410,31 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
           TextField(
             controller: _targetCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: l10n.taxoTargetWeightLabel),
+            decoration: InputDecoration(
+              labelText: l10n.taxoTargetWeightLabel,
+              errorText: _targetError,
+            ),
+            onChanged: (_) {
+              if (_targetError != null) setState(() => _targetError = null);
+            },
           ),
         ],
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
         FilledButton(
-          onPressed: () => Navigator.pop(context, (
-            name: _nameCtrl.text.trim(),
-            targetPct: double.tryParse(_targetCtrl.text.replaceAll(',', '.')) ?? 0.0,
-          )),
+          onPressed: () {
+            final rawTarget = _targetCtrl.text.trim();
+            final targetPct = rawTarget.isEmpty ? 0.0 : AppFormatters.parseNumber(rawTarget);
+            if (targetPct == null || targetPct < 0 || targetPct > 100) {
+              setState(() => _targetError = l10n.txInvalidAmountError);
+              return;
+            }
+            Navigator.pop(context, (
+              name: _nameCtrl.text.trim(),
+              targetPct: targetPct,
+            ));
+          },
           child: Text(l10n.commonAdd),
         ),
       ],
@@ -408,6 +454,7 @@ class _EditCategorySheet extends ConsumerStatefulWidget {
 
 class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
   late final TextEditingController _targetCtrl;
+  String? _targetError;
 
   @override
   void initState() {
@@ -428,76 +475,109 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
     final l10n = context.l10n;
     final cls = widget.cls;
     final client = widget.client;
+    final assignedSecurityUuids = <String>{
+      for (final a in cls.assignments)
+        if (a.vehicleType == InvestmentVehicleType.security) a.vehicleUuid,
+    };
+    final assignedAccountUuids = <String>{
+      for (final a in cls.assignments)
+        if (a.vehicleType == InvestmentVehicleType.account) a.vehicleUuid,
+    };
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.7,
       builder: (_, scrollCtrl) => Padding(
         padding: const EdgeInsets.all(16),
-        child: ListView(
+        child: CustomScrollView(
           controller: scrollCtrl,
-          children: [
-            Text(cls.name, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _targetCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(labelText: l10n.taxoTargetAllocationLabel),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(cls.name, style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _targetCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(
+                            labelText: l10n.taxoTargetAllocationLabel,
+                            errorText: _targetError,
+                          ),
+                          onChanged: (_) {
+                            if (_targetError != null) setState(() => _targetError = null);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        onPressed: () async {
+                          final pct = AppFormatters.parseNumber(_targetCtrl.text);
+                          if (pct == null || pct < 0 || pct > 100) {
+                            setState(() => _targetError = l10n.txInvalidAmountError);
+                            return;
+                          }
+                          await ref
+                              .read(portfolioCrudProvider)
+                              .updateClassificationTargetWeight(cls, (pct * 100).round());
+                          if (context.mounted) Navigator.pop(context);
+                        },
+                        child: Text(l10n.taxoApplyPercentButton),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                FilledButton(
-                  onPressed: () async {
-                    final pct = double.tryParse(_targetCtrl.text.replaceAll(',', '.')) ?? 0.0;
-                    await ref
-                        .read(portfolioProvider.notifier)
-                        .updateClassificationTargetWeight(cls, (pct * 100).round());
-                    if (context.mounted) Navigator.pop(context);
-                  },
-                  child: Text(l10n.taxoApplyPercentButton),
-                ),
-              ],
+                  const SizedBox(height: 18),
+                  Text(l10n.taxoAssignedSecurities, style: Theme.of(context).textTheme.titleMedium),
+                ],
+              ),
             ),
-            const SizedBox(height: 18),
-            Text(l10n.taxoAssignedSecurities, style: Theme.of(context).textTheme.titleMedium),
-            ...client.securities.map((s) {
-              final assigned = cls.assignments.any(
-                (a) => a.vehicleType == InvestmentVehicleType.security && a.vehicleUuid == s.uuid,
-              );
-              return CheckboxListTile(
-                value: assigned,
-                title: Text(s.name),
-                onChanged: (_) async {
-                  await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
-                        cls,
-                        InvestmentVehicleType.security,
-                        s.uuid,
-                      );
-                  if (mounted) setState(() {});
-                },
-              );
-            }),
-            const SizedBox(height: 10),
-            Text(l10n.taxoAssignedAccounts, style: Theme.of(context).textTheme.titleMedium),
-            ...client.accounts.map((a) {
-              final assigned = cls.assignments.any(
-                (x) => x.vehicleType == InvestmentVehicleType.account && x.vehicleUuid == a.uuid,
-              );
-              return CheckboxListTile(
-                value: assigned,
-                title: Text(a.name),
-                onChanged: (_) async {
-                  await ref.read(portfolioProvider.notifier).toggleVehicleAssignment(
-                        cls,
-                        InvestmentVehicleType.account,
-                        a.uuid,
-                      );
-                  if (mounted) setState(() {});
-                },
-              );
-            }),
+            SliverList.builder(
+              itemCount: client.securities.length,
+              itemBuilder: (_, idx) {
+                final s = client.securities[idx];
+                final assigned = assignedSecurityUuids.contains(s.uuid);
+                return CheckboxListTile(
+                  value: assigned,
+                  title: Text(s.name),
+                  onChanged: (_) async {
+                    await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
+                          cls,
+                          InvestmentVehicleType.security,
+                          s.uuid,
+                        );
+                    if (mounted) setState(() {});
+                  },
+                );
+              },
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(l10n.taxoAssignedAccounts, style: Theme.of(context).textTheme.titleMedium),
+              ),
+            ),
+            SliverList.builder(
+              itemCount: client.accounts.length,
+              itemBuilder: (_, idx) {
+                final a = client.accounts[idx];
+                final assigned = assignedAccountUuids.contains(a.uuid);
+                return CheckboxListTile(
+                  value: assigned,
+                  title: Text(a.name),
+                  onChanged: (_) async {
+                    await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
+                          cls,
+                          InvestmentVehicleType.account,
+                          a.uuid,
+                        );
+                    if (mounted) setState(() {});
+                  },
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -511,7 +591,6 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
   final TextEditingController cashCtrl;
   final String baseCurrency;
   final bool discreet;
-  final VoidCallback onCashChanged;
 
   const _BuyOnlyRebalanceCard({
     required this.client,
@@ -519,127 +598,136 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
     required this.cashCtrl,
     required this.baseCurrency,
     required this.discreet,
-    required this.onCashChanged,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    final cash = double.tryParse(cashCtrl.text.replaceAll(',', '.').replaceAll(' ', '')) ?? 0.0;
-    final plan = PortfolioAnalyticsEngine.computeCashFlowRebalance(report, cash);
 
-    return FintechCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: cashCtrl,
+      builder: (context, value, _) {
+        final rawCash = value.text.trim();
+        final parsedCash = rawCash.isEmpty ? 0.0 : AppFormatters.parseNumber(rawCash);
+        final cashError = rawCash.isNotEmpty && (parsedCash == null || parsedCash < 0)
+            ? l10n.txInvalidAmountError
+            : null;
+        final cash = (parsedCash != null && parsedCash > 0) ? parsedCash : 0.0;
+        final plan = PortfolioAnalyticsEngine.computeCashFlowRebalance(report, cash);
+
+        return FintechCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.savings_rounded, color: AppColors.gain, size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  l10n.taxoBuyOnlyTitle,
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              Row(
+                children: [
+                  const Icon(Icons.savings_rounded, color: AppColors.gain, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.taxoBuyOnlyTitle,
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                l10n.taxoBuyOnlyDescription,
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: cashCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: l10n.taxoAmountToInvestLabel(baseCurrency),
+                  errorText: cashError,
+                  isDense: true,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            l10n.taxoBuyOnlyDescription,
-            style: theme.textTheme.bodySmall,
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: cashCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: l10n.taxoAmountToInvestLabel(baseCurrency),
-              isDense: true,
-            ),
-            onChanged: (_) => onCashChanged(),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            children: [
-              for (final preset in const [100, 250, 500, 1000])
-                ActionChip(
-                  label: Text('$preset $baseCurrency', style: const TextStyle(fontSize: 11.5)),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    cashCtrl.text = '$preset';
-                    onCashChanged();
-                  },
-                ),
-            ],
-          ),
-          if (plan.items.isNotEmpty && cash > 0) ...[
-            const SizedBox(height: 12),
-            const Divider(),
-            for (final item in plan.items) ...[
-              Builder(builder: (_) {
-                final secNames = item.classification.assignments
-                    .where((a) => a.vehicleType == InvestmentVehicleType.security)
-                    .map((a) => client.findSecurityByUuid(a.vehicleUuid)?.tickerSymbol ??
-                        client.findSecurityByUuid(a.vehicleUuid)?.name)
-                    .whereType<String>()
-                    .take(3)
-                    .join(', ');
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.classification.name,
-                              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final preset in const [100, 250, 500, 1000])
+                    ActionChip(
+                      label: Text('$preset $baseCurrency', style: const TextStyle(fontSize: 11.5)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        cashCtrl.text = '$preset';
+                      },
+                    ),
+                ],
+              ),
+              if (plan.items.isNotEmpty && cash > 0) ...[
+                const SizedBox(height: 12),
+                const Divider(),
+                for (final item in plan.items) ...[
+                  Builder(builder: (_) {
+                    final secNames = item.classification.assignments
+                        .where((a) => a.vehicleType == InvestmentVehicleType.security)
+                        .map((a) => client.findSecurityByUuid(a.vehicleUuid)?.tickerSymbol ??
+                            client.findSecurityByUuid(a.vehicleUuid)?.name)
+                        .whereType<String>()
+                        .take(3)
+                        .join(', ');
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.classification.name,
+                                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                Text(
+                                  '${l10n.taxoWeightTransition(
+                                    (item.currentWeightRatio * 100).toStringAsFixed(1),
+                                    (item.postWeightRatio * 100).toStringAsFixed(1),
+                                    (item.targetWeightRatio * 100).toStringAsFixed(0),
+                                  )}${secNames.isNotEmpty ? '\n$secNames' : ''}',
+                                  style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                                ),
+                              ],
                             ),
-                            Text(
-                              '${l10n.taxoWeightTransition(
-                                (item.currentWeightRatio * 100).toStringAsFixed(1),
-                                (item.postWeightRatio * 100).toStringAsFixed(1),
-                                (item.targetWeightRatio * 100).toStringAsFixed(0),
-                              )}${secNames.isNotEmpty ? '\n$secNames' : ''}',
-                              style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: item.buyAmountBase > 0.5
-                              ? AppColors.gainSoft
-                              : theme.colorScheme.surface,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          item.buyAmountBase > 0.5
-                              ? '+${AppFormatters.currency(item.buyAmountBase, currencyCode: baseCurrency, discreet: discreet)}'
-                              : '0 $baseCurrency',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12.5,
-                            color: item.buyAmountBase > 0.5
-                                ? AppColors.gain
-                                : theme.textTheme.bodySmall?.color,
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: item.buyAmountBase > 0.5
+                                  ? AppColors.gainSoft
+                                  : theme.colorScheme.surface,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              item.buyAmountBase > 0.5
+                                  ? '+${AppFormatters.currency(item.buyAmountBase, currencyCode: baseCurrency, discreet: discreet)}'
+                                  : '0 $baseCurrency',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                                color: item.buyAmountBase > 0.5
+                                    ? AppColors.gain
+                                    : theme.textTheme.bodySmall?.color,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                );
-              }),
+                    );
+                  }),
+                ],
+              ],
             ],
-          ],
-        ],
-      ),
+          ),
+        );
+      },
     );
   }
 }

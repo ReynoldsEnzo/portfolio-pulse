@@ -2,10 +2,17 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:portfolio_pulse_drive_sync/portfolio_pulse_drive_sync.dart';
 import '../../core/l10n/l10n_ext.dart';
+import '../../core/security/native_bridge.dart';
 import '../storage/portfolio_storage.dart';
 
 export 'package:portfolio_pulse_drive_sync/portfolio_pulse_drive_sync.dart'
-    show DriveAccount, DriveApiSession, DriveFileSummary, GoogleDriveTransport, kGoogleDriveSupportedBuild;
+    show
+        DriveAccount,
+        DriveApiSession,
+        DriveFileSummary,
+        DrivePreconditionFailedException,
+        GoogleDriveTransport,
+        kGoogleDriveSupportedBuild;
 
 enum SyncStatus {
   upToDate,
@@ -41,12 +48,22 @@ class GoogleDriveSyncService {
 
   final GoogleDriveTransport _transport;
 
-  GoogleDriveSyncService({GoogleDriveTransport? transport})
-      : _transport = transport ?? GoogleDriveTransport();
+  GoogleDriveSyncService({
+    GoogleDriveTransport? transport,
+    PlatformBridge? platformBridge,
+  }) : _transport = transport ??
+            GoogleDriveTransport(
+              iosConfigurationChecker:
+                  (platformBridge ?? NativeBridge.bridge).isIosGoogleSignInConfigured,
+            );
 
   DriveAccount? get currentUser => _transport.currentUser;
   bool get isSignedIn => _transport.isSignedIn;
   bool get isPlatformSupported => _transport.isPlatformSupported;
+
+  /// Verifies that platform OAuth config (including iOS `GIDClientID` &
+  /// `CFBundleURLTypes`) is ready before attempting Google Sign-In.
+  Future<bool> isConfigurationReady() => _transport.isConfigurationReady();
 
   Future<DriveAccount?> signIn({bool silent = false}) => _transport.signIn(silent: silent);
 
@@ -75,22 +92,30 @@ class GoogleDriveSyncService {
     }
   }
 
-  /// Smart bidirectional sync with MD5/modifiedTime conflict detection.
+  /// Smart bidirectional sync with MD5/modifiedTime conflict detection and HTTP If-Match.
   Future<SyncResult> syncEntry(
     PortfolioFileEntry entry, {
     required String localMd5,
+    Uint8List? localBytes,
     bool forceOverwriteRemote = false,
   }) async {
+    final l10n = currentAppL10n;
     if (!isPlatformSupported) {
       return SyncResult(
         status: SyncStatus.notConnected,
         message: kGoogleDriveSupportedBuild
-            ? 'Google Sign-In natif est disponible sur Android & iOS (utilisez l\'import/export local sur Linux).'
-            : 'Google Drive sync is disabled in FOSS builds.',
+            ? l10n.setDrivePlatformOnlySnack
+            : l10n.dataDriveDisabledInFoss,
       );
     }
 
-    final l10n = currentAppL10n;
+    if (!await isConfigurationReady()) {
+      return SyncResult(
+        status: SyncStatus.notConnected,
+        message: l10n.dataDriveIosNotConfigured,
+      );
+    }
+
     final session = await _transport.openSession();
     if (session == null) {
       return SyncResult(
@@ -99,7 +124,7 @@ class GoogleDriveSyncService {
       );
     }
     try {
-      final localBytes = await File(entry.localPath).readAsBytes();
+      final bytesToSync = localBytes ?? await File(entry.localPath).readAsBytes();
 
       // Case 1: New file never uploaded to Drive -> upload & link (avoid double .portfolio.portfolio)
       if (entry.driveFileId == null) {
@@ -107,7 +132,7 @@ class GoogleDriveSyncService {
                 entry.name.toLowerCase().endsWith('.xml')
             ? entry.name
             : '${entry.name}.portfolio';
-        final created = await session.uploadNewFile(targetName, localBytes);
+        final created = await session.uploadNewFile(targetName, bytesToSync);
         return SyncResult(
           status: SyncStatus.uploaded,
           message: l10n.dataDriveUploadedFile(created.name),
@@ -178,26 +203,47 @@ class GoogleDriveSyncService {
         );
       }
 
-      if (remoteChanged && !localChanged) {
-        final (summary, bytes) = await session.downloadFile(
+      try {
+        if (remoteChanged && !localChanged) {
+          final (summary, bytes) = await session.downloadFile(
+            entry.driveFileId!,
+            maxBytes: maxDownloadBytes,
+          );
+          return SyncResult(
+            status: SyncStatus.downloaded,
+            message: l10n.dataDriveDownloadedNewer,
+            remoteInfo: summary,
+            downloadedBytes: bytes,
+          );
+        }
+
+        // Upload local version to existing Drive file with conditional precondition
+        final updated = await session.updateExistingFile(
           entry.driveFileId!,
-          maxBytes: maxDownloadBytes,
+          bytesToSync,
+          ifMatchEtag: forceOverwriteRemote ? null : remoteSummary.etag,
+          expectedMd5: forceOverwriteRemote ? null : remoteSummary.md5Checksum,
+          expectedVersion: forceOverwriteRemote ? null : remoteSummary.version,
         );
         return SyncResult(
-          status: SyncStatus.downloaded,
-          message: l10n.dataDriveDownloadedNewer,
-          remoteInfo: summary,
-          downloadedBytes: bytes,
+          status: SyncStatus.uploaded,
+          message: l10n.dataDriveChangesSaved,
+          remoteInfo: updated,
+        );
+      } on DrivePreconditionFailedException {
+        DriveFileSummary? latestRemote = remoteSummary;
+        try {
+          latestRemote = await session.getFileMetadata(
+            entry.driveFileId!,
+            fallbackName: entry.name,
+          );
+        } catch (_) {}
+        return SyncResult(
+          status: SyncStatus.conflict,
+          message: l10n.dataDriveConflictDetected,
+          remoteInfo: latestRemote,
         );
       }
-
-      // Upload local version to existing Drive file
-      final updated = await session.updateExistingFile(entry.driveFileId!, localBytes);
-      return SyncResult(
-        status: SyncStatus.uploaded,
-        message: l10n.dataDriveChangesSaved,
-        remoteInfo: updated,
-      );
     } finally {
       session.close();
     }

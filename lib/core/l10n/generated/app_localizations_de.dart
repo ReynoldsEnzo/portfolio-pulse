@@ -2160,4 +2160,45 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get setPersistQuotesSubtitle =>
       'Standardmäßig aus (nur lokaler Cache), um Sync-Konflikte mit Portfolio Performance Desktop zu vermeiden';
+
+  @override
+  String get setDeletePortfolioTitle => 'Portfolio löschen?';
+
+  @override
+  String setDeletePortfolioBody(String name) {
+    return 'Dadurch werden „$name“, alle lokalen Sicherungen (.bak) und das gespeicherte Verschlüsselungspasswort dauerhaft von diesem Gerät gelöscht.';
+  }
+
+  @override
+  String get accDeleteWatchlistTitle => 'Watchlist löschen?';
+
+  @override
+  String accDeleteWatchlistBody(String name) {
+    return 'Watchlist „$name“ aus diesem Portfolio entfernen?';
+  }
+
+  @override
+  String get alertDeleteTitle => 'Preisalarm löschen?';
+
+  @override
+  String alertDeleteBody(String name) {
+    return 'Den Preisalarm für „$name“ entfernen?';
+  }
+
+  @override
+  String get dataDriveDisabledInFoss =>
+      'Die Google Drive-Synchronisierung ist in FOSS-Builds deaktiviert.';
+
+  @override
+  String get dataDriveIosNotConfigured =>
+      'Google Sign-In ist auf diesem iOS-Gerät nicht konfiguriert (GIDClientID / CFBundleURLTypes fehlt).';
+
+  @override
+  String setAndroidOnlyHint(String subtitle) {
+    return '$subtitle (nur Android)';
+  }
+
+  @override
+  String get alertAndroidOnlyBanner =>
+      'Native Push- und Hintergrund-Benachrichtigungen werden nur unter Android unterstützt. Alarme bleiben auf dieser Plattform in der App sichtbar.';
 }

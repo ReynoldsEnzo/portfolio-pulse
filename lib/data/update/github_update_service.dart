@@ -80,23 +80,60 @@ class GitHubUpdateService {
   static bool _isRedirectStatus(int code) =>
       code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
 
-  /// Sends an HTTPS GET request while manually validating every redirect hop so an
-  /// HTTPS -> HTTP downgrade redirect is strictly blocked before connecting.
+  /// Returns `true` only for official GitHub release/API/CDN hosts.
+  static bool isAllowedUpdateHost(String host) {
+    final h = host.trim().toLowerCase();
+    if (h.isEmpty) return false;
+    return h == 'github.com' ||
+        h.endsWith('.github.com') ||
+        h == 'githubusercontent.com' ||
+        h.endsWith('.githubusercontent.com');
+  }
+
+  /// Validates that [uri] uses HTTPS, has no embedded credentials, and targets an
+  /// allowlisted GitHub domain.
+  static bool isAllowedUpdateUri(Uri uri) {
+    return uri.scheme.toLowerCase() == 'https' &&
+        isAllowedUpdateHost(uri.host) &&
+        uri.userInfo.isEmpty;
+  }
+
+  static void _validateUpdateUri(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https') {
+      throw const FormatException(
+        'Sécurité : redirection vers une URL non HTTPS refusée.',
+      );
+    }
+    if (uri.userInfo.isNotEmpty || !isAllowedUpdateHost(uri.host)) {
+      throw FormatException(
+        'Sécurité : domaine non autorisé pour la mise à jour (${uri.host}).',
+      );
+    }
+  }
+
+  static bool _isSameOrigin(Uri a, Uri b) =>
+      a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
+      a.host.toLowerCase() == b.host.toLowerCase() &&
+      a.port == b.port;
+
+  /// Sends an HTTPS GET request while manually validating every redirect hop:
+  /// - Blocks HTTPS -> HTTP downgrades
+  /// - Enforces an allowlist of official GitHub domains on initial & redirected hops
+  /// - Strips caller-supplied headers whenever a redirect crosses origin
   Future<http.StreamedResponse> _sendHttpsGetFollowingRedirects(
     Uri initialUri, {
     Map<String, String>? headers,
     Duration requestTimeout = const Duration(seconds: 30),
   }) async {
     Uri currentUri = initialUri;
+    Map<String, String>? activeHeaders =
+        (headers != null && headers.isNotEmpty) ? Map<String, String>.of(headers) : null;
+
     for (int hop = 0; hop <= maxRedirects; hop++) {
-      if (currentUri.scheme.toLowerCase() != 'https') {
-        throw const FormatException(
-          'Sécurité : redirection vers une URL non HTTPS refusée.',
-        );
-      }
+      _validateUpdateUri(currentUri);
       final req = http.Request('GET', currentUri)..followRedirects = false;
-      if (headers != null && headers.isNotEmpty) {
-        req.headers.addAll(headers);
+      if (activeHeaders != null && activeHeaders.isNotEmpty) {
+        req.headers.addAll(activeHeaders);
       }
       final streamed = await _http.send(req).timeout(requestTimeout);
       if (!_isRedirectStatus(streamed.statusCode)) {
@@ -119,10 +156,9 @@ class GitHubUpdateService {
         );
       }
       final nextUri = currentUri.resolve(location);
-      if (nextUri.scheme.toLowerCase() != 'https') {
-        throw const FormatException(
-          'Sécurité : redirection vers une URL non HTTPS refusée.',
-        );
+      _validateUpdateUri(nextUri);
+      if (!_isSameOrigin(currentUri, nextUri)) {
+        activeHeaders = null;
       }
       currentUri = nextUri;
     }
@@ -167,23 +203,60 @@ class GitHubUpdateService {
     return currentVersion;
   }
 
-  /// Compares two semantic version strings (e.g., "v1.4.0" vs "1.3.0").
+  static final RegExp _digitsOnlyRe = RegExp(r'^[0-9]+$');
+
+  /// Compares two SemVer 2.0.0 version strings (e.g., `"v1.11.0"` vs `"1.11.0-beta.1"`).
   /// Returns > 0 if [a] > [b], 0 if equal, < 0 if [a] < [b].
+  ///
+  /// Build metadata (`+...`) is ignored. Pre-release identifiers (`-alpha`, `-beta.1`,
+  /// `-rc.2`, etc.) have strictly lower precedence than the corresponding stable release,
+  /// and numeric pre-release identifiers are compared numerically (`beta.2 < beta.10`).
   static int compareVersions(String a, String b) {
-    List<int> parse(String v) {
-      final clean = v.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first.split('-').first;
-      return clean.split('.').map((part) => int.tryParse(part) ?? 0).toList();
+    ({List<int> core, List<String> preRelease}) parse(String v) {
+      final noMeta = v.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+      final dashIdx = noMeta.indexOf('-');
+      final coreStr = dashIdx >= 0 ? noMeta.substring(0, dashIdx) : noMeta;
+      final preStr = dashIdx >= 0 ? noMeta.substring(dashIdx + 1).trim() : '';
+      final core = coreStr.split('.').map((part) => int.tryParse(part) ?? 0).toList();
+      final pre = preStr.isEmpty
+          ? const <String>[]
+          : preStr.split('.').where((part) => part.isNotEmpty).toList();
+      return (core: core, preRelease: pre);
     }
 
     final pa = parse(a);
     final pb = parse(b);
-    final len = pa.length > pb.length ? pa.length : pb.length;
-    for (int i = 0; i < len; i++) {
-      final va = i < pa.length ? pa[i] : 0;
-      final vb = i < pb.length ? pb[i] : 0;
+    final coreLen = pa.core.length > pb.core.length ? pa.core.length : pb.core.length;
+    for (int i = 0; i < coreLen; i++) {
+      final va = i < pa.core.length ? pa.core[i] : 0;
+      final vb = i < pb.core.length ? pb.core[i] : 0;
       if (va != vb) return va.compareTo(vb);
     }
-    return 0;
+
+    final aPre = pa.preRelease;
+    final bPre = pb.preRelease;
+    if (aPre.isEmpty && bPre.isEmpty) return 0;
+    if (aPre.isEmpty) return 1; // Stable > pre-release
+    if (bPre.isEmpty) return -1; // Pre-release < stable
+
+    final minLen = aPre.length < bPre.length ? aPre.length : bPre.length;
+    for (int i = 0; i < minLen; i++) {
+      final idA = aPre[i];
+      final idB = bPre[i];
+      if (idA == idB) continue;
+      final aNum = _digitsOnlyRe.hasMatch(idA);
+      final bNum = _digitsOnlyRe.hasMatch(idB);
+      if (aNum && bNum) {
+        final cmp = BigInt.parse(idA).compareTo(BigInt.parse(idB));
+        if (cmp != 0) return cmp;
+      } else if (aNum != bNum) {
+        // SemVer 2.0.0: numeric identifiers always have lower precedence than non-numeric.
+        return aNum ? -1 : 1;
+      } else {
+        return idA.compareTo(idB);
+      }
+    }
+    return aPre.length.compareTo(bPre.length);
   }
 
   /// Parses `SHA256SUMS.txt` content (`<hex>  <filename>`) into a map filename -> lowercase sha256.
@@ -200,25 +273,111 @@ class GitHubUpdateService {
     return map;
   }
 
-  /// Selects the best APK asset matching [deviceAbi] (with fallback to universal APK).
+  static const List<String> _knownSimpleAbiTokens = [
+    'armeabi',
+    'arm-v7a',
+    'arm_v7a',
+    'armv7a',
+    'arm64',
+    'armv7',
+    'armv8',
+    'aarch64',
+    'x86',
+    'x64',
+    'amd64',
+    'i386',
+    'i686',
+    'mips64',
+    'mips',
+    'riscv64',
+  ];
+
+  // Compound ABI tokens that contain an internal `-` or `_` separator.
+  // Matched first on `[^a-z0-9]` boundaries and masked out before matching
+  // shorter tokens so `_` acts as a normal filename boundary (e.g.,
+  // `app_arm64-v8a.apk`, `app_universal.apk`) while `x86` never matches inside
+  // `x86_64` / `x86-64` and `armeabi` never matches inside `armeabi-v7a`.
+  static final RegExp _compoundAbiTokenPattern = RegExp(
+    r'(?<![a-z0-9])(arm64[-_]v8a|armeabi[-_]v7a|x86[-_]64)(?![a-z0-9])',
+  );
+
+  static final RegExp _knownSimpleAbiTokenPattern = RegExp(
+    '(?<![a-z0-9])(?:${_knownSimpleAbiTokens.map(RegExp.escape).join('|')})(?![a-z0-9])',
+  );
+
+  static String? _canonicalCompoundAbi(String lowerToken) {
+    switch (lowerToken) {
+      case 'arm64-v8a':
+      case 'arm64_v8a':
+        return 'arm64-v8a';
+      case 'armeabi-v7a':
+      case 'armeabi_v7a':
+        return 'armeabi-v7a';
+      case 'x86_64':
+      case 'x86-64':
+        return 'x86_64';
+      default:
+        return null;
+    }
+  }
+
+  static bool _matchesAssetToken(String lowerName, String lowerToken) {
+    if (lowerToken.isEmpty) return false;
+    final canonicalCompound = _canonicalCompoundAbi(lowerToken);
+    if (canonicalCompound != null) {
+      for (final match in _compoundAbiTokenPattern.allMatches(lowerName)) {
+        if (_canonicalCompoundAbi(match.group(1)!) == canonicalCompound) {
+          return true;
+        }
+      }
+      return false;
+    }
+    final maskedName = lowerName.replaceAll(_compoundAbiTokenPattern, ' ');
+    final pattern = RegExp('(?<![a-z0-9])${RegExp.escape(lowerToken)}(?![a-z0-9])');
+    return pattern.hasMatch(maskedName);
+  }
+
+  static bool _hasAnyKnownAbiToken(String lowerName) {
+    return _compoundAbiTokenPattern.hasMatch(lowerName) ||
+        _knownSimpleAbiTokenPattern.hasMatch(lowerName);
+  }
+
+  /// Selects the best APK asset matching [deviceAbi] on exact token boundaries
+  /// (so `x86` never matches `x86_64`), filtered to match the build flavor
+  /// ([foss] vs. standard) so standard builds never accidentally downgrade to
+  /// a FOSS APK (or vice versa). Falls back only to a `universal` APK or a
+  /// single untagged APK with no architecture qualifier. Returns `null` when
+  /// no compatible APK exists instead of picking an incompatible ABI.
   static Map<String, dynamic>? selectBestApkAsset(
     List<Map<String, dynamic>> assets,
-    String deviceAbi,
-  ) {
-    final apks = assets
-        .where((a) => (a['name'] as String? ?? '').toLowerCase().endsWith('.apk'))
-        .toList();
+    String deviceAbi, {
+    bool foss = false,
+  }) {
+    final apks = assets.where((a) {
+      final name = (a['name'] as String? ?? '').toLowerCase();
+      if (!name.endsWith('.apk')) return false;
+      return _matchesAssetToken(name, 'foss') == foss;
+    }).toList();
     if (apks.isEmpty) return null;
 
-    for (final a in apks) {
-      final name = (a['name'] as String).toLowerCase();
-      if (name.contains(deviceAbi.toLowerCase())) return a;
+    final targetAbi = deviceAbi.trim().toLowerCase();
+    if (targetAbi.isNotEmpty) {
+      for (final a in apks) {
+        final name = (a['name'] as String).toLowerCase();
+        if (_matchesAssetToken(name, targetAbi)) return a;
+      }
     }
     for (final a in apks) {
       final name = (a['name'] as String).toLowerCase();
-      if (name.contains('universal')) return a;
+      if (_matchesAssetToken(name, 'universal')) return a;
     }
-    return apks.first;
+    if (apks.length == 1) {
+      final onlyName = (apks.first['name'] as String).toLowerCase();
+      if (!_hasAnyKnownAbiToken(onlyName)) {
+        return apks.first;
+      }
+    }
+    return null;
   }
 
   Future<GitHubReleaseInfo> checkForUpdate({String? overrideCurrentVersion}) async {
@@ -250,8 +409,9 @@ class GitHubUpdateService {
         .whereType<Map<String, dynamic>>()
         .toList();
 
+    const isFossBuild = bool.fromEnvironment('FOSS_BUILD', defaultValue: false);
     final abi = await NativeBridge.getDeviceAbi();
-    final apkAsset = selectBestApkAsset(assets, abi);
+    final apkAsset = selectBestApkAsset(assets, abi, foss: isFossBuild);
     final shaAsset = assets
         .where((a) => (a['name'] as String? ?? '').toUpperCase() == 'SHA256SUMS.TXT')
         .firstOrNull;
@@ -285,22 +445,29 @@ class GitHubUpdateService {
     if (apkUrl == null || apkName == null) {
       throw Exception('Aucun fichier APK disponible dans cette release GitHub.');
     }
-    if (!apkUrl.toLowerCase().startsWith('https://')) {
-      throw const FormatException('Sécurité : URL de téléchargement non HTTPS refusée.');
+    final parsedApkUri = Uri.tryParse(apkUrl);
+    if (parsedApkUri == null) {
+      throw const FormatException('Sécurité : URL de téléchargement invalide.');
     }
+    _validateUpdateUri(parsedApkUri);
 
     // 1. MANDATORY (fail-closed) SHA256SUMS.txt fetch & lookup
     final sumsUrl = release.sha256SumsUrl;
-    if (sumsUrl == null || !sumsUrl.toLowerCase().startsWith('https://')) {
+    if (sumsUrl == null) {
       throw Exception(
         'Sécurité : fichier SHA256SUMS.txt manquant dans cette release. Installation refusée.',
       );
     }
+    final parsedSumsUri = Uri.tryParse(sumsUrl);
+    if (parsedSumsUri == null) {
+      throw const FormatException('Sécurité : URL SHA256SUMS.txt invalide.');
+    }
+    _validateUpdateUri(parsedSumsUri);
 
     final l10n = currentAppL10n;
     onProgress(0.02, l10n.dataUpdateFetchingSha);
     final sumStreamed = await _sendHttpsGetFollowingRedirects(
-      Uri.parse(sumsUrl),
+      parsedSumsUri,
       requestTimeout: const Duration(seconds: 15),
     );
     if (sumStreamed.statusCode != 200) {
@@ -323,7 +490,7 @@ class GitHubUpdateService {
     // 2. Stream APK download directly to disk while computing SHA-256 in O(1) RAM
     onProgress(0.05, l10n.dataUpdateDownloadingFile(apkName));
     final streamed = await _sendHttpsGetFollowingRedirects(
-      Uri.parse(apkUrl),
+      parsedApkUri,
       requestTimeout: const Duration(seconds: 30),
     );
     if (streamed.statusCode != 200) {

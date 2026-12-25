@@ -125,7 +125,7 @@ class _AccountsTab extends ConsumerWidget {
     acc.currencyCode = result.currency;
     acc.note = result.note;
     acc.updatedAt = DateTime.now();
-    await ref.read(portfolioProvider.notifier).saveAccount(acc);
+    await ref.read(portfolioCrudProvider).saveAccount(acc);
   }
 }
 
@@ -184,7 +184,7 @@ class _PortfoliosTab extends ConsumerWidget {
     p.referenceAccountUuid = result.refAccUuid;
     p.note = result.note;
     p.updatedAt = DateTime.now();
-    await ref.read(portfolioProvider.notifier).savePortfolio(p);
+    await ref.read(portfolioCrudProvider).savePortfolio(p);
   }
 }
 
@@ -317,7 +317,7 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
 
     setState(() => _executingPlans.add(plan));
     try {
-      await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(plan);
+      await ref.read(portfolioCrudProvider).executeInvestmentPlanNow(plan);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.accPlanExecutedSnack(plan.name))),
@@ -375,7 +375,7 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
       preservedChildrenXml: existing?.preservedChildrenXml.toList(),
       preservedProtobufFields: existing?.preservedProtobufFields.toList(),
     );
-    await ref.read(portfolioProvider.notifier).saveInvestmentPlan(plan, replaceIndex: index);
+    await ref.read(portfolioCrudProvider).saveInvestmentPlan(plan, replaceIndex: index);
   }
 }
 
@@ -395,57 +395,121 @@ class _WatchlistsTab extends ConsumerWidget {
       ),
       body: client.watchlists.isEmpty
           ? Center(child: Text(l10n.accNoWatchlists))
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
-              itemCount: client.watchlists.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, i) {
-                final wl = client.watchlists[i];
-                final secs = wl.securityUuids
-                    .map((id) => client.findSecurityByUuid(id))
-                    .whereType<Security>()
-                    .toList();
-                return FintechCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(wl.name, style: Theme.of(context).textTheme.titleMedium),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                            onPressed: () =>
-                                ref.read(portfolioProvider.notifier).deleteWatchlist(i),
-                          ),
-                        ],
-                      ),
-                      const Divider(),
-                      if (secs.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(l10n.accWatchlistEmpty),
-                        )
-                      else
-                        ...secs.map(
-                          (s) => ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            onTap: () => context.push('/security/${s.uuid}'),
-                            title: Text(s.name),
-                            subtitle: Text(s.tickerSymbol ?? s.isin ?? ''),
-                            trailing: Text(
-                              AppFormatters.currency(s.latestPrice, currencyCode: s.currencyCode),
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ),
-                    ],
+          : CustomScrollView(
+              slivers: [
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                for (int i = 0; i < client.watchlists.length; i++) ...[
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    sliver: _buildWatchlistSliver(context, ref, client.watchlists[i], i),
                   ),
-                );
-              },
+                ],
+                const SliverToBoxAdapter(child: SizedBox(height: 78)),
+              ],
             ),
     );
+  }
+
+  Widget _buildWatchlistSliver(
+    BuildContext context,
+    WidgetRef ref,
+    Watchlist wl,
+    int wlIndex,
+  ) {
+    final l10n = context.l10n;
+    final secs = wl.securityUuids
+        .map((id) => client.findSecurityByUuid(id))
+        .whereType<Security>()
+        .toList();
+    final itemCount = 1 + (secs.isEmpty ? 1 : secs.length);
+    return SliverList.builder(
+      itemCount: itemCount,
+      itemBuilder: (context, idx) {
+        if (idx == 0) {
+          return FintechGroupedCardRow(
+            index: 0,
+            count: itemCount,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(wl.name, style: Theme.of(context).textTheme.titleMedium),
+                  ),
+                  IconButton(
+                    tooltip: l10n.delete,
+                    icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                    onPressed: () => _confirmDeleteWatchlist(context, ref, wl, wlIndex),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        if (secs.isEmpty) {
+          return FintechGroupedCardRow(
+            index: 1,
+            count: itemCount,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(l10n.accWatchlistEmpty),
+              ),
+            ),
+          );
+        }
+        final s = secs[idx - 1];
+        return FintechGroupedCardRow(
+          index: idx,
+          count: itemCount,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            dense: true,
+            onTap: () => context.push('/security/${s.uuid}'),
+            title: Text(s.name),
+            subtitle: Text(s.tickerSymbol ?? s.isin ?? ''),
+            trailing: Text(
+              AppFormatters.currency(s.latestPrice, currencyCode: s.currencyCode),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _confirmDeleteWatchlist(
+    BuildContext context,
+    WidgetRef ref,
+    Watchlist wl,
+    int fallbackIndex,
+  ) async {
+    final l10n = context.l10n;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.accDeleteWatchlistTitle),
+        content: Text(l10n.accDeleteWatchlistBody(wl.name)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.loss),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final liveClient = ref.read(portfolioProvider).client;
+    if (liveClient == null) return;
+    final idx = liveClient.watchlists.indexWhere((w) => identical(w, wl));
+    final targetIdx = idx >= 0 ? idx : fallbackIndex;
+    if (targetIdx >= 0 && targetIdx < liveClient.watchlists.length) {
+      await ref.read(portfolioCrudProvider).deleteWatchlist(targetIdx);
+    }
   }
 
   Future<void> _createWatchlist(BuildContext context, WidgetRef ref) async {
@@ -455,7 +519,7 @@ class _WatchlistsTab extends ConsumerWidget {
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
     await ref
-        .read(portfolioProvider.notifier)
+        .read(portfolioCrudProvider)
         .saveWatchlist(Watchlist(name: result.name, securityUuids: result.securityUuids));
   }
 }
@@ -608,6 +672,8 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
   String? _secUuid;
   String? _portUuid;
   String? _accUuid;
+  String? _amtError;
+  String? _feesError;
 
   @override
   void initState() {
@@ -682,7 +748,13 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
                   child: TextField(
                     controller: _amtCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(labelText: l10n.commonAmount),
+                    decoration: InputDecoration(
+                      labelText: l10n.commonAmount,
+                      errorText: _amtError,
+                    ),
+                    onChanged: (_) {
+                      if (_amtError != null) setState(() => _amtError = null);
+                    },
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -690,7 +762,13 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
                   child: TextField(
                     controller: _feesCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(labelText: l10n.commonFees),
+                    decoration: InputDecoration(
+                      labelText: l10n.commonFees,
+                      errorText: _feesError,
+                    ),
+                    onChanged: (_) {
+                      if (_feesError != null) setState(() => _feesError = null);
+                    },
                   ),
                 ),
               ],
@@ -701,14 +779,30 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
         FilledButton(
-          onPressed: () => Navigator.pop(context, (
-            name: _nameCtrl.text.trim(),
-            secUuid: _secUuid,
-            portUuid: _portUuid,
-            accUuid: _accUuid,
-            amount: double.tryParse(_amtCtrl.text.replaceAll(',', '.')) ?? 0.0,
-            fees: double.tryParse(_feesCtrl.text.replaceAll(',', '.')) ?? 0.0,
-          )),
+          onPressed: () {
+            final parsedAmt = AppFormatters.parseNumber(_amtCtrl.text);
+            final rawFees = _feesCtrl.text.trim();
+            final parsedFees = rawFees.isEmpty ? 0.0 : AppFormatters.parseNumber(rawFees);
+            final amtErr =
+                (parsedAmt == null || parsedAmt <= 0) ? l10n.txInvalidAmountError : null;
+            final feesErr =
+                (parsedFees == null || parsedFees < 0) ? l10n.txInvalidAmountError : null;
+            if (amtErr != null || feesErr != null) {
+              setState(() {
+                _amtError = amtErr;
+                _feesError = feesErr;
+              });
+              return;
+            }
+            Navigator.pop(context, (
+              name: _nameCtrl.text.trim(),
+              secUuid: _secUuid,
+              portUuid: _portUuid,
+              accUuid: _accUuid,
+              amount: parsedAmt!,
+              fees: parsedFees!,
+            ));
+          },
           child: Text(l10n.save),
         ),
       ],
@@ -749,23 +843,23 @@ class _CreateWatchlistDialogState extends State<_CreateWatchlistDialog> {
             const SizedBox(height: 10),
             SizedBox(
               height: 200,
-              child: ListView(
-                children: widget.client.securities
-                    .map(
-                      (s) => CheckboxListTile(
-                        dense: true,
-                        value: _selected.contains(s.uuid),
-                        title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        onChanged: (v) => setState(() {
-                          if (v == true) {
-                            _selected.add(s.uuid);
-                          } else {
-                            _selected.remove(s.uuid);
-                          }
-                        }),
-                      ),
-                    )
-                    .toList(),
+              child: ListView.builder(
+                itemCount: widget.client.securities.length,
+                itemBuilder: (_, idx) {
+                  final s = widget.client.securities[idx];
+                  return CheckboxListTile(
+                    dense: true,
+                    value: _selected.contains(s.uuid),
+                    title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onChanged: (v) => setState(() {
+                      if (v == true) {
+                        _selected.add(s.uuid);
+                      } else {
+                        _selected.remove(s.uuid);
+                      }
+                    }),
+                  );
+                },
               ),
             ),
           ],

@@ -7,12 +7,10 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/logging/app_logger.dart';
-import '../../core/security/native_bridge.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../data/storage/portfolio_storage.dart';
 import '../../data/sync/google_drive_sync_service.dart';
-import '../../data/sync/webdav_sync_service.dart';
 import '../../data/update/github_update_service.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_crypto.dart';
@@ -38,7 +36,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
   String? _driveUserEmail;
   String? _webDavUrl;
   String _installedVersion = GitHubUpdateService.currentVersion;
-  List<File> _snapshots = const [];
+  List<SnapshotFileInfo> _snapshots = const [];
+  String? _snapshotsEntryId;
+  int _snapshotsLoadToken = 0;
   bool _isCheckingUpdate = false;
   bool _isDownloadingUpdate = false;
   double _updateProgress = 0.0;
@@ -51,7 +51,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     final drive = ref.read(driveSyncServiceProvider);
     _driveUserEmail = drive.currentUser?.email;
     _loadWebDavStatus();
-    _loadSnapshots();
+    _loadSnapshots(syncReset: false);
     _loadInstalledVersion();
   }
 
@@ -60,9 +60,31 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
     if (mounted) setState(() => _installedVersion = v);
   }
 
-  Future<void> _loadSnapshots() async {
-    final snaps = await ref.read(portfolioProvider.notifier).listSnapshotsForActive();
-    if (mounted) setState(() => _snapshots = snaps);
+  Future<void> _loadSnapshots({bool syncReset = true}) async {
+    final targetEntryId = ref.read(portfolioProvider).activeEntry?.id;
+    final token = ++_snapshotsLoadToken;
+    if (_snapshotsEntryId != targetEntryId) {
+      if (syncReset && mounted) {
+        setState(() {
+          _snapshotsEntryId = targetEntryId;
+          _snapshots = const [];
+        });
+      } else {
+        _snapshotsEntryId = targetEntryId;
+        _snapshots = const [];
+      }
+    }
+    if (targetEntryId == null) return;
+    final snaps = await ref.read(portfolioFilesProvider).listSnapshotInfosForActive();
+    if (!mounted ||
+        token != _snapshotsLoadToken ||
+        ref.read(portfolioProvider).activeEntry?.id != targetEntryId) {
+      return;
+    }
+    setState(() {
+      _snapshotsEntryId = targetEntryId;
+      _snapshots = snaps;
+    });
   }
 
   Future<void> _loadWebDavStatus() async {
@@ -72,10 +94,21 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(
+      portfolioProvider.select((s) => s.activeEntry?.id),
+      (previous, next) {
+        if (previous != next) {
+          _loadSnapshots();
+        }
+      },
+    );
     final pState = ref.watch(portfolioProvider);
     final settings = ref.watch(appSettingsProvider);
+    final platform = ref.watch(platformBridgeProvider);
     final drive = ref.read(driveSyncServiceProvider);
     final activeEntry = pState.activeEntry;
+    final visibleSnapshots =
+        _snapshotsEntryId == activeEntry?.id ? _snapshots : const <SnapshotFileInfo>[];
     final theme = Theme.of(context);
 
     final l10n = context.l10n;
@@ -295,10 +328,15 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       TextButton(
                         onPressed: () async {
                           final bio = ref.read(biometricLockServiceProvider);
-                          if (bio.isPlatformSupported && await bio.isBiometricAvailable()) {
+                          final currentSettings = ref.read(appSettingsProvider);
+                          if (bio.isPlatformSupported &&
+                              (currentSettings.biometricLockEnabled ||
+                                  await bio.isBiometricAvailable())) {
                             if (!mounted) return;
                             final ok = await bio.authenticate(
                               reason: l10n.setBiometricRemoveEncryptionReason,
+                              biometricOnly: currentSettings.biometricLockEnabled &&
+                                  currentSettings.biometricStrictOnly,
                             );
                             if (!mounted) return;
                             if (!ok) {
@@ -327,7 +365,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                                   ? PortfolioFileFormat.protobuf
                                   : PortfolioFileFormat.zip;
                           try {
-                            await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
+                            await ref.read(portfolioFilesProvider).convertActivePortfolioFormat(
                                   targetFormat: targetFormat,
                                 );
                             if (!mounted) return;
@@ -543,8 +581,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           IconButton(
                             tooltip: l10n.delete,
                             icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                            onPressed: () =>
-                                ref.read(portfolioProvider.notifier).deletePortfolioFile(entry),
+                            onPressed: () => _confirmDeletePortfolio(entry),
                           ),
                         ],
                       ),
@@ -575,7 +612,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          if (Platform.isAndroid) ...[
+          if (platform.supportsSaf) ...[
             SizedBox(
               width: double.infinity,
               child: FilledButton.tonalIcon(
@@ -587,7 +624,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
             const SizedBox(height: 6),
           ],
           TextButton.icon(
-            onPressed: () => ref.read(portfolioProvider.notifier).loadNewDemoPortfolio(),
+            onPressed: () => ref.read(portfolioFilesProvider).loadNewDemoPortfolio(),
             icon: const Icon(Icons.auto_awesome_rounded, size: 18),
             label: Text(l10n.setGenerateDemoPortfolio),
           ),
@@ -598,10 +635,10 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(l10n.setLocalSnapshotsSection(_snapshots.length), style: theme.textTheme.titleLarge),
+              Text(l10n.setLocalSnapshotsSection(visibleSnapshots.length), style: theme.textTheme.titleLarge),
               TextButton.icon(
                 onPressed: () async {
-                  await ref.read(portfolioProvider.notifier).createManualSnapshot();
+                  await ref.read(portfolioFilesProvider).createManualSnapshot();
                   if (!mounted) return;
                   await _loadSnapshots();
                   _snack(l10n.setLocalSnapshotCreatedSnack);
@@ -614,20 +651,19 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
           const SizedBox(height: 6),
           FintechCard(
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: _snapshots.isEmpty
+            child: visibleSnapshots.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.all(14),
                     child: Text(l10n.setSnapshotsEmptyInfo),
                   )
                 : Column(
                     children: [
-                      for (int i = 0; i < _snapshots.length; i++) ...[
+                      for (int i = 0; i < visibleSnapshots.length; i++) ...[
                         if (i > 0) const Divider(indent: 16, endIndent: 16),
                         Builder(builder: (_) {
-                          final snap = _snapshots[i];
-                          final stat = snap.statSync();
-                          final kb = (stat.size / 1024).toStringAsFixed(1);
-                          final mod = stat.modified;
+                          final snap = visibleSnapshots[i];
+                          final kb = (snap.sizeBytes / 1024).toStringAsFixed(1);
+                          final mod = snap.modified;
                           final dateStr =
                               '${mod.day.toString().padLeft(2, '0')}/${mod.month.toString().padLeft(2, '0')}/${mod.year}';
                           final timeStr =
@@ -638,7 +674,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                             title: Text(l10n.setSnapshotItemTitle(label)),
                             subtitle: Text(l10n.setFileSizeKb(kb)),
                             trailing: OutlinedButton(
-                              onPressed: () => _confirmRestoreSnapshot(snap, label),
+                              onPressed: () => _confirmRestoreSnapshot(snap.file, label),
                               child: Text(l10n.commonRestore),
                             ),
                           );
@@ -671,8 +707,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                     title: Text(l10n.setStrictBiometricTitle),
                     subtitle: Text(l10n.setStrictBiometricSubtitle),
                     value: settings.biometricStrictOnly,
-                    onChanged: (v) =>
-                        ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(v),
+                    onChanged: _toggleBiometricStrictOnly,
                   ),
                   const SizedBox(height: 6),
                   Row(
@@ -701,46 +736,78 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.screenshot_monitor_rounded, color: AppColors.secondary),
                   title: Text(l10n.setBlockScreenshotsTitle),
-                  subtitle: Text(l10n.setBlockScreenshotsSubtitle),
-                  value: settings.screenshotProtectionEnabled,
-                  onChanged: (v) =>
-                      ref.read(appSettingsProvider.notifier).setScreenshotProtection(v),
+                  subtitle: Text(
+                    platform.supportsScreenshotProtection
+                        ? l10n.setBlockScreenshotsSubtitle
+                        : l10n.setAndroidOnlyHint(l10n.setBlockScreenshotsSubtitle),
+                  ),
+                  value: platform.supportsScreenshotProtection &&
+                      settings.screenshotProtectionEnabled,
+                  onChanged: platform.supportsScreenshotProtection
+                      ? (v) =>
+                          ref.read(appSettingsProvider.notifier).setScreenshotProtection(v)
+                      : null,
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(l10n.discreetMode),
                   subtitle: Text(l10n.setDiscreetModeSubtitle),
                   value: settings.discreetMode,
-                  onChanged: (_) => ref.read(appSettingsProvider.notifier).toggleDiscreetMode(),
+                  onChanged: (_) async {
+                    await ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
+                    if (!mounted) return;
+                    final c = ref.read(portfolioProvider).client;
+                    if (c != null) {
+                      await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+                    }
+                  },
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(l10n.setDiscreetOnLaunchTitle),
                   subtitle: Text(l10n.setDiscreetOnLaunchSubtitle),
                   value: settings.discreetOnLaunch,
-                  onChanged: (v) =>
-                      ref.read(appSettingsProvider.notifier).setDiscreetOnLaunch(v),
+                  onChanged: (v) async {
+                    await ref.read(appSettingsProvider.notifier).setDiscreetOnLaunch(v);
+                    if (!mounted) return;
+                    final c = ref.read(portfolioProvider).client;
+                    if (c != null) {
+                      await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+                    }
+                  },
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(l10n.setShakeToToggleTitle),
-                  subtitle: Text(l10n.setShakeToToggleSubtitle),
-                  value: settings.shakeToToggleDiscreet,
-                  onChanged: (v) =>
-                      ref.read(appSettingsProvider.notifier).setShakeToToggleDiscreet(v),
+                  subtitle: Text(
+                    platform.supportsShakeToDiscreet
+                        ? l10n.setShakeToToggleSubtitle
+                        : l10n.setAndroidOnlyHint(l10n.setShakeToToggleSubtitle),
+                  ),
+                  value: platform.supportsShakeToDiscreet && settings.shakeToToggleDiscreet,
+                  onChanged: platform.supportsShakeToDiscreet
+                      ? (v) =>
+                          ref.read(appSettingsProvider.notifier).setShakeToToggleDiscreet(v)
+                      : null,
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(l10n.setWidgetDiscreetTitle),
-                  subtitle: Text(l10n.setWidgetDiscreetSubtitle),
-                  value: settings.widgetDiscreetMode,
-                  onChanged: (v) async {
-                    await ref.read(appSettingsProvider.notifier).setWidgetDiscreetMode(v);
-                    if (!mounted) return;
-                    await ref.read(portfolioProvider.notifier).refreshHomeWidgetNow(
-                          overrideDiscreet: v,
-                        );
-                  },
+                  subtitle: Text(
+                    platform.supportsHomeWidget
+                        ? l10n.setWidgetDiscreetSubtitle
+                        : l10n.setAndroidOnlyHint(l10n.setWidgetDiscreetSubtitle),
+                  ),
+                  value: platform.supportsHomeWidget && settings.widgetDiscreetMode,
+                  onChanged: platform.supportsHomeWidget
+                      ? (v) async {
+                          await ref.read(appSettingsProvider.notifier).setWidgetDiscreetMode(v);
+                          if (!mounted) return;
+                          await ref.read(portfolioProvider.notifier).refreshHomeWidgetNow(
+                                overrideDiscreet: v,
+                              );
+                        }
+                      : null,
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -786,11 +853,16 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                     const ButtonSegment(value: 'de', label: Text('DE')),
                   ],
                   selected: {settings.locale?.languageCode ?? 'sys'},
-                  onSelectionChanged: (v) {
+                  onSelectionChanged: (v) async {
                     final code = v.first;
-                    ref
+                    await ref
                         .read(appSettingsProvider.notifier)
                         .setLocale(code == 'sys' ? null : Locale(code));
+                    if (!mounted) return;
+                    final c = ref.read(portfolioProvider).client;
+                    if (c != null) {
+                      await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+                    }
                   },
                 ),
                 const Divider(height: 24),

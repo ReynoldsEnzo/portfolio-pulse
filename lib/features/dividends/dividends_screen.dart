@@ -69,9 +69,14 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.dividendsIncomeTitle)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 60),
-        children: [
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
           Row(
             children: [
               Expanded(
@@ -160,6 +165,33 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                             maxY: maxVal,
                             gridData: const FlGridData(show: true, drawVerticalLine: false),
                             borderData: FlBorderData(show: false),
+                            barTouchData: BarTouchData(
+                              touchTooltipData: BarTouchTooltipData(
+                                getTooltipColor: (_) => theme.colorScheme.surface,
+                                tooltipBorder: BorderSide(color: theme.colorScheme.outline),
+                                tooltipRoundedRadius: 12,
+                                fitInsideHorizontally: true,
+                                fitInsideVertically: true,
+                                getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                                  if (groupIndex < 0 || groupIndex >= bars.length) return null;
+                                  final valStr = AppFormatters.currency(
+                                    rod.toY,
+                                    currencyCode: curr,
+                                    discreet: discreet,
+                                  );
+                                  return BarTooltipItem(
+                                    '${bars[groupIndex].$1}\n$valStr',
+                                    TextStyle(
+                                      color: _view == _DivView.forecast
+                                          ? AppColors.gain
+                                          : AppColors.primaryLight,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
                             titlesData: FlTitlesData(
                               topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                               rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -223,89 +255,99 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
           const SizedBox(height: 18),
           Text(l10n.divBreakdownSection, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
-          FintechCard(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: breakdown.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(l10n.divNoIncomeReceived),
-                  )
-                : Column(
-                    children: [
-                      for (int i = 0; i < breakdown.length; i++) ...[
-                        if (i > 0) const Divider(indent: 16, endIndent: 16),
-                        Builder(builder: (_) {
-                          final key = breakdown[i].key;
-                          final val = breakdown[i].value;
-                          final ratio = div.totalAllTime > 0 ? val / div.totalAllTime : 0.0;
-                          final yoc = forecast?.yieldOnCostBySecurityUuid[key];
-                          String name = l10n.divUnknownSource;
-                          if (key.startsWith('account:')) {
-                            final acc = client.findAccountByUuid(key.substring(8));
-                            name = l10n.divAccountInterest(acc?.name ?? l10n.accAccountSingular);
-                          } else {
-                            name = client.findSecurityByUuid(key)?.name ?? l10n.commonSecurity;
-                          }
-                          return ListTile(
-                            title: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.titleMedium,
-                                  ),
-                                ),
-                                if (yoc != null && yoc > 0) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.gainSoft,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      l10n.divYocBadge((yoc * 100).toStringAsFixed(1)),
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.gain,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                ],
+              ),
+            ),
+          ),
+          if (breakdown.isEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 60),
+              sliver: SliverToBoxAdapter(
+                child: FintechCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(l10n.divNoIncomeReceived),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 60),
+              sliver: SliverList.builder(
+                itemCount: breakdown.length,
+                itemBuilder: (context, i) {
+                  final key = breakdown[i].key;
+                  final val = breakdown[i].value;
+                  final ratio = div.totalAllTime > 0 ? val / div.totalAllTime : 0.0;
+                  final yoc = forecast?.yieldOnCostBySecurityUuid[key];
+                  String name = l10n.divUnknownSource;
+                  if (key.startsWith('account:')) {
+                    final acc = client.findAccountByUuid(key.substring(8));
+                    name = l10n.divAccountInterest(acc?.name ?? l10n.accAccountSingular);
+                  } else {
+                    name = client.findSecurityByUuid(key)?.name ?? l10n.commonSecurity;
+                  }
+                  return FintechGroupedCardRow(
+                    index: i,
+                    count: breakdown.length,
+                    child: ListTile(
+                      title: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium,
                             ),
-                            subtitle: Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: LinearProgressIndicator(
-                                value: ratio.clamp(0.0, 1.0),
-                                borderRadius: BorderRadius.circular(4),
-                                color: AppColors.gain,
-                                backgroundColor: theme.colorScheme.outline.withValues(alpha: 0.3),
+                          ),
+                          if (yoc != null && yoc > 0) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.gainSoft,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                l10n.divYocBadge((yoc * 100).toStringAsFixed(1)),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.gain,
+                                ),
                               ),
                             ),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  AppFormatters.currency(val, currencyCode: curr, discreet: discreet),
-                                  style: const TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                                Text(
-                                  '${(ratio * 100).toStringAsFixed(1)} %',
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                    ],
-                  ),
-          ),
+                          ],
+                        ],
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: LinearProgressIndicator(
+                          value: ratio.clamp(0.0, 1.0),
+                          borderRadius: BorderRadius.circular(4),
+                          color: AppColors.gain,
+                          backgroundColor: theme.colorScheme.outline.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      trailing: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            AppFormatters.currency(val, currencyCode: curr, discreet: discreet),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            '${(ratio * 100).toStringAsFixed(1)} %',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

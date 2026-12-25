@@ -93,7 +93,7 @@ class _RiskAssetCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       l10n.dashSharesAtPrice(
-                        AppFormatters.shares(position.shares),
+                        AppFormatters.shares(position.shares, discreet: discreet),
                         AppFormatters.currency(
                           position.latestPriceNative,
                           currencyCode: position.security.currencyCode,

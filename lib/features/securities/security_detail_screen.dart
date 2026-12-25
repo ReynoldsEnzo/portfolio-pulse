@@ -68,9 +68,14 @@ class SecurityDetailScreen extends ConsumerWidget {
         icon: const Icon(Icons.add_rounded),
         label: Text(l10n.secAddTransactionFab),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-        children: [
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
           // Header Price & Chart Card
           FintechCard(
             child: Column(
@@ -115,6 +120,7 @@ class SecurityDetailScreen extends ConsumerWidget {
                   prices: sec.prices,
                   currency: sec.currencyCode,
                   pruPrice: pruNative,
+                  discreet: discreet,
                   transactions: secTxs,
                   events: sec.events,
                 ),
@@ -135,7 +141,7 @@ class SecurityDetailScreen extends ConsumerWidget {
                       discreet: discreet,
                     ),
                     subtitle: l10n.secSharesWeightSubtitle(
-                      AppFormatters.shares(pos.shares),
+                      AppFormatters.shares(pos.shares, discreet: discreet),
                       (pos.weightInPortfolio * 100).toStringAsFixed(1),
                     ),
                   ),
@@ -228,40 +234,52 @@ class SecurityDetailScreen extends ConsumerWidget {
           const SizedBox(height: 18),
           Text(l10n.secTxHistoryHeader(secTxs.length), style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
+                ],
+              ),
+            ),
+          ),
           if (secTxs.isEmpty)
-            FintechCard(child: Text(l10n.secNoTransactions))
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+              sliver: SliverToBoxAdapter(
+                child: FintechCard(child: Text(l10n.secNoTransactions)),
+              ),
+            )
           else
-            FintechCard(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                children: [
-                  for (int i = 0; i < secTxs.length; i++) ...[
-                    if (i > 0) const Divider(indent: 16, endIndent: 16),
-                    ListTile(
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+              sliver: SliverList.builder(
+                itemCount: secTxs.length,
+                itemBuilder: (context, i) {
+                  final tx = secTxs[i];
+                  return FintechGroupedCardRow(
+                    index: i,
+                    count: secTxs.length,
+                    child: ListTile(
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => TransactionEditorScreen(existing: secTxs[i]),
+                          builder: (_) => TransactionEditorScreen(existing: tx),
                         ),
                       ),
                       title: Text(
-                        localizedTxTypeLabel(l10n, secTxs[i].typeLabelKey),
+                        localizedTxTypeLabel(l10n, tx.typeLabelKey),
                         style: theme.textTheme.titleMedium,
                       ),
                       subtitle: Text(
-                        '${AppFormatters.dateShort(secTxs[i].date)}'
-                        '${secTxs[i].shares > 0 ? ' • ${l10n.txSharesCount(AppFormatters.shares(secTxs[i].shares))}' : ''}',
+                        '${AppFormatters.dateShort(tx.date)}'
+                        '${tx.shares > 0 ? ' • ${l10n.txSharesCount(AppFormatters.shares(tx.shares, discreet: discreet))}' : ''}',
                       ),
                       trailing: Text(
                         AppFormatters.currency(
-                          secTxs[i].amountNative,
-                          currencyCode: secTxs[i].currencyCode,
+                          tx.amountNative,
+                          currencyCode: tx.currencyCode,
                           discreet: discreet,
                         ),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
-                  ],
-                ],
+                  );
+                },
               ),
             ),
         ],
@@ -275,7 +293,7 @@ class SecurityDetailScreen extends ConsumerWidget {
       builder: (_) => _ManualPriceDialog(security: sec),
     );
     if (result != null && result.price > 0 && context.mounted) {
-      await ref.read(portfolioProvider.notifier).upsertSecurityPrice(sec, result.date, result.price);
+      await ref.read(portfolioCrudProvider).upsertSecurityPrice(sec, result.date, result.price);
     }
   }
 }
@@ -292,11 +310,14 @@ class _ManualPriceDialog extends StatefulWidget {
 class _ManualPriceDialogState extends State<_ManualPriceDialog> {
   late final TextEditingController _priceCtrl;
   DateTime _date = DateTime.now();
+  String? _priceError;
 
   @override
   void initState() {
     super.initState();
-    _priceCtrl = TextEditingController(text: widget.security.latestPrice.toStringAsFixed(2));
+    _priceCtrl = TextEditingController(
+      text: AppFormatters.editablePrice(widget.security.latestPrice),
+    );
   }
 
   @override
@@ -318,11 +339,15 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
             title: Text(l10n.commonDate),
             trailing: Text(AppFormatters.dateShort(_date)),
             onTap: () async {
+              final defaultFirst = DateTime(1900);
+              final firstDate = _date.isBefore(defaultFirst) ? _date : defaultFirst;
+              final defaultLast = DateTime.now().add(const Duration(days: 7));
+              final lastDate = _date.isAfter(defaultLast) ? _date : defaultLast;
               final picked = await showDatePicker(
                 context: context,
                 initialDate: _date,
-                firstDate: DateTime(1990),
-                lastDate: DateTime.now().add(const Duration(days: 7)),
+                firstDate: firstDate,
+                lastDate: lastDate,
               );
               if (picked != null && mounted) setState(() => _date = picked);
             },
@@ -332,7 +357,11 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
               labelText: l10n.dashPriceWithCurrency(widget.security.currencyCode),
+              errorText: _priceError,
             ),
+            onChanged: (_) {
+              if (_priceError != null) setState(() => _priceError = null);
+            },
           ),
         ],
       ),
@@ -340,9 +369,9 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
         FilledButton(
           onPressed: () {
-            final val = double.tryParse(_priceCtrl.text.replaceAll(',', '.').trim());
+            final val = AppFormatters.parseNumber(_priceCtrl.text);
             if (val == null || val <= 0) {
-              Navigator.pop(context);
+              setState(() => _priceError = l10n.txInvalidAmountError);
               return;
             }
             Navigator.pop(context, (date: _date, price: val));
@@ -360,6 +389,7 @@ class _SecurityPriceChart extends StatefulWidget {
   final List<SecurityPrice> prices;
   final String currency;
   final double? pruPrice;
+  final bool discreet;
   final List<UnifiedTransaction> transactions;
   final List<SecurityEvent> events;
 
@@ -367,6 +397,7 @@ class _SecurityPriceChart extends StatefulWidget {
     required this.prices,
     required this.currency,
     this.pruPrice,
+    this.discreet = false,
     this.transactions = const [],
     this.events = const [],
   });
@@ -560,7 +591,11 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                       const SizedBox(width: 4),
                       Text(
                         l10n.secAvgCostLegend(
-                          AppFormatters.currency(widget.pruPrice!, currencyCode: widget.currency),
+                          AppFormatters.currency(
+                            widget.pruPrice!,
+                            currencyCode: widget.currency,
+                            discreet: widget.discreet,
+                          ),
                         ),
                         style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
                       ),
@@ -822,7 +857,7 @@ Future<void> showSecurityEditorDialog(
   if (existing == null && result.initPrice != null && result.initPrice! > 0) {
     sec.upsertPrice(DateTime.now(), result.initPrice!);
   }
-  await ref.read(portfolioProvider.notifier).saveSecurity(sec);
+  await ref.read(portfolioCrudProvider).saveSecurity(sec);
 }
 
 class _SecurityEditorDialog extends StatefulWidget {
@@ -842,6 +877,7 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
   late final TextEditingController _noteCtrl;
   late final TextEditingController _priceCtrl;
   late String _feed;
+  String? _priceError;
 
   @override
   void initState() {
@@ -854,7 +890,7 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
     _noteCtrl = TextEditingController(text: existing?.note ?? '');
     _priceCtrl = TextEditingController(
       text: existing != null && existing.latestPrice > 0
-          ? existing.latestPrice.toStringAsFixed(2)
+          ? AppFormatters.editablePrice(existing.latestPrice)
           : '',
     );
     _feed = existing?.feed ?? 'YAHOO';
@@ -930,7 +966,13 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
               TextField(
                 controller: _priceCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(labelText: l10n.secInitialPriceLabel),
+                decoration: InputDecoration(
+                  labelText: l10n.secInitialPriceLabel,
+                  errorText: _priceError,
+                ),
+                onChanged: (_) {
+                  if (_priceError != null) setState(() => _priceError = null);
+                },
               ),
             ],
             const SizedBox(height: 10),
@@ -948,6 +990,15 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
           onPressed: () {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) return;
+            final rawPrice = _priceCtrl.text.trim();
+            double? initPrice;
+            if (existing == null && rawPrice.isNotEmpty) {
+              initPrice = AppFormatters.parseNumber(rawPrice);
+              if (initPrice == null || initPrice <= 0) {
+                setState(() => _priceError = l10n.txInvalidAmountError);
+                return;
+              }
+            }
             Navigator.pop(context, (
               name: name,
               ticker: _tickerCtrl.text.trim().isEmpty ? null : _tickerCtrl.text.trim(),
@@ -955,7 +1006,7 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
               currency: _currCtrl.text.trim().isEmpty ? 'EUR' : _currCtrl.text.trim().toUpperCase(),
               feed: _feed,
               note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
-              initPrice: double.tryParse(_priceCtrl.text.replaceAll(',', '.').trim()),
+              initPrice: initPrice,
             ));
           },
           child: Text(l10n.save),

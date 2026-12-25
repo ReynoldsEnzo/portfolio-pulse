@@ -294,6 +294,44 @@ class _FireChart extends StatelessWidget {
             ),
           ),
           borderData: FlBorderData(show: false),
+          lineTouchData: LineTouchData(
+            touchTooltipData: LineTouchTooltipData(
+              getTooltipColor: (_) => theme.colorScheme.surface,
+              tooltipBorder: BorderSide(color: theme.colorScheme.outline),
+              tooltipRoundedRadius: 12,
+              fitInsideHorizontally: true,
+              fitInsideVertically: true,
+              getTooltipItems: (touchedSpots) {
+                return [
+                  for (int i = 0; i < touchedSpots.length; i++)
+                    () {
+                      final spot = touchedSpots[i];
+                      final idx = spot.x.round().clamp(0, pts.length - 1);
+                      final (label, color) = switch (spot.barIndex) {
+                        0 => (l10n.fireScenarioOptimistic, AppColors.gain),
+                        1 => (l10n.fireScenarioMedian, AppColors.primaryLight),
+                        2 => (l10n.fireScenarioConservative, AppColors.warning),
+                        _ => (l10n.fireLegendInvested, Colors.grey),
+                      };
+                      final valStr = AppFormatters.compactCurrency(
+                        spot.y,
+                        currencyCode: baseCurrency,
+                        discreet: discreet,
+                      );
+                      final prefix = i == 0 ? '${pts[idx].year}\n' : '';
+                      return LineTooltipItem(
+                        '$prefix$label: $valStr',
+                        TextStyle(
+                          color: color,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11,
+                        ),
+                      );
+                    }(),
+                ];
+              },
+            ),
+          ),
           extraLinesData: ExtraLinesData(
             horizontalLines: [
               if (report.fireTargetCapital > 0 && report.fireTargetCapital <= maxY * 1.08)

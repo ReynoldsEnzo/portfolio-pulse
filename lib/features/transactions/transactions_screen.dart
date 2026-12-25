@@ -231,7 +231,8 @@ class _TransactionCard extends StatelessWidget {
                   [
                     label,
                     AppFormatters.dateShort(tx.date),
-                    if (tx.shares > 0) l10n.txSharesCount(AppFormatters.shares(tx.shares)),
+                    if (tx.shares > 0)
+                      l10n.txSharesCount(AppFormatters.shares(tx.shares, discreet: discreet)),
                   ].join(' • '),
                   style: theme.textTheme.bodySmall,
                 ),

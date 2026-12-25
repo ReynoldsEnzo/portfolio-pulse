@@ -94,7 +94,7 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
     if (pwd == null || pwd.isEmpty || !mounted) return;
 
     try {
-      await ref.read(portfolioProvider.notifier).convertActivePortfolioFormat(
+      await ref.read(portfolioFilesProvider).convertActivePortfolioFormat(
             targetFormat: targetFormat,
             password: pwd,
             allowLossyCrossFormatConversion: allowLossy,
@@ -152,7 +152,34 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _confirmDeletePortfolio(PortfolioFileEntry entry) async {
+    final l10n = context.l10n;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.setDeletePortfolioTitle),
+        content: Text(l10n.setDeletePortfolioBody(entry.name)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.loss),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await ref.read(portfolioFilesProvider).deletePortfolioFile(entry);
+      if (mounted) {
+        await _loadSnapshots();
+      }
+    }
+  }
+
   Future<void> _confirmRestoreSnapshot(File snap, String label) async {
+    final expectedEntryId = ref.read(portfolioProvider).activeEntry?.id;
+    if (expectedEntryId == null || _snapshotsEntryId != expectedEntryId) return;
     final l10n = context.l10n;
     final ok = await showDialog<bool>(
       context: context,
@@ -166,15 +193,17 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
       ),
     );
     if (ok == true && mounted) {
+      if (ref.read(portfolioProvider).activeEntry?.id != expectedEntryId) return;
       try {
-        final notifier = ref.read(portfolioProvider.notifier);
+        final files = ref.read(portfolioFilesProvider);
         try {
-          await notifier.restoreSnapshot(snap);
+          await files.restoreSnapshot(snap);
         } on IncorrectPortfolioPasswordException {
           if (!mounted) return;
           final pwd = await _askPasswordDialog(title: l10n.setEncryptedPortfolioTitle);
           if (pwd == null || pwd.isEmpty || !mounted) return;
-          await notifier.restoreSnapshot(snap, password: pwd);
+          if (ref.read(portfolioProvider).activeEntry?.id != expectedEntryId) return;
+          await files.restoreSnapshot(snap, password: pwd);
         }
         if (!mounted) return;
         await _loadSnapshots();

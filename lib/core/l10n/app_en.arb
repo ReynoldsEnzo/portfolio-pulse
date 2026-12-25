@@ -609,5 +609,15 @@
   "setCrossFormatConvertAnywayButton": "Convert Anyway",
   "setFormatConvertErrorSnack": "Format conversion failed: {error}",
   "setPersistQuotesTitle": "Write fetched quotes to portfolio file",
-  "setPersistQuotesSubtitle": "Off by default (stored in local cache only) to avoid sync conflicts with Portfolio Performance Desktop"
+  "setPersistQuotesSubtitle": "Off by default (stored in local cache only) to avoid sync conflicts with Portfolio Performance Desktop",
+  "setDeletePortfolioTitle": "Delete portfolio?",
+  "setDeletePortfolioBody": "This will permanently delete \"{name}\", its local backup snapshots, and its stored encryption password from this device.",
+  "accDeleteWatchlistTitle": "Delete watchlist?",
+  "accDeleteWatchlistBody": "Remove watchlist \"{name}\" from this portfolio?",
+  "alertDeleteTitle": "Delete price alert?",
+  "alertDeleteBody": "Remove the price alert for \"{name}\"?",
+  "dataDriveDisabledInFoss": "Google Drive sync is disabled in FOSS builds.",
+  "dataDriveIosNotConfigured": "Google Sign-In is not configured on this iOS device (missing GIDClientID / CFBundleURLTypes).",
+  "setAndroidOnlyHint": "{subtitle} (Android only)",
+  "alertAndroidOnlyBanner": "Native push & background alerts are only supported on Android. Alerts remain visible in-app on this platform."
 }

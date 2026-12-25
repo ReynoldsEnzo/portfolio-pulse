@@ -13,17 +13,26 @@ import '../../state/portfolio_providers.dart';
 import 'transaction_editor_screen.dart';
 
 class PdfImportScreen extends ConsumerStatefulWidget {
-  const PdfImportScreen({super.key});
+  @visibleForTesting
+  final List<ParsedBrokerTransaction>? initialParsedTransactions;
+
+  const PdfImportScreen({super.key, this.initialParsedTransactions});
 
   @override
   ConsumerState<PdfImportScreen> createState() => _PdfImportScreenState();
 }
 
 class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
-  List<ParsedBrokerTransaction> _parsedList = const [];
+  late List<ParsedBrokerTransaction> _parsedList;
   int _selectedIdx = 0;
   String? _error;
   bool _isReading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _parsedList = widget.initialParsedTransactions ?? const [];
+  }
 
   ParsedBrokerTransaction? get _parsed =>
       _parsedList.isNotEmpty && _selectedIdx < _parsedList.length ? _parsedList[_selectedIdx] : null;
@@ -31,6 +40,7 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
   @override
   Widget build(BuildContext context) {
     final client = ref.watch(portfolioProvider).client;
+    final discreet = ref.watch(appSettingsProvider).discreetMode;
     final theme = Theme.of(context);
     final l10n = context.l10n;
 
@@ -153,18 +163,29 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
                             ? l10n.pdfNewSecuritySuffix(_parsed!.securityNameHint!)
                             : l10n.pdfToSelect),
                   ),
-                  _InfoRow(l10n.pdfQuantityLabel, AppFormatters.shares(_parsed!.shares)),
+                  _InfoRow(
+                    l10n.pdfQuantityLabel,
+                    AppFormatters.shares(_parsed!.shares, discreet: discreet),
+                  ),
                   _InfoRow(
                     l10n.txUnitPriceLabel,
-                    AppFormatters.currency(_parsed!.unitPrice, currencyCode: _parsed!.currencyCode),
+                    AppFormatters.currency(
+                      _parsed!.unitPrice,
+                      currencyCode: _parsed!.currencyCode,
+                      discreet: discreet,
+                    ),
                   ),
                   _InfoRow(
                     l10n.feesAndTaxes,
-                    '${AppFormatters.currency(_parsed!.fees, currencyCode: _parsed!.currencyCode)} / ${AppFormatters.currency(_parsed!.taxes, currencyCode: _parsed!.currencyCode)}',
+                    '${AppFormatters.currency(_parsed!.fees, currencyCode: _parsed!.currencyCode, discreet: discreet)} / ${AppFormatters.currency(_parsed!.taxes, currencyCode: _parsed!.currencyCode, discreet: discreet)}',
                   ),
                   _InfoRow(
                     l10n.pdfNetAmountLabel,
-                    AppFormatters.currency(_parsed!.totalAmount, currencyCode: _parsed!.currencyCode),
+                    AppFormatters.currency(
+                      _parsed!.totalAmount,
+                      currencyCode: _parsed!.currencyCode,
+                      discreet: discreet,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(

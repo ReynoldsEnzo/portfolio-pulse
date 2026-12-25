@@ -1,138 +1,219 @@
-part of '../portfolio_providers.dart';
+import 'dart:async' show Completer, unawaited;
+import 'package:flutter/foundation.dart' show VoidCallback, visibleForTesting;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/formatting/formatters.dart';
+import '../../core/l10n/l10n_ext.dart';
+import '../../core/logging/app_logger.dart';
+import '../../core/preferences/app_preferences.dart';
+import '../../core/security/native_bridge.dart';
+import '../../core/security/secure_vault_service.dart';
+import '../../data/storage/portfolio_storage.dart';
+import '../../domain/engine/portfolio_analytics.dart';
+import '../../domain/models/portfolio_models.dart';
+import '../../domain/parser/portfolio_crypto.dart';
+import '../../domain/parser/portfolio_xml_codec.dart';
+import '../services/home_widget_sync_service.dart';
+import 'portfolio_state.dart';
 
-// =============================================================================
-// ACTIVE PORTFOLIO STATE & CONTROLLER
-// =============================================================================
+typedef PortfolioSyncSnapshot = ({
+  String entryId,
+  int epoch,
+  int mutationSeq,
+  int completedSeq,
+});
 
-class PortfolioState {
-  final bool isLoading;
-  final bool isUpdatingQuotes;
-  final bool isSyncing;
-  final PortfolioClient? client;
-  final PortfolioFileEntry? activeEntry;
-  final List<PortfolioFileEntry> entries;
-  final ReportingPeriod period;
-  final DateTime? customStartDate;
-  final String? selectedPortfolioUuid;
-  final String? selectedAccountUuid;
-  final SyncResult? pendingDriveConflict;
-  final String? pendingSafConflict;
-  final int revision; // incremented on every mutation to trigger derived recomputes
-  final String? errorMessage;
-  final bool requiresPassword;
-
-  const PortfolioState({
-    this.isLoading = true,
-    this.isUpdatingQuotes = false,
-    this.isSyncing = false,
-    this.client,
-    this.activeEntry,
-    this.entries = const [],
-    this.period = ReportingPeriod.p1Y,
-    this.customStartDate,
-    this.selectedPortfolioUuid,
-    this.selectedAccountUuid,
-    this.pendingDriveConflict,
-    this.pendingSafConflict,
-    this.revision = 0,
-    this.errorMessage,
-    this.requiresPassword = false,
-  });
-
-  bool get hasScopeFilter =>
-      selectedPortfolioUuid != null || selectedAccountUuid != null;
-
-  PortfolioState copyWith({
-    bool? isLoading,
-    bool? isUpdatingQuotes,
-    bool? isSyncing,
-    PortfolioClient? client,
-    bool clearClient = false,
-    PortfolioFileEntry? activeEntry,
-    List<PortfolioFileEntry>? entries,
-    ReportingPeriod? period,
-    DateTime? customStartDate,
-    String? selectedPortfolioUuid,
-    String? selectedAccountUuid,
-    bool clearScopeFilter = false,
-    SyncResult? pendingDriveConflict,
-    bool clearPendingConflict = false,
-    String? pendingSafConflict,
-    bool clearSafConflict = false,
-    int? revision,
-    String? errorMessage,
-    bool? requiresPassword,
-    bool clearError = false,
-  }) {
-    return PortfolioState(
-      isLoading: isLoading ?? this.isLoading,
-      isUpdatingQuotes: isUpdatingQuotes ?? this.isUpdatingQuotes,
-      isSyncing: isSyncing ?? this.isSyncing,
-      client: clearClient ? null : (client ?? this.client),
-      activeEntry: activeEntry ?? this.activeEntry,
-      entries: entries ?? this.entries,
-      period: period ?? this.period,
-      customStartDate: customStartDate ?? this.customStartDate,
-      selectedPortfolioUuid:
-          clearScopeFilter ? null : (selectedPortfolioUuid ?? this.selectedPortfolioUuid),
-      selectedAccountUuid:
-          clearScopeFilter ? null : (selectedAccountUuid ?? this.selectedAccountUuid),
-      pendingDriveConflict: clearPendingConflict
-          ? null
-          : (pendingDriveConflict ?? this.pendingDriveConflict),
-      pendingSafConflict: clearSafConflict
-          ? null
-          : (pendingSafConflict ?? this.pendingSafConflict),
-      revision: revision ?? this.revision,
-      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-      requiresPassword: clearError
-          ? (requiresPassword ?? false)
-          : (requiresPassword ?? this.requiresPassword),
-    );
-  }
-}
-
+/// Single-responsibility active portfolio session state notifier.
+///
+/// Owns [PortfolioState], session epoch/password tracking, reporting view
+/// filters, and the serialized atomic persistence queue. Domain CRUD, file/backup
+/// management, cloud/SAF sync, and live quote refresh live in dedicated sibling
+/// services that compose with this controller.
 class PortfolioController extends StateNotifier<PortfolioState> {
-  final PortfolioStorageRepository _storage;
-  final LiveQuoteService _quotes;
-  final GoogleDriveSyncService _drive;
-  final SecureVaultService _vault;
+  final PortfolioStorageRepository storage;
+  final SecureVaultService vault;
+  final AppPreferencesStore preferences;
+  final HomeWidgetSyncService homeWidget;
+  final Future<void> Function(PortfolioFileEntry entry, int epoch)? onLaunchLoaded;
+
   String? _activePassword;
   int _portfolioEpoch = 0;
   int _mutationSeq = 0;
+  int _mutationCompletedSeq = 0;
+  int _inFlightMutations = 0;
+  Future<void> _activeMutationChain = Future<void>.value();
 
-  PortfolioController(
-    this._storage,
-    this._quotes,
-    this._drive, {
-    SecureVaultService? vault,
+  PortfolioController.withServices({
+    required this.storage,
+    required this.vault,
+    required this.preferences,
+    required this.homeWidget,
+    this.onLaunchLoaded,
+    PortfolioState initialState = const PortfolioState(),
     bool autoInit = true,
-  })  : _vault = vault ?? SecureVaultService(),
-        super(const PortfolioState()) {
+  }) : super(initialState) {
     if (autoInit) {
       initialize();
     }
   }
 
-  static const _customDateKey = 'pp_custom_start_date_v1';
-  static const _periodKey = 'pp_selected_period_v1';
-  static const _persistQuotesToFileKey = 'app_persist_quotes_to_file';
+  /// Creates a [PortfolioController] while reusing a single [SecureVaultService]
+  /// and [AppPreferencesStore] instance across the controller and [HomeWidgetSyncService]
+  /// when optional dependencies are omitted.
+  factory PortfolioController({
+    required PortfolioStorageRepository storage,
+    SecureVaultService? vault,
+    AppPreferencesStore? preferences,
+    PlatformBridge? platform,
+    HomeWidgetSyncService? homeWidget,
+    Future<void> Function(PortfolioFileEntry entry, int epoch)? onLaunchLoaded,
+    PortfolioState initialState = const PortfolioState(),
+    bool autoInit = true,
+  }) {
+    final resolvedVault = vault ?? SecureVaultService();
+    final resolvedPrefs = preferences ?? const SharedPreferencesAppStore();
+    final resolvedHomeWidget = homeWidget ??
+        HomeWidgetSyncService(
+          platform: platform ?? NativeBridge.bridge,
+          preferences: resolvedPrefs,
+          vault: resolvedVault,
+        );
+    return PortfolioController.withServices(
+      storage: storage,
+      vault: resolvedVault,
+      preferences: resolvedPrefs,
+      homeWidget: resolvedHomeWidget,
+      onLaunchLoaded: onLaunchLoaded,
+      initialState: initialState,
+      autoInit: autoInit,
+    );
+  }
 
-  Future<bool> _shouldPersistQuotesToFile() async {
+  // ---------------------------------------------------------------------------
+  // SESSION SNAPSHOT & CONCURRENCY PRIMITIVES (used by sibling services)
+  // ---------------------------------------------------------------------------
+
+  PortfolioState get currentState => state;
+  String? get activePassword => _activePassword;
+  int get portfolioEpoch => _portfolioEpoch;
+
+  int beginEpoch() => ++_portfolioEpoch;
+
+  void setActivePassword(String? password) {
+    _activePassword = password;
+  }
+
+  bool isSameSession(int epoch, String entryId) =>
+      epoch == _portfolioEpoch && state.activeEntry?.id == entryId;
+
+  PortfolioSyncSnapshot? captureSyncSnapshot() {
+    final entry = state.activeEntry;
+    if (entry == null) return null;
+    return (
+      entryId: entry.id,
+      epoch: _portfolioEpoch,
+      mutationSeq: _mutationSeq,
+      completedSeq: _mutationCompletedSeq,
+    );
+  }
+
+  bool hasLocalMutationsSince(
+    int startMutationSeq, {
+    int? startCompletedSeq,
+    bool checkInFlight = false,
+  }) =>
+      _mutationSeq != startMutationSeq ||
+      (startCompletedSeq != null && _mutationCompletedSeq != startCompletedSeq) ||
+      (checkInFlight && _inFlightMutations > 0);
+
+  Future<void> drainInFlightMutations() async {
+    while (_inFlightMutations > 0) {
+      final pending = _activeMutationChain;
+      try {
+        await pending;
+      } catch (_) {}
+      if (identical(pending, _activeMutationChain)) break;
+    }
+  }
+
+  Future<T> runSerializedMutation<T>(Future<T> Function() action) async {
+    final completer = Completer<void>();
+    final prevChain = _activeMutationChain;
+    _activeMutationChain = prevChain.whenComplete(() => completer.future);
+    _mutationSeq++;
+    _inFlightMutations++;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getBool(_persistQuotesToFileKey) ?? false;
+      return await action();
+    } finally {
+      _inFlightMutations--;
+      _mutationCompletedSeq++;
+      if (!completer.isCompleted) completer.complete();
+    }
+  }
+
+  void updateState(PortfolioState Function(PortfolioState current) updater) {
+    state = updater(state);
+  }
+
+  @visibleForTesting
+  void setStateForTest(PortfolioState next) {
+    state = next;
+  }
+
+  Future<bool> shouldPersistQuotesToFile() async {
+    try {
+      return await preferences.getBool(AppPrefKeys.persistQuotesToFile) ?? false;
     } catch (_) {
       return false;
     }
   }
 
+  /// Applies a freshly loaded or replaced portfolio into [state] and dispatches
+  /// asynchronous home-widget + background-alert updates.
+  void applyLoadedSession({
+    required PortfolioClient client,
+    required PortfolioFileEntry entry,
+    required List<PortfolioFileEntry> entries,
+    String? activePassword,
+    bool updatePassword = false,
+    bool clearScopeFilter = true,
+    bool clearPendingConflict = true,
+    String? pendingSafConflict,
+    bool clearSafConflict = true,
+    ReportingPeriod? period,
+    DateTime? customStartDate,
+  }) {
+    if (updatePassword) {
+      _activePassword = activePassword;
+    }
+    state = state.copyWith(
+      isLoading: false,
+      isUpdatingQuotes: false,
+      isSyncing: false,
+      client: client,
+      activeEntry: entry,
+      entries: entries,
+      period: period,
+      customStartDate: customStartDate,
+      clearScopeFilter: clearScopeFilter,
+      clearPendingConflict: clearPendingConflict,
+      pendingSafConflict: pendingSafConflict,
+      clearSafConflict: clearSafConflict,
+      clearError: true,
+      revision: state.revision + 1,
+    );
+    unawaited(_syncHomeWidget(client, entry));
+    unawaited(homeWidget.syncBackgroundAlerts(client));
+  }
+
+  // ---------------------------------------------------------------------------
+  // PREFERENCES & LIFECYCLE
+  // ---------------------------------------------------------------------------
+
   Future<(ReportingPeriod, DateTime?)> _loadSavedPeriodPrefs() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final dateStr = prefs.getString(_customDateKey);
+      final dateStr = await preferences.getString(AppPrefKeys.customStartDate);
       final parsedDate = dateStr != null ? DateTime.tryParse(dateStr) : null;
-      final periodStr = prefs.getString(_periodKey);
+      final periodStr = await preferences.getString(AppPrefKeys.selectedPeriod);
       var period = ReportingPeriod.values.firstWhere(
         (p) => p.name == periodStr,
         orElse: () => ReportingPeriod.p1Y,
@@ -148,19 +229,77 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
   Future<void> _savePeriodPrefs({ReportingPeriod? period, DateTime? customStartDate}) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
       if (period != null) {
-        await prefs.setString(_periodKey, period.name);
+        await preferences.setString(AppPrefKeys.selectedPeriod, period.name);
       }
       if (customStartDate != null) {
-        await prefs.setString(_customDateKey, AppFormatters.isoDate(customStartDate));
+        await preferences.setString(
+          AppPrefKeys.customStartDate,
+          AppFormatters.isoDate(customStartDate),
+        );
       }
     } catch (_) {}
   }
 
+  Future<({DecodedPortfolio decoded, PortfolioFileEntry entry, List<PortfolioFileEntry> entries, String? safConflict, String? activePassword})?>
+      _loadEntryFromStorage(
+    PortfolioFileEntry entry, {
+    required int epoch,
+    required String? explicitPassword,
+    required bool savePasswordWhenProvided,
+    required bool setActiveInStorage,
+  }) async {
+    final pwd = explicitPassword ??
+        (entry.format.isEncrypted ? await vault.readPortfolioPassword(entry.id) : null);
+    if (epoch != _portfolioEpoch) return null;
+
+    DecodedPortfolio decoded;
+    String? safConflictMessage;
+    try {
+      decoded = await storage.loadFromEntry(entry, password: pwd);
+    } on SafConflictException catch (e) {
+      AppLogger.warn('SAF', 'Unsynced local edits diverge from external SAF file', e);
+      safConflictMessage = e.message;
+      decoded = await storage.loadFromEntry(entry, password: pwd, skipSafRead: true);
+    }
+    if (epoch != _portfolioEpoch) return null;
+
+    final shouldPersistPwd = savePasswordWhenProvided
+        ? (explicitPassword != null && decoded.format.isEncrypted)
+        : (pwd != null && decoded.format.isEncrypted);
+    if (shouldPersistPwd) {
+      await vault.savePortfolioPassword(entry.id, explicitPassword ?? pwd!);
+      if (epoch != _portfolioEpoch) return null;
+    }
+
+    final refreshedEntries = await storage.listEntries();
+    if (epoch != _portfolioEpoch) return null;
+    final refreshedEntry = refreshedEntries.firstWhere(
+      (e) => e.id == entry.id,
+      orElse: () => entry,
+    );
+    if (setActiveInStorage) {
+      await storage.setActivePortfolioId(refreshedEntry.id);
+      if (epoch != _portfolioEpoch) return null;
+    }
+
+    return (
+      decoded: decoded,
+      entry: refreshedEntry,
+      entries: refreshedEntries,
+      safConflict: safConflictMessage,
+      activePassword: decoded.format.isEncrypted ? pwd : null,
+    );
+  }
+
   Future<void> initialize({String? password}) async {
-    final epoch = ++_portfolioEpoch;
-    state = state.copyWith(isLoading: true, clearError: true);
+    final epoch = beginEpoch();
+    state = state.copyWith(
+      isLoading: true,
+      isUpdatingQuotes: false,
+      isSyncing: false,
+      clearError: true,
+    );
     List<PortfolioFileEntry> entries = const [];
     PortfolioFileEntry? selected;
     ReportingPeriod savedPeriod = state.period;
@@ -170,79 +309,60 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       if (epoch != _portfolioEpoch) return;
       savedPeriod = prefs.$1;
       savedCustomDate = prefs.$2;
-      entries = await _storage.listEntries();
+      entries = await storage.listEntries();
       if (epoch != _portfolioEpoch) return;
+
       if (entries.isEmpty) {
-        final (demoEntry, demoClient) = await _storage.createDemoPortfolio();
+        final (demoEntry, demoClient) = await storage.createDemoPortfolio();
         if (epoch != _portfolioEpoch) return;
-        entries = [demoEntry];
-        state = state.copyWith(
-          isLoading: false,
+        applyLoadedSession(
           client: demoClient,
-          activeEntry: demoEntry,
-          entries: entries,
+          entry: demoEntry,
+          entries: [demoEntry],
+          activePassword: null,
+          updatePassword: true,
+          clearScopeFilter: false,
+          clearPendingConflict: false,
+          clearSafConflict: false,
           period: savedPeriod,
           customStartDate: savedCustomDate,
-          clearError: true,
-          revision: state.revision + 1,
         );
         return;
       }
 
-      final activeId = await _storage.getActivePortfolioId();
+      final activeId = await storage.getActivePortfolioId();
       if (epoch != _portfolioEpoch) return;
-      selected = entries.firstWhere(
-        (e) => e.id == activeId,
-        orElse: () => entries.first,
+      selected = entries.firstWhere((e) => e.id == activeId, orElse: () => entries.first);
+
+      final loaded = await _loadEntryFromStorage(
+        selected,
+        epoch: epoch,
+        explicitPassword: password,
+        savePasswordWhenProvided: true,
+        setActiveInStorage: false,
       );
-      final savedPwd = password ??
-          (selected.format.isEncrypted
-              ? await _vault.readPortfolioPassword(selected.id)
-              : null);
-      if (epoch != _portfolioEpoch) return;
-      DecodedPortfolio decoded;
-      String? safConflictMessage;
-      try {
-        decoded = await _storage.loadFromEntry(selected, password: savedPwd);
-      } on SafConflictException catch (e) {
-        AppLogger.warn('SAF', 'Unsynced local edits diverge from external SAF file on launch', e);
-        safConflictMessage = e.message;
-        decoded = await _storage.loadFromEntry(
-          selected,
-          password: savedPwd,
-          skipSafRead: true,
-        );
-      }
-      if (epoch != _portfolioEpoch) return;
-      if (password != null && decoded.format.isEncrypted) {
-        await _vault.savePortfolioPassword(selected.id, password);
-        if (epoch != _portfolioEpoch) return;
-      }
-      final refreshedEntries = await _storage.listEntries();
-      if (epoch != _portfolioEpoch) return;
-      final refreshedSelected = refreshedEntries.firstWhere(
-        (e) => e.id == selected!.id,
-        orElse: () => selected!,
-      );
-      _activePassword = decoded.format.isEncrypted ? savedPwd : null;
-      state = state.copyWith(
-        isLoading: false,
-        client: decoded.client,
-        activeEntry: refreshedSelected,
-        entries: refreshedEntries,
+      if (loaded == null || epoch != _portfolioEpoch) return;
+
+      applyLoadedSession(
+        client: loaded.decoded.client,
+        entry: loaded.entry,
+        entries: loaded.entries,
+        activePassword: loaded.activePassword,
+        updatePassword: true,
+        clearScopeFilter: false,
+        clearPendingConflict: false,
+        pendingSafConflict: loaded.safConflict,
+        clearSafConflict: loaded.safConflict == null,
         period: savedPeriod,
         customStartDate: savedCustomDate,
-        pendingSafConflict: safConflictMessage,
-        clearSafConflict: safConflictMessage == null,
-        clearError: true,
-        revision: state.revision + 1,
       );
-      unawaited(_syncHomeWidget(decoded.client, refreshedSelected));
-      unawaited(BackgroundAlertsScheduler.syncForClient(decoded.client));
-      unawaited(_maybeAutoSyncDriveOnLaunch(refreshedSelected, epoch));
+      if (onLaunchLoaded != null) {
+        unawaited(onLaunchLoaded!(loaded.entry, epoch));
+      }
     } catch (e) {
       AppLogger.error('PortfolioController', 'initialize failed', e);
       if (epoch != _portfolioEpoch) return;
+      _activePassword = null;
       state = state.copyWith(
         isLoading: false,
         clearClient: true,
@@ -253,11 +373,10 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         errorMessage: e.toString(),
         requiresPassword: e is IncorrectPortfolioPasswordException,
       );
+      unawaited(homeWidget.clearWidgetAndAlerts());
     }
   }
 
-  /// Retries opening the currently selected portfolio with a user-provided [password]
-  /// and saves it to the hardware-backed Keystore/Keychain on success.
   Future<void> unlockActivePortfolio(String password) async {
     final entry = state.activeEntry;
     if (entry != null) {
@@ -267,70 +386,89 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     }
   }
 
-  Future<void> _maybeAutoSyncDriveOnLaunch(PortfolioFileEntry entry, int epoch) async {
-    if (entry.driveFileId == null || !_drive.isPlatformSupported) return;
+  Future<void> switchPortfolio(PortfolioFileEntry entry, {String? password}) async {
+    final epoch = beginEpoch();
+    state = state.copyWith(
+      isLoading: true,
+      isUpdatingQuotes: false,
+      isSyncing: false,
+      clearError: true,
+    );
     try {
-      final prefs = await SharedPreferences.getInstance();
-      if (epoch != _portfolioEpoch || state.activeEntry?.id != entry.id) return;
-      final autoSync = prefs.getBool('app_auto_sync_drive') ?? true;
-      if (!autoSync) return;
-      final res = await syncWithGoogleDrive();
-      if (epoch != _portfolioEpoch || state.activeEntry?.id != entry.id) return;
-      if (res.status == SyncStatus.conflict) {
-        state = state.copyWith(pendingDriveConflict: res);
-      }
+      final loaded = await _loadEntryFromStorage(
+        entry,
+        epoch: epoch,
+        explicitPassword: password,
+        savePasswordWhenProvided: false,
+        setActiveInStorage: true,
+      );
+      if (loaded == null || epoch != _portfolioEpoch) return;
+
+      applyLoadedSession(
+        client: loaded.decoded.client,
+        entry: loaded.entry,
+        entries: loaded.entries,
+        activePassword: loaded.activePassword,
+        updatePassword: true,
+        pendingSafConflict: loaded.safConflict,
+        clearSafConflict: loaded.safConflict == null,
+      );
     } catch (e) {
-      AppLogger.warn('DriveSync', 'Auto-sync on launch failed', e);
+      AppLogger.error('PortfolioController', 'switchPortfolio failed', e);
+      if (epoch != _portfolioEpoch) return;
+      List<PortfolioFileEntry> refreshedEntries = state.entries;
+      try {
+        final listed = await storage.listEntries();
+        if (epoch != _portfolioEpoch) return;
+        if (listed.isNotEmpty) refreshedEntries = listed;
+      } catch (_) {}
+      if (epoch != _portfolioEpoch) return;
+      _activePassword = null;
+      state = state.copyWith(
+        isLoading: false,
+        clearClient: true,
+        activeEntry: entry,
+        entries: refreshedEntries,
+        errorMessage: e.toString(),
+        requiresPassword: e is IncorrectPortfolioPasswordException,
+      );
+      unawaited(homeWidget.clearWidgetAndAlerts());
     }
   }
 
-  Future<void> refreshHomeWidgetNow({bool? overrideDiscreet}) async {
-    final client = state.client;
-    final entry = state.activeEntry;
-    if (client != null && entry != null) {
-      await _syncHomeWidget(client, entry, overrideDiscreet: overrideDiscreet);
-    }
-  }
+  // ---------------------------------------------------------------------------
+  // VIEW FILTERS & WIDGET REFRESH
+  // ---------------------------------------------------------------------------
 
   Future<void> _syncHomeWidget(
     PortfolioClient client,
     PortfolioFileEntry entry, {
     bool? overrideDiscreet,
-  }) async {
-    if (!Platform.isAndroid) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final widgetDiscreet = overrideDiscreet ?? (prefs.getBool('app_widget_discreet') ?? false);
-      final period = state.period;
-      final customStart = state.customStartDate;
-      final now = DateTime.now();
-
-      // Offload widget analytics computation to a top-level background isolate (zero `this` capture!)
-      final widgetData = await _computeWidgetDataInIsolate(
+    bool forceImmediate = false,
+  }) =>
+      homeWidget.syncWidget(
         client,
-        period,
-        customStart,
-        now,
+        entry,
+        period: state.period,
+        customStartDate: state.customStartDate,
+        revision: state.revision,
+        hasScopeFilter: state.hasScopeFilter,
+        overrideDiscreet: overrideDiscreet,
+        forceImmediate: forceImmediate,
       );
 
-      final dailyStr = '24h ${AppFormatters.percent(widgetData.dailyRatio)}';
-      await NativeBridge.updateHomeWidget(
-        name: entry.name,
-        wealth: widgetDiscreet
-            ? AppFormatters.percent(widgetData.ttwror)
-            : AppFormatters.currency(widgetData.totalWealthBase, currencyCode: widgetData.baseCurrency),
-        perf: widgetDiscreet
-            ? currentAppL10n.ctrlWidgetDiscreetPerf
-            : 'TTWROR ${AppFormatters.percent(widgetData.ttwror)}',
-        daily: dailyStr,
-        updated: AppFormatters.dateShort(now),
-        sparkline: widgetData.spark,
-        discreet: widgetDiscreet,
-        isPerfNegative: widgetData.ttwror < 0,
-        isDailyNegative: widgetData.dailyRatio < 0,
+  Future<void> refreshHomeWidgetNow({bool? overrideDiscreet}) async {
+    final client = state.client;
+    final entry = state.activeEntry;
+    if (client != null && entry != null) {
+      await _syncHomeWidget(
+        client,
+        entry,
+        overrideDiscreet: overrideDiscreet,
+        forceImmediate: true,
       );
-    } catch (e) {
-      AppLogger.warn('HomeWidget', 'Widget refresh failed', e);
+    } else {
+      await homeWidget.clearWidget();
     }
   }
 
@@ -341,10 +479,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
   void setCustomStartDate(DateTime startDate) {
     final normalized = DateTime(startDate.year, startDate.month, startDate.day);
-    state = state.copyWith(
-      period: ReportingPeriod.custom,
-      customStartDate: normalized,
-    );
+    state = state.copyWith(period: ReportingPeriod.custom, customStartDate: normalized);
     unawaited(_savePeriodPrefs(period: ReportingPeriod.custom, customStartDate: normalized));
   }
 
@@ -352,71 +487,46 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     if (portfolioUuid == null && accountUuid == null) {
       state = state.copyWith(clearScopeFilter: true);
     } else {
-      state = state.copyWith(
-        clearScopeFilter: true,
-      ).copyWith(
-        selectedPortfolioUuid: portfolioUuid,
-        selectedAccountUuid: accountUuid,
+      state = state
+          .copyWith(clearScopeFilter: true)
+          .copyWith(selectedPortfolioUuid: portfolioUuid, selectedAccountUuid: accountUuid);
+    }
+  }
+
+  void clearPendingConflict() => state = state.copyWith(clearPendingConflict: true);
+  void clearSafConflict() => state = state.copyWith(clearSafConflict: true);
+
+  // ---------------------------------------------------------------------------
+  // ATOMIC CLIENT MUTATION & PERSISTENCE PIPELINE
+  // ---------------------------------------------------------------------------
+
+  /// Executes an in-memory [mutator] on the active [PortfolioClient], persists
+  /// atomically with automatic rollback on failure, and optionally refreshes
+  /// background alerts. Returning `null` from [mutator] signals a no-op.
+  Future<void> mutateClient(
+    VoidCallback? Function(PortfolioClient client) mutator, {
+    bool persist = true,
+    bool syncBackgroundAlerts = false,
+    bool requestNotificationPermission = false,
+  }) async {
+    final client = state.client;
+    if (client == null) return;
+    final rollback = mutator(client);
+    if (rollback == null) return;
+    if (persist) {
+      await persistMutation(onErrorRollback: rollback);
+    }
+    if (syncBackgroundAlerts) {
+      unawaited(
+        homeWidget.syncBackgroundAlerts(
+          client,
+          requestPermission: requestNotificationPermission,
+        ),
       );
     }
   }
 
-  void clearPendingConflict() {
-    state = state.copyWith(clearPendingConflict: true);
-  }
-
-  Future<List<File>> listSnapshotsForActive() async {
-    final entry = state.activeEntry;
-    if (entry == null) return const [];
-    return _storage.listBackupsFor(entry.id);
-  }
-
-  Future<void> createManualSnapshot() async {
-    final entry = state.activeEntry;
-    if (entry == null) return;
-    await _storage.createManualBackup(entry);
-  }
-
-  Future<void> restoreSnapshot(File backupFile, {String? password}) async {
-    final entry = state.activeEntry;
-    if (entry == null) return;
-    final epoch = ++_portfolioEpoch;
-    final capturedPwd = _activePassword;
-    final pwd = password ??
-        capturedPwd ??
-        (entry.format.isEncrypted ? await _vault.readPortfolioPassword(entry.id) : null);
-    if (epoch != _portfolioEpoch) return;
-    final (updated, decoded) = await _storage.restoreBackup(
-      entry,
-      backupFile,
-      password: pwd,
-    );
-    if (epoch != _portfolioEpoch) return;
-    if (pwd != null && decoded.format.isEncrypted) {
-      _activePassword = pwd;
-      await _vault.savePortfolioPassword(updated.id, pwd);
-      if (epoch != _portfolioEpoch) return;
-    } else if (!decoded.format.isEncrypted) {
-      _activePassword = null;
-    }
-    final entries = await _storage.listEntries();
-    if (epoch != _portfolioEpoch) return;
-    state = state.copyWith(
-      isLoading: false,
-      client: decoded.client,
-      activeEntry: updated,
-      entries: entries,
-      clearScopeFilter: true,
-      clearPendingConflict: true,
-      clearSafConflict: true,
-      clearError: true,
-      revision: state.revision + 1,
-    );
-    unawaited(_syncHomeWidget(decoded.client, updated));
-    unawaited(BackgroundAlertsScheduler.syncForClient(decoded.client));
-  }
-
-  Future<void> _persistMutation({
+  Future<void> persistMutation({
     bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool? includeCachedQuotes,
@@ -428,358 +538,56 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     final epoch = _portfolioEpoch;
     final entryId = entry.id;
     final capturedPwd = _activePassword;
-    _mutationSeq++;
-    try {
-      final writeCachedQuotes = includeCachedQuotes ?? await _shouldPersistQuotesToFile();
-      final updatedEntry = await _storage.saveClient(
-        entry,
-        client,
-        password: capturedPwd,
-        markUnsynced: markUnsynced,
-        forceOverwriteSaf: forceOverwriteSaf,
-        includeCachedQuotes: writeCachedQuotes,
-      );
-      final entries = await _storage.listEntries();
-      if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
-        state = state.copyWith(entries: entries);
-        return;
-      }
-      state = state.copyWith(
-        activeEntry: updatedEntry,
-        entries: entries,
-        clearSafConflict: true,
-        clearError: true,
-        revision: state.revision + 1,
-      );
-      unawaited(_syncHomeWidget(client, updatedEntry));
-    } on SafConflictException catch (e) {
-      AppLogger.warn('SAF', 'External modification conflict detected', e);
-      final entries = await _storage.listEntries();
-      if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
-        state = state.copyWith(entries: entries);
-        return;
-      }
-      state = state.copyWith(
-        activeEntry: e.entry,
-        entries: entries,
-        pendingSafConflict: e.message,
-        revision: state.revision + 1,
-      );
-      unawaited(_syncHomeWidget(client, e.entry));
-    } catch (e) {
-      onErrorRollback?.call();
-      AppLogger.error('Storage', 'Save mutation failed', e);
-      if (epoch == _portfolioEpoch && state.activeEntry?.id == entryId) {
+
+    await runSerializedMutation(() async {
+      try {
+        final writeCachedQuotes = includeCachedQuotes ?? await shouldPersistQuotesToFile();
+        final updatedEntry = await storage.saveClient(
+          entry,
+          client,
+          password: capturedPwd,
+          markUnsynced: markUnsynced,
+          forceOverwriteSaf: forceOverwriteSaf,
+          includeCachedQuotes: writeCachedQuotes,
+        );
+        final entries = await storage.listEntries();
+        if (!isSameSession(epoch, entryId)) {
+          state = state.copyWith(entries: entries);
+          return;
+        }
         state = state.copyWith(
-          errorMessage: currentAppL10n.ctrlSaveFailedError('$e'),
+          activeEntry: updatedEntry,
+          entries: entries,
+          clearSafConflict: true,
+          clearError: true,
           revision: state.revision + 1,
         );
-      }
-      rethrow;
-    }
-  }
-
-  void clearSafConflict() {
-    state = state.copyWith(clearSafConflict: true);
-  }
-
-  /// Resolves a SAF conflict by reloading the external file (PC/Syncthing/Nextcloud) in-place.
-  Future<void> resolveSafConflictKeepExternal({String? password}) async {
-    final entry = state.activeEntry;
-    if (entry == null || entry.safUri == null) return;
-    final epoch = ++_portfolioEpoch;
-    final pwd = password ?? _activePassword;
-    state = state.copyWith(isSyncing: true, clearError: true);
-    try {
-      final decoded = await _storage.loadFromEntry(
-        entry,
-        password: pwd,
-        createBackupBeforeSafOverwrite: true,
-        resetUnsyncedOnSafReload: true,
-      );
-      if (epoch != _portfolioEpoch) return;
-      final entries = await _storage.listEntries();
-      if (epoch != _portfolioEpoch) return;
-      final updated = entries.firstWhere((e) => e.id == entry.id, orElse: () => entry);
-      if (pwd != null && decoded.format.isEncrypted) {
-        _activePassword = pwd;
-        await _vault.savePortfolioPassword(updated.id, pwd);
-        if (epoch != _portfolioEpoch) return;
-      }
-      state = state.copyWith(
-        isSyncing: false,
-        client: decoded.client,
-        activeEntry: updated,
-        entries: entries,
-        clearSafConflict: true,
-        revision: state.revision + 1,
-      );
-      unawaited(_syncHomeWidget(decoded.client, updated));
-    } catch (e) {
-      AppLogger.error('SAF', 'Reload external SAF document failed', e);
-      if (epoch == _portfolioEpoch) {
-        state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlSafError('$e'));
-      }
-      rethrow;
-    }
-  }
-
-  /// Resolves a SAF conflict by forcing the mobile version onto the linked SAF document.
-  Future<void> resolveSafConflictForceLocal() async {
-    await _persistMutation(markUnsynced: false, forceOverwriteSaf: true);
-  }
-
-  /// Captures the active portfolio identity, epoch, and persisted mutation sequence
-  /// before an external async upload (e.g. WebDAV) starts, so post-upload metadata
-  /// updates can detect mid-upload local edits or portfolio switches.
-  ({String entryId, int epoch, int mutationSeq})? captureSyncSnapshot() {
-    final entry = state.activeEntry;
-    if (entry == null) return null;
-    return (entryId: entry.id, epoch: _portfolioEpoch, mutationSeq: _mutationSeq);
-  }
-
-  /// Updates a portfolio's WebDAV href & ETag metadata atomically in the registry.
-  /// Pass [entryId], [startEpoch], and [startMutationSeq] from [captureSyncSnapshot]
-  /// taken BEFORE the WebDAV upload begins so mid-upload edits preserve
-  /// `hasUnsyncedChanges = true` and portfolio switches never stamp the wrong entry.
-  Future<void> updateActiveEntryWebDav({
-    required String href,
-    required String? etag,
-    String? entryId,
-    int? startEpoch,
-    int? startMutationSeq,
-  }) async {
-    final targetEntryId = entryId ?? state.activeEntry?.id;
-    if (targetEntryId == null) return;
-    final epoch = startEpoch ?? _portfolioEpoch;
-    final baselineMutationSeq = startMutationSeq ?? _mutationSeq;
-
-    bool isSameContext() =>
-        epoch == _portfolioEpoch && state.activeEntry?.id == targetEntryId;
-    bool wasMutatedLocally() => _mutationSeq != baselineMutationSeq;
-
-    var updated = await _storage.updateEntryMetadata(
-      targetEntryId,
-      (curr) {
-        final sameContext = isSameContext();
-        final mutated = sameContext && wasMutatedLocally();
-        return curr.copyWith(
-          webdavHref: href,
-          webdavEtag: etag,
-          clearWebdavEtag: etag == null,
-          hasUnsyncedChanges: sameContext ? mutated : curr.hasUnsyncedChanges,
-        );
-      },
-    );
-    if (updated != null) {
-      // Re-check in case a persisted local mutation occurred while updateEntryMetadata awaited.
-      if (isSameContext() && !updated.hasUnsyncedChanges && wasMutatedLocally()) {
-        updated = await _storage.updateEntryMetadata(
-              targetEntryId,
-              (curr) => curr.copyWith(hasUnsyncedChanges: true),
-            ) ??
-            updated.copyWith(hasUnsyncedChanges: true);
-      }
-      final entries = await _storage.listEntries();
-      if (!isSameContext()) {
-        state = state.copyWith(entries: entries);
-        return;
-      }
-      final finalEntry =
-          wasMutatedLocally() ? updated.copyWith(hasUnsyncedChanges: true) : updated;
-      state = state.copyWith(activeEntry: finalEntry, entries: entries);
-    }
-  }
-
-  /// Replaces the active portfolio file bytes in-place (e.g., on WebDAV 412 conflict reload).
-  Future<void> replaceActivePortfolioBytes({
-    required Uint8List bytes,
-    String? password,
-    String? webdavHref,
-    String? webdavEtag,
-    String? driveFileId,
-    String? driveMd5,
-    DateTime? driveModifiedTime,
-  }) async {
-    final entry = state.activeEntry;
-    if (entry == null) return;
-    final epoch = ++_portfolioEpoch;
-    final pwd = password ?? _activePassword;
-    state = state.copyWith(isSyncing: true, clearError: true);
-    try {
-      final decoded = await decodePortfolioInIsolate(bytes, password: pwd);
-      if (epoch != _portfolioEpoch) return;
-      await _storage.hydrateFxRatesCache(decoded.client);
-      await _storage.hydrateQuotesCache(decoded.client);
-      if (epoch != _portfolioEpoch) return;
-      final updated = await _storage.replaceFileBytesAtomic(
-        entry,
-        bytes,
-        format: decoded.format,
-        driveFileId: driveFileId ?? entry.driveFileId,
-        webdavHref: webdavHref ?? entry.webdavHref,
-        webdavEtag: webdavEtag ?? entry.webdavEtag,
-        lastSyncedMd5: driveMd5,
-        lastSyncedRemoteModified: driveModifiedTime,
-        hasUnsyncedChanges: false,
-      );
-      if (epoch != _portfolioEpoch) return;
-      if (pwd != null && decoded.format.isEncrypted) {
-        _activePassword = pwd;
-        await _vault.savePortfolioPassword(updated.id, pwd);
-        if (epoch != _portfolioEpoch) return;
-      }
-      final entries = await _storage.listEntries();
-      if (epoch != _portfolioEpoch) return;
-      state = state.copyWith(
-        isSyncing: false,
-        client: decoded.client,
-        activeEntry: updated,
-        entries: entries,
-        clearPendingConflict: true,
-        clearSafConflict: true,
-        revision: state.revision + 1,
-      );
-      unawaited(_syncHomeWidget(decoded.client, updated));
-    } catch (e) {
-      AppLogger.error('Storage', 'In-place portfolio replace failed', e);
-      if (epoch == _portfolioEpoch) {
-        state = state.copyWith(isSyncing: false, errorMessage: currentAppL10n.ctrlReplaceError('$e'));
-      }
-      rethrow;
-    }
-  }
-
-  /// Changes the storage format of the active portfolio (e.g. ZIP -> AES-256 Encrypted XML
-  /// or Binary Protobuf) atomically, updating the hardware-backed Keystore/Keychain ONLY
-  /// after the converted file has been durably written to disk (and SAF if linked).
-  ///
-  /// Throws [LossyFormatConversionException] if converting between XML and Protobuf
-  /// would discard format-specific preserved desktop metadata unless
-  /// [allowLossyCrossFormatConversion] is explicitly set to `true`.
-  Future<void> convertActivePortfolioFormat({
-    required PortfolioFileFormat targetFormat,
-    String? password,
-    bool allowLossyCrossFormatConversion = false,
-  }) async {
-    final client = state.client;
-    final entry = state.activeEntry;
-    if (client == null || entry == null) return;
-    final epoch = _portfolioEpoch;
-    final entryId = entry.id;
-
-    if (targetFormat.isEncrypted && (password == null || password.isEmpty)) {
-      throw ArgumentError('Password required for AES-256 encryption');
-    }
-
-    final lostFields = client.getCrossFormatLossyFields(
-      fromFormat: entry.format,
-      targetFormat: targetFormat,
-    );
-    if (lostFields.isNotEmpty && !allowLossyCrossFormatConversion) {
-      throw LossyFormatConversionException(
-        fromFormat: entry.format,
-        targetFormat: targetFormat,
-        lostFields: lostFields,
-      );
-    }
-
-    final targetPassword = targetFormat.isEncrypted ? password : null;
-    final writeCachedQuotes = await _shouldPersistQuotesToFile();
-    if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) return;
-    _mutationSeq++;
-    final PortfolioFileEntry saved;
-    try {
-      saved = await _storage.convertEntryFormat(
-        entry,
-        client,
-        targetFormat: targetFormat,
-        password: targetPassword,
-        includeCachedQuotes: writeCachedQuotes,
-      );
-    } on SafConflictException catch (e) {
-      AppLogger.warn('SAF', 'External modification conflict detected during format conversion', e);
-      if (epoch == _portfolioEpoch && state.activeEntry?.id == entryId) {
+        unawaited(_syncHomeWidget(client, updatedEntry));
+      } on SafConflictException catch (e) {
+        AppLogger.warn('SAF', 'External modification conflict detected', e);
+        final entries = await storage.listEntries();
+        if (!isSameSession(epoch, entryId)) {
+          state = state.copyWith(entries: entries);
+          return;
+        }
         state = state.copyWith(
+          activeEntry: e.entry,
+          entries: entries,
           pendingSafConflict: e.message,
           revision: state.revision + 1,
         );
+        unawaited(_syncHomeWidget(client, e.entry));
+      } catch (e) {
+        onErrorRollback?.call();
+        AppLogger.error('Storage', 'Save mutation failed', e);
+        if (isSameSession(epoch, entryId)) {
+          state = state.copyWith(
+            errorMessage: currentAppL10n.ctrlSaveFailedError('$e'),
+            revision: state.revision + 1,
+          );
+        }
+        rethrow;
       }
-      rethrow;
-    }
-
-    // Only update hardware Keystore/Keychain AFTER persistence succeeded.
-    try {
-      if (targetFormat.isEncrypted) {
-        await _vault.savePortfolioPassword(saved.id, targetPassword!);
-      } else {
-        await _vault.deletePortfolioPassword(saved.id);
-      }
-    } catch (e) {
-      AppLogger.error('SecureVault', 'Failed to sync Keystore after format conversion', e);
-    }
-
-    final entries = await _storage.listEntries();
-    if (epoch != _portfolioEpoch || state.activeEntry?.id != entryId) {
-      state = state.copyWith(entries: entries);
-      return;
-    }
-    _activePassword = targetPassword;
-    state = state.copyWith(
-      activeEntry: saved,
-      entries: entries,
-      clearSafConflict: true,
-      clearError: true,
-      revision: state.revision + 1,
-    );
+    });
   }
-
-  PortfolioState get _s => state;
-  set _s(PortfolioState v) => state = v;
-}
-
-Future<
-    ({
-      double totalWealthBase,
-      String baseCurrency,
-      double dailyRatio,
-      double ttwror,
-      List<double> spark,
-    })> _computeWidgetDataInIsolate(
-  PortfolioClient client,
-  ReportingPeriod period,
-  DateTime? customStart,
-  DateTime now,
-) {
-  return Isolate.run(() {
-    final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(client);
-    final start = PortfolioAnalyticsEngine.resolvePeriodStart(
-      client,
-      period,
-      now,
-      customStartDate: customStart,
-    );
-    final perf = PortfolioAnalyticsEngine.computePerformance(
-      client,
-      startDate: start,
-      endDate: now,
-    );
-
-    final raw = perf.series;
-    final spark = <double>[];
-    if (raw.length >= 2) {
-      final count = raw.length <= 24 ? raw.length : 24;
-      final step = (raw.length - 1) / (count - 1);
-      for (int i = 0; i < count; i++) {
-        spark.add(raw[(i * step).round()].cumulativeTtwror * 100.0);
-      }
-    }
-    return (
-      totalWealthBase: stmt.totalWealthBase,
-      baseCurrency: stmt.baseCurrency,
-      dailyRatio: stmt.totalDailyChangeRatio,
-      ttwror: perf.ttwror,
-      spark: spark,
-    );
-  });
 }

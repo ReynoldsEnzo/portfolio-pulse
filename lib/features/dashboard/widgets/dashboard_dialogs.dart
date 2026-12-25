@@ -14,11 +14,13 @@ extension _DashboardDialogs on _DashboardScreenState {
         ? firstAllowed
         : (currentStart.isAfter(now) ? now : currentStart);
 
+    final defaultFirst = DateTime(1900);
+    final firstDate = initial.isBefore(defaultFirst) ? initial : defaultFirst;
     final picked = await showDatePicker(
       context: context,
       helpText: context.l10n.dashPickStartDateHelp,
       initialDate: initial,
-      firstDate: DateTime(1990),
+      firstDate: firstDate,
       lastDate: now,
     );
     if (picked != null && mounted) {
@@ -196,7 +198,7 @@ extension _DashboardDialogs on _DashboardScreenState {
     if (sec == null) return;
     final result = await showDialog<({double amount, double? price, double fees})>(
       context: context,
-      builder: (_) => _QuickDcaConfirmDialog(
+      builder: (_) => QuickDcaConfirmDialog(
         client: client,
         plan: plan,
         security: sec,
@@ -205,7 +207,7 @@ extension _DashboardDialogs on _DashboardScreenState {
     if (result == null || !mounted || _isExecutingQuickDca) return;
     _isExecutingQuickDca = true;
     try {
-      await ref.read(portfolioProvider.notifier).executeInvestmentPlanNow(
+      await ref.read(portfolioCrudProvider).executeInvestmentPlanNow(
             plan,
             customAmount: result.amount,
             customUnitPrice: result.price,
@@ -260,22 +262,23 @@ extension _DashboardDialogs on _DashboardScreenState {
     SyncResult res,
     String action,
   ) async {
+    final sync = ref.read(syncCoordinatorProvider);
     final notifier = ref.read(portfolioProvider.notifier);
     try {
       if (action == 'local') {
-        final out = await notifier.syncWithGoogleDrive(forceOverwriteRemote: true);
+        final out = await sync.syncWithGoogleDrive(forceOverwriteRemote: true);
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(out.message)));
         }
       } else if (action == 'remote' && res.remoteInfo != null) {
         SyncResult out;
         try {
-          out = await notifier.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
+          out = await sync.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
         } on IncorrectPortfolioPasswordException {
           if (!context.mounted) return;
           final pwd = await _askPasswordPrompt(context, context.l10n.dashEncryptedDriveFileTitle);
           if (pwd == null || pwd.isEmpty || !mounted) return;
-          out = await notifier.resolveDriveConflictKeepRemote(
+          out = await sync.resolveDriveConflictKeepRemote(
             res.remoteInfo!.id,
             password: pwd,
           );
@@ -284,13 +287,8 @@ extension _DashboardDialogs on _DashboardScreenState {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(out.message)));
         }
       } else if (action == 'copy') {
-        final entry = ref.read(portfolioProvider).activeEntry;
-        if (entry != null) {
-          final bytes = await File(entry.localPath).readAsBytes();
-          if (!mounted) return;
-          final drive = ref.read(driveSyncServiceProvider);
-          final ts = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
-          await drive.saveAsNewCopyOnDrive('${entry.name}_mobile_$ts.portfolio', bytes);
+        final saved = await sync.saveDriveBackupCopyForActive();
+        if (saved != null) {
           notifier.clearPendingConflict();
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -309,22 +307,24 @@ extension _DashboardDialogs on _DashboardScreenState {
   }
 }
 
-class _QuickDcaConfirmDialog extends StatefulWidget {
+class QuickDcaConfirmDialog extends StatefulWidget {
   final PortfolioClient client;
   final InvestmentPlan plan;
   final Security security;
 
-  const _QuickDcaConfirmDialog({
+  const QuickDcaConfirmDialog({
+    super.key,
     required this.client,
     required this.plan,
     required this.security,
   });
 
   @override
-  State<_QuickDcaConfirmDialog> createState() => _QuickDcaConfirmDialogState();
+  State<QuickDcaConfirmDialog> createState() => _QuickDcaConfirmDialogState();
 }
 
-class _QuickDcaConfirmDialogState extends State<_QuickDcaConfirmDialog> {
+class _QuickDcaConfirmDialogState extends State<QuickDcaConfirmDialog> {
+  final _formKey = GlobalKey<FormState>();
   late final TextEditingController _amountCtrl;
   late final TextEditingController _priceCtrl;
   late final TextEditingController _feesCtrl;
@@ -335,7 +335,7 @@ class _QuickDcaConfirmDialogState extends State<_QuickDcaConfirmDialog> {
     _amountCtrl = TextEditingController(text: widget.plan.amount.toStringAsFixed(2));
     _priceCtrl = TextEditingController(
       text: widget.security.latestPrice > 0
-          ? widget.security.latestPrice.toStringAsFixed(2)
+          ? AppFormatters.editablePrice(widget.security.latestPrice)
           : '',
     );
     _feesCtrl = TextEditingController(text: widget.plan.fees.toStringAsFixed(2));
@@ -349,15 +349,34 @@ class _QuickDcaConfirmDialogState extends State<_QuickDcaConfirmDialog> {
     super.dispose();
   }
 
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    final parsedAmount = AppFormatters.parseNumber(_amountCtrl.text);
+    final rawPrice = _priceCtrl.text.trim();
+    final parsedPrice = rawPrice.isEmpty ? null : AppFormatters.parseNumber(rawPrice);
+    final rawFees = _feesCtrl.text.trim();
+    final parsedFees = rawFees.isEmpty ? 0.0 : AppFormatters.parseNumber(rawFees);
+    if (parsedAmount == null || parsedAmount <= 0) return;
+    if (rawPrice.isNotEmpty && (parsedPrice == null || parsedPrice <= 0)) return;
+    if (parsedFees == null || parsedFees < 0) return;
+
+    Navigator.pop(context, (
+      amount: parsedAmount,
+      price: parsedPrice,
+      fees: parsedFees,
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final acc = widget.client.findAccountByUuid(widget.plan.accountUuid);
     final txCurrency = acc?.currencyCode ?? widget.security.currencyCode;
-    final isCrossCurrency = txCurrency.toUpperCase() != widget.security.currencyCode.toUpperCase();
-    final amt = double.tryParse(_amountCtrl.text.replaceAll(',', '.')) ?? 0.0;
-    final price = double.tryParse(_priceCtrl.text.replaceAll(',', '.')) ?? 0.0;
-    final fees = double.tryParse(_feesCtrl.text.replaceAll(',', '.')) ?? 0.0;
+    final isCrossCurrency =
+        !PortfolioClient.isSameCurrencyUnit(txCurrency, widget.security.currencyCode);
+    final amt = AppFormatters.parseNumber(_amountCtrl.text) ?? 0.0;
+    final price = AppFormatters.parseNumber(_priceCtrl.text) ?? 0.0;
+    final fees = (AppFormatters.parseNumber(_feesCtrl.text) ?? 0.0).clamp(0.0, double.infinity);
     final netAmt = (amt - fees - widget.plan.taxes).clamp(0.0, double.infinity);
     final netInSecCurrency = isCrossCurrency
         ? widget.client.convertCurrency(netAmt, txCurrency, widget.security.currencyCode, DateTime.now())
@@ -365,53 +384,72 @@ class _QuickDcaConfirmDialogState extends State<_QuickDcaConfirmDialog> {
     final estShares = price > 0 ? (netInSecCurrency / price) : 0.0;
     return AlertDialog(
       title: Text(l10n.dashExecutePlanTitle(widget.plan.name)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(widget.security.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _amountCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: l10n.dashAmountWithCurrency(txCurrency),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.security.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: l10n.dashAmountWithCurrency(txCurrency),
+              ),
+              validator: (v) {
+                final parsed = AppFormatters.parseNumber(v ?? '');
+                return (parsed == null || parsed <= 0) ? l10n.txInvalidAmountError : null;
+              },
+              onChanged: (_) => setState(() {}),
             ),
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _priceCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: l10n.dashPriceWithCurrency(widget.security.currencyCode),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _priceCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: l10n.dashPriceWithCurrency(widget.security.currencyCode),
+                    ),
+                    validator: (v) {
+                      final raw = (v ?? '').trim();
+                      if (raw.isEmpty) return null;
+                      final parsed = AppFormatters.parseNumber(raw);
+                      return (parsed == null || parsed <= 0) ? l10n.txInvalidAmountError : null;
+                    },
+                    onChanged: (_) => setState(() {}),
                   ),
-                  onChanged: (_) => setState(() {}),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _feesCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(labelText: l10n.commonFees),
-                  onChanged: (_) => setState(() {}),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    controller: _feesCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: l10n.commonFees),
+                    validator: (v) {
+                      final raw = (v ?? '').trim();
+                      if (raw.isEmpty) return null;
+                      final parsed = AppFormatters.parseNumber(raw);
+                      return (parsed == null || parsed < 0) ? l10n.txInvalidAmountError : null;
+                    },
+                    onChanged: (_) => setState(() {}),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            l10n.dashEstimatedShares(AppFormatters.shares(estShares)),
-            style: const TextStyle(
-              fontWeight: FontWeight.w700,
-              color: AppColors.primaryLight,
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            Text(
+              l10n.dashEstimatedShares(AppFormatters.shares(estShares)),
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppColors.primaryLight,
+              ),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -419,11 +457,7 @@ class _QuickDcaConfirmDialogState extends State<_QuickDcaConfirmDialog> {
           child: Text(l10n.cancel),
         ),
         FilledButton.icon(
-          onPressed: () => Navigator.pop(context, (
-            amount: double.tryParse(_amountCtrl.text.replaceAll(',', '.')) ?? widget.plan.amount,
-            price: double.tryParse(_priceCtrl.text.replaceAll(',', '.')),
-            fees: double.tryParse(_feesCtrl.text.replaceAll(',', '.')) ?? widget.plan.fees,
-          )),
+          onPressed: _submit,
           icon: const Icon(Icons.check_rounded, size: 18),
           label: Text(l10n.dashConfirmBuy),
         ),
@@ -477,7 +511,7 @@ class _GlobalSearchSheetState extends State<_GlobalSearchSheet> {
             .where((t) =>
                 t.title.toLowerCase().contains(q) ||
                 (t.note?.toLowerCase().contains(q) ?? false) ||
-                t.amountNative.toStringAsFixed(2).contains(q))
+                (!widget.discreet && t.amountNative.toStringAsFixed(2).contains(q)))
             .take(6)
             .toList();
 

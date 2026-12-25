@@ -70,9 +70,14 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-        children: [
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
           // Allocation Donut Summary Card
           FintechCard(
             child: Column(
@@ -164,114 +169,130 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
             style: theme.textTheme.titleLarge,
           ),
           const SizedBox(height: 8),
-
-          ...filtered.map(
-            (pos) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: FintechCard(
-                padding: const EdgeInsets.all(14),
-                onTap: () => context.push('/security/${pos.security.uuid}'),
-                child: Column(
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                pos.security.name,
-                                style: theme.textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                [
-                                  if (pos.security.tickerSymbol != null) pos.security.tickerSymbol!,
-                                  if (pos.security.isin != null) pos.security.isin!,
-                                  '${(pos.weightInPortfolio * 100).toStringAsFixed(1)} %',
-                                ].join(' • '),
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              AppFormatters.currency(
-                                pos.marketValueBase,
-                                currencyCode: curr,
-                                discreet: discreet,
-                              ),
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                            ),
-                            const SizedBox(height: 4),
-                            GainPill(ratio: pos.unrealizedGainRatio, compact: true),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    const Divider(),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _MiniStat(
-                          label: l10n.holdSharesLabel,
-                          value: AppFormatters.shares(pos.shares),
-                        ),
-                        _MiniStat(
-                          label: l10n.holdQuoteLabel,
-                          value: AppFormatters.currency(
-                            pos.latestPriceNative,
-                            currencyCode: pos.security.currencyCode,
-                          ),
-                        ),
-                        _MiniStat(
-                          label: l10n.holdAvgCostFifo,
-                          value: AppFormatters.currency(
-                            pos.averageCostBase,
-                            currencyCode: curr,
-                            discreet: discreet,
-                          ),
-                        ),
-                        _MiniStat(
-                          label: l10n.holdGainLossShort,
-                          value: AppFormatters.currency(
-                            pos.unrealizedGainBase,
-                            currencyCode: curr,
-                            discreet: discreet,
-                            signed: true,
-                          ),
-                          color: pos.unrealizedGainBase >= 0 ? AppColors.gain : AppColors.loss,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                ],
               ),
             ),
           ),
 
-          const SizedBox(height: 14),
-
-          // Cash Accounts Section
-          Text(
-            l10n.holdCashAccountsHeader(stmt.cashAccounts.length),
-            style: theme.textTheme.titleLarge,
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: filtered.length,
+              itemBuilder: (context, index) {
+                final pos = filtered[index];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: FintechCard(
+                    padding: const EdgeInsets.all(14),
+                    onTap: () => context.push('/security/${pos.security.uuid}'),
+                    child: Column(
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    pos.security.name,
+                                    style: theme.textTheme.titleMedium,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    [
+                                      if (pos.security.tickerSymbol != null) pos.security.tickerSymbol!,
+                                      if (pos.security.isin != null) pos.security.isin!,
+                                      '${(pos.weightInPortfolio * 100).toStringAsFixed(1)} %',
+                                    ].join(' • '),
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  AppFormatters.currency(
+                                    pos.marketValueBase,
+                                    currencyCode: curr,
+                                    discreet: discreet,
+                                  ),
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                ),
+                                const SizedBox(height: 4),
+                                GainPill(ratio: pos.unrealizedGainRatio, compact: true),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        const Divider(),
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _MiniStat(
+                              label: l10n.holdSharesLabel,
+                              value: AppFormatters.shares(pos.shares, discreet: discreet),
+                            ),
+                            _MiniStat(
+                              label: l10n.holdQuoteLabel,
+                              value: AppFormatters.currency(
+                                pos.latestPriceNative,
+                                currencyCode: pos.security.currencyCode,
+                              ),
+                            ),
+                            _MiniStat(
+                              label: l10n.holdAvgCostFifo,
+                              value: AppFormatters.currency(
+                                pos.averageCostBase,
+                                currencyCode: curr,
+                                discreet: discreet,
+                              ),
+                            ),
+                            _MiniStat(
+                              label: l10n.holdGainLossShort,
+                              value: AppFormatters.currency(
+                                pos.unrealizedGainBase,
+                                currencyCode: curr,
+                                discreet: discreet,
+                                signed: true,
+                              ),
+                              color: pos.unrealizedGainBase >= 0 ? AppColors.gain : AppColors.loss,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
-          const SizedBox(height: 8),
-          FintechCard(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              children: [
-                for (int i = 0; i < stmt.cashAccounts.length; i++) ...[
-                  if (i > 0) const Divider(indent: 16, endIndent: 16),
-                  ListTile(
+
+          // Cash Accounts Section Header
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                l10n.holdCashAccountsHeader(stmt.cashAccounts.length),
+                style: theme.textTheme.titleLarge,
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+            sliver: SliverList.builder(
+              itemCount: stmt.cashAccounts.length,
+              itemBuilder: (context, i) {
+                final cash = stmt.cashAccounts[i];
+                return FintechGroupedCardRow(
+                  index: i,
+                  count: stmt.cashAccounts.length,
+                  child: ListTile(
                     onTap: () => context.push('/accounts'),
                     leading: CircleAvatar(
                       backgroundColor: AppColors.gain.withValues(alpha: 0.14),
@@ -282,11 +303,11 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                       ),
                     ),
                     title: Text(
-                      stmt.cashAccounts[i].account.name,
+                      cash.account.name,
                       style: theme.textTheme.titleMedium,
                     ),
                     subtitle: Text(
-                      '${stmt.cashAccounts[i].account.currencyCode} • ${(stmt.cashAccounts[i].weightInPortfolio * 100).toStringAsFixed(1)} %',
+                      '${cash.account.currencyCode} • ${(cash.weightInPortfolio * 100).toStringAsFixed(1)} %',
                       style: theme.textTheme.bodySmall,
                     ),
                     trailing: Column(
@@ -295,17 +316,17 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                       children: [
                         Text(
                           AppFormatters.currency(
-                            stmt.cashAccounts[i].balanceBase,
+                            cash.balanceBase,
                             currencyCode: curr,
                             discreet: discreet,
                           ),
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                         ),
-                        if (stmt.cashAccounts[i].account.currencyCode != curr)
+                        if (cash.account.currencyCode != curr)
                           Text(
                             AppFormatters.currency(
-                              stmt.cashAccounts[i].balanceNative,
-                              currencyCode: stmt.cashAccounts[i].account.currencyCode,
+                              cash.balanceNative,
+                              currencyCode: cash.account.currencyCode,
                               discreet: discreet,
                             ),
                             style: theme.textTheme.bodySmall,
@@ -313,8 +334,8 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                       ],
                     ),
                   ),
-                ],
-              ],
+                );
+              },
             ),
           ),
         ],
