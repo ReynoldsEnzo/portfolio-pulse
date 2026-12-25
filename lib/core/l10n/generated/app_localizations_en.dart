@@ -1295,6 +1295,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fireBeyondHorizon => 'Beyond horizon';
 
   @override
+  String get fireInflationLabel => 'Annual inflation';
+
+  @override
+  String get fireWithdrawalTaxLabel => 'Withdrawal tax rate';
+
+  @override
   String get riskSharpeRatio => 'Sharpe Ratio';
 
   @override
@@ -1569,7 +1575,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'File converted back to standard ZIP XML.';
 
   @override
+  String get setConvertedToProtobufSnack =>
+      'File converted back to standard Protobuf (PPPBV1).';
+
+  @override
   String get setDecryptToZipButton => 'Decrypt (standard ZIP)';
+
+  @override
+  String get setDecryptToProtobufButton => 'Decrypt (standard Protobuf)';
 
   @override
   String setDriveConnectedAs(String email) {

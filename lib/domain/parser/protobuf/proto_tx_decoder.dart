@@ -7,6 +7,7 @@ class _ProtoTxDecoder {
     int typeInt = 0, amount = 0, shares = 0;
     DateTime date = DateTime.now();
     DateTime? updatedAt;
+    DateTime? otherUpdatedAt;
     final units = <TransactionUnit>[];
     final preserved = <Uint8List>[];
 
@@ -28,6 +29,8 @@ class _ProtoTxDecoder {
           otherPortUuid = r.readStringField(wire, field);
         case 7:
           otherUuid = r.readStringField(wire, field);
+        case 8:
+          otherUpdatedAt = _ProtoWireHelpers._decodeUtcInstant(r.readBytesField(wire, field));
         case 9:
           date = _ProtoWireHelpers._decodeLocalDateTime(r.readBytesField(wire, field));
         case 10:
@@ -57,10 +60,58 @@ class _ProtoTxDecoder {
 
     final currencyCode = curr ?? client.baseCurrency;
 
+    // Unpaired/orphaned portfolio transferIn (SECURITY_TRANSFER with destination only)
+    if (typeInt == 4 && portUuid == null && otherPortUuid != null && secUuid != null) {
+      final targetPort = client.findPortfolioByUuid(otherPortUuid);
+      if (targetPort != null) {
+        targetPort.transactions.add(
+          PortfolioTransaction(
+            uuid: otherUuid ?? uuid,
+            date: date,
+            currencyCode: currencyCode,
+            amountRaw: amount,
+            sharesRaw: shares,
+            type: PortfolioTransactionType.transferIn,
+            securityUuid: secUuid,
+            note: note,
+            source: source,
+            units: units,
+            updatedAt: otherUpdatedAt ?? updatedAt,
+            preservedProtobufFields: preserved,
+          ),
+        );
+      }
+      return;
+    }
+
     // Portfolio transactions (0..4, including SECURITY_TRANSFER = 4)
     if (typeInt >= 0 && typeInt <= 4 && portUuid != null && secUuid != null) {
       final port = client.findPortfolioByUuid(portUuid);
-      if (port == null) return;
+      if (port == null) {
+        // Source portfolio missing: still preserve the inbound transfer leg if present.
+        if (typeInt == 4 && otherPortUuid != null) {
+          final targetPort = client.findPortfolioByUuid(otherPortUuid);
+          if (targetPort != null) {
+            targetPort.transactions.add(
+              PortfolioTransaction(
+                uuid: otherUuid ?? uuid,
+                date: date,
+                currencyCode: currencyCode,
+                amountRaw: amount,
+                sharesRaw: shares,
+                type: PortfolioTransactionType.transferIn,
+                securityUuid: secUuid,
+                note: note,
+                source: source,
+                units: units,
+                updatedAt: otherUpdatedAt ?? updatedAt,
+                preservedProtobufFields: preserved,
+              ),
+            );
+          }
+        }
+        return;
+      }
       final pType = switch (typeInt) {
         0 => PortfolioTransactionType.buy,
         1 => PortfolioTransactionType.sell,
@@ -96,7 +147,7 @@ class _ProtoTxDecoder {
             securityUuid: secUuid,
             note: note,
             source: source,
-            updatedAt: updatedAt,
+            updatedAt: otherUpdatedAt ?? updatedAt,
           );
           final cross = CrossEntryRef(
             type: CrossEntryType.portfolioTransfer,
@@ -117,12 +168,12 @@ class _ProtoTxDecoder {
             date: date,
             currencyCode: currencyCode,
             amountRaw: amount,
-            sharesRaw: shares,
+            sharesRaw: 0,
             type: typeInt == 0 ? AccountTransactionType.buy : AccountTransactionType.sell,
             securityUuid: secUuid,
             note: note,
             source: source,
-            updatedAt: updatedAt,
+            updatedAt: otherUpdatedAt ?? updatedAt,
           );
           final cross = CrossEntryRef(
             type: CrossEntryType.buySell,
@@ -140,10 +191,69 @@ class _ProtoTxDecoder {
       return;
     }
 
+    // Unpaired/orphaned account transferIn (CASH_TRANSFER with destination only)
+    if (typeInt == 5 && accUuid == null && otherAccUuid != null) {
+      final toAcc = client.findAccountByUuid(otherAccUuid);
+      if (toAcc != null) {
+        toAcc.transactions.add(
+          AccountTransaction(
+            uuid: otherUuid ?? uuid,
+            date: date,
+            currencyCode: currencyCode,
+            amountRaw: amount,
+            sharesRaw: shares,
+            type: AccountTransactionType.transferIn,
+            securityUuid: secUuid,
+            note: note,
+            source: source,
+            units: units,
+            updatedAt: otherUpdatedAt ?? updatedAt,
+            preservedProtobufFields: preserved,
+          ),
+        );
+      }
+      return;
+    }
+
     // Account transactions (unpaired BUY=0 / SELL=1, and 5..14)
     if (accUuid != null) {
       final acc = client.findAccountByUuid(accUuid);
-      if (acc == null) return;
+      if (acc == null) {
+        // Source account missing: still preserve the inbound transfer leg if present.
+        if (typeInt == 5 && otherAccUuid != null) {
+          final toAcc = client.findAccountByUuid(otherAccUuid);
+          if (toAcc != null) {
+            int destAmountRaw = amount;
+            if (toAcc.currencyCode != currencyCode) {
+              final fxGross = units
+                  .where(
+                    (u) =>
+                        u.type == TransactionUnitType.grossValue &&
+                        u.forexAmountRaw != null &&
+                        (u.forexCurrencyCode == null ||
+                            u.forexCurrencyCode == toAcc.currencyCode),
+                  )
+                  .lastOrNull;
+              if (fxGross != null && fxGross.forexAmountRaw != null) {
+                destAmountRaw = fxGross.forexAmountRaw!;
+              }
+            }
+            toAcc.transactions.add(
+              AccountTransaction(
+                uuid: otherUuid ?? uuid,
+                date: date,
+                currencyCode: toAcc.currencyCode,
+                amountRaw: destAmountRaw,
+                type: AccountTransactionType.transferIn,
+                note: note,
+                source: source,
+                updatedAt: otherUpdatedAt ?? updatedAt,
+              ),
+            );
+          }
+        }
+        return;
+      }
       final aType = switch (typeInt) {
         0 => AccountTransactionType.buy,
         1 => AccountTransactionType.sell,
@@ -199,7 +309,8 @@ class _ProtoTxDecoder {
             amountRaw: destAmountRaw,
             type: AccountTransactionType.transferIn,
             note: note,
-            updatedAt: updatedAt,
+            source: source,
+            updatedAt: otherUpdatedAt ?? updatedAt,
           );
           final cross = CrossEntryRef(
             type: CrossEntryType.accountTransfer,
@@ -244,6 +355,10 @@ class _ProtoTxDecoder {
         default:
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
+    }
+    // Proto3 omits field 4 when fxAmount == 0 even when fxCurrencyCode is set.
+    if (fxAmt == null && fxCurr != null && fxCurr.isNotEmpty) {
+      fxAmt = 0;
     }
     return TransactionUnit(
       type: switch (typeInt) {

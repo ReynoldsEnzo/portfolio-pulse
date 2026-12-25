@@ -12,6 +12,8 @@ typedef _DomainRefMaterializer = bool Function(
 class _XmlCodecHelpers {
   static const String _internalRefAttr = '_pp_xstream_ref';
   static const String _internalAnchorAttr = '_pp_xstream_anchor';
+  static const int _maxXmlRecursionDepth = 128;
+  static const int _maxPreservedNodes = 250000;
   static final RegExp _numericIdRegex = RegExp(r'^\d+$');
   static final RegExp _legacyXStreamDateRegex = RegExp(
     r'^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(?:\s+(UTC|GMT|Z|[+-]\d{2}:?\d{2}))?$',
@@ -57,23 +59,25 @@ class _XmlCodecHelpers {
     _DomainRefMaterializer? materializeDomainRef,
     Set<String>? activeInlinedAnchors,
   }) {
+    final XmlDocumentFragment fragment;
     try {
-      final fragment = XmlDocumentFragment.parse(rawXml);
-      for (final node in fragment.children) {
-        _copyXmlNode(
-          builder,
-          node,
-          parentPath: parentPath,
-          parentSiblingCounts: parentSiblingCounts,
-          refTargetPaths: refTargetPaths,
-          emittedAnchorPaths: emittedAnchorPaths,
-          anchorElements: anchorElements,
-          materializeDomainRef: materializeDomainRef,
-          activeInlinedAnchors: activeInlinedAnchors,
-        );
-      }
-    } catch (_) {
+      fragment = XmlDocumentFragment.parse(rawXml);
+    } on XmlException {
       // Ignore malformed preserved fragment
+      return;
+    }
+    for (final node in fragment.children) {
+      _copyXmlNode(
+        builder,
+        node,
+        parentPath: parentPath,
+        parentSiblingCounts: parentSiblingCounts,
+        refTargetPaths: refTargetPaths,
+        emittedAnchorPaths: emittedAnchorPaths,
+        anchorElements: anchorElements,
+        materializeDomainRef: materializeDomainRef,
+        activeInlinedAnchors: activeInlinedAnchors,
+      );
     }
   }
 
@@ -88,7 +92,13 @@ class _XmlCodecHelpers {
     _DomainRefMaterializer? materializeDomainRef,
     Set<String>? activeInlinedAnchors,
     bool preserveWhitespaceOnlyText = false,
+    int depth = 0,
   }) {
+    if (depth > _maxXmlRecursionDepth) {
+      throw const FormatException(
+        'Preserved XML exceeds maximum recursion depth.',
+      );
+    }
     if (node is XmlElement) {
       final tag = node.name.qualified;
       final refToken = node.getAttribute(_internalRefAttr);
@@ -143,6 +153,7 @@ class _XmlCodecHelpers {
                   materializeDomainRef: materializeDomainRef,
                   activeInlinedAnchors: nextInlining,
                   preserveWhitespaceOnlyText: isLeafTarget,
+                  depth: depth + 1,
                 );
               }
             });
@@ -226,6 +237,7 @@ class _XmlCodecHelpers {
             materializeDomainRef: materializeDomainRef,
             activeInlinedAnchors: activeInlinedAnchors,
             preserveWhitespaceOnlyText: isLeaf,
+            depth: depth + 1,
           );
         }
       });

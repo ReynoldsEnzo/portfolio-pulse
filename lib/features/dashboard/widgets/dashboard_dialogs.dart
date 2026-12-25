@@ -357,6 +357,7 @@ class _QuickDcaConfirmDialogState extends State<QuickDcaConfirmDialog> {
     final rawFees = _feesCtrl.text.trim();
     final parsedFees = rawFees.isEmpty ? 0.0 : AppFormatters.parseNumber(rawFees);
     if (parsedAmount == null || parsedAmount <= 0) return;
+    if (rawPrice.isEmpty && widget.security.latestPrice <= 0) return;
     if (rawPrice.isNotEmpty && (parsedPrice == null || parsedPrice <= 0)) return;
     if (parsedFees == null || parsedFees < 0) return;
 
@@ -416,7 +417,9 @@ class _QuickDcaConfirmDialogState extends State<QuickDcaConfirmDialog> {
                     ),
                     validator: (v) {
                       final raw = (v ?? '').trim();
-                      if (raw.isEmpty) return null;
+                      if (raw.isEmpty) {
+                        return widget.security.latestPrice <= 0 ? l10n.txInvalidAmountError : null;
+                      }
                       final parsed = AppFormatters.parseNumber(raw);
                       return (parsed == null || parsed <= 0) ? l10n.txInvalidAmountError : null;
                     },

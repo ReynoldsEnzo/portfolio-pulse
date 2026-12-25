@@ -13,14 +13,23 @@ class PortfolioAnalyticsEngine {
   /// Determines earliest activity date in the client.
   static DateTime getFirstActivityDate(PortfolioClient client, DateTime fallback) {
     DateTime? earliest;
+    int earliestKey = 1 << 30;
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
-        if (earliest == null || tx.date.isBefore(earliest)) earliest = tx.date;
+        final k = _dayKey(tx.date);
+        if (earliest == null || k < earliestKey) {
+          earliest = tx.date;
+          earliestKey = k;
+        }
       }
     }
     for (final port in client.portfolios) {
       for (final tx in port.transactions) {
-        if (earliest == null || tx.date.isBefore(earliest)) earliest = tx.date;
+        final k = _dayKey(tx.date);
+        if (earliest == null || k < earliestKey) {
+          earliest = tx.date;
+          earliestKey = k;
+        }
       }
     }
     if (earliest == null) return _dayOnly(fallback);
@@ -107,6 +116,26 @@ class PortfolioAnalyticsEngine {
 
   static List<UnifiedTransaction> buildUnifiedTransactions(PortfolioClient client) =>
       _ReportingEngine.buildUnifiedTransactions(client);
+
+  static List<UnifiedTransaction> buildScopedUnifiedTransactions(
+    PortfolioClient client, {
+    String? portfolioUuid,
+    String? accountUuid,
+  }) =>
+      _ReportingEngine.buildScopedUnifiedTransactions(
+        client,
+        portfolioUuid: portfolioUuid,
+        accountUuid: accountUuid,
+      );
+
+  static UnifiedTransaction? resolveCanonicalTransaction(
+    PortfolioClient client,
+    UnifiedTransaction tx,
+  ) =>
+      _ReportingEngine.resolveCanonicalTransaction(client, tx);
+
+  static bool isSyntheticEnvelopeAccountUuid(String uuid) =>
+      _EnvelopeFilterEngine.isSyntheticEnvelopeAccountUuid(uuid);
 
   static double _solveIrr(List<(DateTime, double)> cashFlows) =>
       _RiskMetricsEngine._solveIrr(cashFlows);
@@ -212,6 +241,8 @@ class PortfolioAnalyticsEngine {
     required int horizonYears,
     required double targetMonthlyPassiveIncome,
     double safeWithdrawalRate = 0.04,
+    double annualInflationRate = 0.0,
+    double withdrawalTaxRate = 0.0,
   }) =>
       _FireAndForecastEngine.computeFireProjection(
         currentWealth: currentWealth,
@@ -220,6 +251,8 @@ class PortfolioAnalyticsEngine {
         horizonYears: horizonYears,
         targetMonthlyPassiveIncome: targetMonthlyPassiveIncome,
         safeWithdrawalRate: safeWithdrawalRate,
+        annualInflationRate: annualInflationRate,
+        withdrawalTaxRate: withdrawalTaxRate,
       );
 
   static DividendForecastReport computeDividendForecast(
@@ -345,6 +378,84 @@ class PortfolioAnalyticsEngine {
     return amount * info.rate;
   }
 
+  /// Pairs internal account transfers across [client] (both explicit crossEntry links
+  /// and unmatched same-currency/same-amount transfers within 30 days) so both
+  /// [_StatementEngine] and [_PerformanceEngine] account identically for delayed
+  /// in-transit cash.
+  static ({
+    Set<String> pairedTxUuids,
+    List<(AccountTransaction outTx, AccountTransaction inTx)> pairs,
+  }) _pairInternalAccountTransfers(PortfolioClient client) {
+    final pairedTxUuids = <String>{};
+    final pairs = <(AccountTransaction, AccountTransaction)>[];
+    if (client.accounts.length < 2) {
+      return (pairedTxUuids: pairedTxUuids, pairs: pairs);
+    }
+
+    final accInByUuid = <String, (Account acc, AccountTransaction tx)>{};
+    final unmatchedOuts = <(Account acc, AccountTransaction tx)>[];
+    final unmatchedIns = <(Account acc, AccountTransaction tx)>[];
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (tx.type == AccountTransactionType.transferIn) {
+          accInByUuid[tx.uuid] = (acc, tx);
+        }
+      }
+    }
+
+    void registerPair(AccountTransaction outTx, AccountTransaction inTx) {
+      pairedTxUuids.add(outTx.uuid);
+      pairedTxUuids.add(inTx.uuid);
+      pairs.add((outTx, inTx));
+    }
+
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (tx.type == AccountTransactionType.transferOut) {
+          final toTxUuid = tx.crossEntry?.accountToTxUuid;
+          final target = toTxUuid != null ? accInByUuid[toTxUuid] : null;
+          if (target != null && target.$1.uuid != acc.uuid) {
+            registerPair(tx, target.$2);
+          } else {
+            unmatchedOuts.add((acc, tx));
+          }
+        }
+      }
+    }
+    for (final entry in accInByUuid.values) {
+      if (!pairedTxUuids.contains(entry.$2.uuid)) {
+        unmatchedIns.add(entry);
+      }
+    }
+    unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+    unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+    final usedIns = <int>{};
+    for (final (outAcc, outTx) in unmatchedOuts) {
+      int bestIdx = -1;
+      int bestScore = 1 << 30;
+      for (int i = 0; i < unmatchedIns.length; i++) {
+        if (usedIns.contains(i)) continue;
+        final (inAcc, inTx) = unmatchedIns[i];
+        if (inAcc.uuid == outAcc.uuid) continue;
+        if (!PortfolioClient.isSameCurrencyUnit(inTx.currencyCode, outTx.currencyCode)) continue;
+        if (inTx.amountRaw != outTx.amountRaw) continue;
+        final deltaDays = _calendarDaysBetween(outTx.date, inTx.date);
+        if (deltaDays.abs() > 30) continue;
+        final score = deltaDays >= 0 ? deltaDays : 100 + deltaDays.abs();
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        usedIns.add(bestIdx);
+        registerPair(outTx, unmatchedIns[bestIdx].$2);
+      }
+    }
+
+    return (pairedTxUuids: pairedTxUuids, pairs: pairs);
+  }
+
   /// Sums all [TransactionUnit] entries matching [unitType] in [client.baseCurrency],
   /// honoring both direct forex metadata on the unit itself and broker-embedded
   /// `GROSS_VALUE` forex units on the parent transaction.
@@ -353,8 +464,9 @@ class PortfolioAnalyticsEngine {
     List<TransactionUnit> units,
     TransactionUnitType unitType,
     String txCurrencyCode,
-    DateTime date,
-  ) {
+    DateTime date, {
+    void Function(String currency)? onFallbackCurrency,
+  }) {
     final rawBase = client.baseCurrency.trim();
     final baseUnit = PortfolioClient.resolveCurrencyUnit(rawBase);
     double total = 0.0;
@@ -376,7 +488,14 @@ class PortfolioAnalyticsEngine {
         }
       }
       final unitCurr = u.currencyCode.trim().isNotEmpty ? u.currencyCode : txCurrencyCode;
-      total += _txAmountInBase(client, u.amount, unitCurr, date, units);
+      total += _txAmountInBase(
+        client,
+        u.amount,
+        unitCurr,
+        date,
+        units,
+        onFallbackCurrency: onFallbackCurrency,
+      );
     }
     return total;
   }

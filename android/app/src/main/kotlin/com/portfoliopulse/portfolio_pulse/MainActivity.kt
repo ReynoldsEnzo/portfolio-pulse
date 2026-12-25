@@ -16,6 +16,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -85,6 +88,22 @@ internal object ColdStartFlagSecurePolicy {
      */
     fun shouldEnable(persistedPreference: Boolean?): Boolean =
         persistedPreference ?: true
+}
+
+internal object SafTruncationPolicy {
+    /**
+     * Returns `true` ONLY when a `truncate(0)` failure is confirmed to come from a
+     * non-seekable streaming pipe/socket descriptor (never a regular file where skipping
+     * truncation would leave trailing stale bytes and corrupt ZIP/AES-CBC payloads).
+     */
+    fun canSkipTruncateOnNonSeekableStream(
+        isConfirmedPipeOrSocket: Boolean,
+        statSize: Long,
+        isEspipeErrno: Boolean
+    ): Boolean {
+        if (isConfirmedPipeOrSocket) return true
+        return statSize < 0L && isEspipeErrno
+    }
 }
 
 class MainActivity : FlutterFragmentActivity(), SensorEventListener {
@@ -557,42 +576,86 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         return out.toByteArray()
     }
 
+    private fun isEspipeCause(error: Throwable): Boolean {
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is ErrnoException && cur.errno == OsConstants.ESPIPE) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+
     private fun writeSafDocumentBytes(uri: Uri, bytes: ByteArray) {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
             !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName)
         ) {
             throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
         }
-        try {
-            val out = contentResolver.openOutputStream(uri, "wt")
-            if (out != null) {
-                out.use {
-                    it.write(bytes)
-                    it.flush()
-                }
-                return
-            }
+        val wtStream = try {
+            contentResolver.openOutputStream(uri, "wt")
+        } catch (e: SecurityException) {
+            throw e
         } catch (_: Exception) {
-            // Some SAF providers (Nextcloud, OneDrive, Google Drive) reject mode "wt";
-            // fall back to ParcelFileDescriptor("w") with explicit channel truncation.
+            // Some SAF providers (Nextcloud, OneDrive, Google Drive) reject mode "wt" on open;
+            // fall back to ParcelFileDescriptor("w") with strict truncation verification.
+            null
+        }
+        if (wtStream != null) {
+            wtStream.use {
+                it.write(bytes)
+                it.flush()
+            }
+            return
         }
         val pfd = contentResolver.openFileDescriptor(uri, "w")
-            ?: throw IOException("Impossible d'ouvrir le document SAF en écriture.")
+            ?: throw IOException("Unable to open SAF document for writing.")
         pfd.use { descriptor ->
+            val statSize = descriptor.statSize
+            val isConfirmedPipeOrSocket = try {
+                val mode = Os.fstat(descriptor.fileDescriptor).st_mode
+                OsConstants.S_ISFIFO(mode) || OsConstants.S_ISSOCK(mode)
+            } catch (_: Exception) {
+                false
+            }
+
             FileOutputStream(descriptor.fileDescriptor).use { fos ->
-                // Some cloud DocumentsProviders (Drive, Nextcloud streaming) return
-                // a non-seekable pipe/socket descriptor where truncate() throws ESPIPE.
-                try {
-                    fos.channel.truncate(0)
-                } catch (_: IOException) {
-                    // Non-seekable descriptor: proceed directly with sequential write.
+                var truncatedSeekableFile = false
+                if (!isConfirmedPipeOrSocket) {
+                    try {
+                        fos.channel.truncate(0)
+                        truncatedSeekableFile = true
+                    } catch (e: IOException) {
+                        if (!SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
+                                isConfirmedPipeOrSocket = false,
+                                statSize = statSize,
+                                isEspipeErrno = isEspipeCause(e)
+                            )
+                        ) {
+                            throw IOException(
+                                "SAF provider rejected file truncation; write aborted to prevent trailing-byte corruption.",
+                                e
+                            )
+                        }
+                    }
                 }
                 fos.write(bytes)
                 fos.flush()
-                try {
+                if (truncatedSeekableFile) {
+                    val actualSize = fos.channel.size()
+                    if (actualSize != bytes.size.toLong()) {
+                        throw IOException(
+                            "SAF file size mismatch after write ($actualSize != ${bytes.size})."
+                        )
+                    }
                     fos.fd.sync()
-                } catch (_: IOException) {
-                    // Ignore sync() failure on pipe/socket-backed descriptors.
+                } else {
+                    try {
+                        fos.fd.sync()
+                    } catch (_: IOException) {
+                        // Ignore sync() failure on pipe/socket-backed streaming descriptors.
+                    }
                 }
             }
         }

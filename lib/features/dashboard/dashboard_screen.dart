@@ -166,7 +166,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               discreet ? Icons.visibility_off_rounded : Icons.visibility_rounded,
               size: 21,
             ),
-            onPressed: () => ref.read(appSettingsProvider.notifier).toggleDiscreetMode(),
+            onPressed: () async {
+              await ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
+              if (!mounted) return;
+              final c = ref.read(portfolioProvider).client;
+              if (c != null) {
+                await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+              }
+            },
           ),
           IconButton(
             tooltip: l10n.updateQuotes,
@@ -251,7 +258,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       ],
                     ),
                     Text(
-                      l10n.dashDriveConflictMessage,
+                      pState.pendingDriveConflict!.requiresPassword
+                          ? pState.pendingDriveConflict!.message
+                          : l10n.dashDriveConflictMessage,
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 8),
@@ -330,10 +339,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       children: [
                         FilledButton.tonal(
                           onPressed: () async {
+                            final sync = ref.read(syncCoordinatorProvider);
                             try {
-                              await ref
-                                  .read(syncCoordinatorProvider)
-                                  .resolveSafConflictKeepExternal();
+                              try {
+                                await sync.resolveSafConflictKeepExternal();
+                              } on IncorrectPortfolioPasswordException {
+                                if (!context.mounted) return;
+                                final pwd = await _askPasswordPrompt(
+                                  context,
+                                  context.l10n.setEncryptedPortfolioTitle,
+                                );
+                                if (pwd == null || pwd.isEmpty || !context.mounted) return;
+                                await sync.resolveSafConflictKeepExternal(password: pwd);
+                              }
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(

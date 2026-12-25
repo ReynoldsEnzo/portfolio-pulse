@@ -83,7 +83,8 @@ class _XmlDecoder {
         if (wlEl == null) continue;
         final name = _XmlCodecHelpers._childText(wlEl, 'name') ?? 'Watchlist';
         final secUuids = <String>[];
-        final wlSecs = wlEl.getElement('securities');
+        final rawWlSecs = wlEl.getElement('securities');
+        final wlSecs = rawWlSecs != null ? _resolveXStreamRef(rawWlSecs, idMap) : null;
         if (wlSecs != null) {
           for (final secRef in wlSecs.childElements.where((e) => e.name.local == 'security')) {
             final resolved = _resolveXStreamRef(secRef, idMap);
@@ -342,7 +343,8 @@ class _XmlDecoder {
         }
 
         final txUuids = <String>[];
-        final txsEl = planEl.getElement('transactions');
+        final rawTxsEl = planEl.getElement('transactions');
+        final txsEl = rawTxsEl != null ? _resolveXStreamRef(rawTxsEl, idMap) : null;
         if (txsEl != null) {
           for (final refEl in txsEl.childElements) {
             final resolved = _resolveXStreamRef(refEl, idMap);
@@ -366,10 +368,23 @@ class _XmlDecoder {
           accountUuid: accUuid,
           autoGenerate: _XmlCodecHelpers._childText(planEl, 'autoGenerate') == 'true',
           startDate: parsedPlanDate ?? DateTime.now(),
-          intervalMonths: int.tryParse(_XmlCodecHelpers._childText(planEl, 'interval') ?? '') ?? 1,
-          amountRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'amount') ?? '') ?? 0,
-          feesRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'fees') ?? '') ?? 0,
-          taxesRaw: int.tryParse(_XmlCodecHelpers._childText(planEl, 'taxes') ?? '') ?? 0,
+          intervalMonths: _parseXmlInt(
+            _XmlCodecHelpers._childText(planEl, 'interval'),
+            'Investment plan <interval>',
+            defaultIfMissing: 1,
+          ),
+          amountRaw: _parseXmlInt(
+            _XmlCodecHelpers._childText(planEl, 'amount'),
+            'Investment plan <amount>',
+          ),
+          feesRaw: _parseXmlInt(
+            _XmlCodecHelpers._childText(planEl, 'fees'),
+            'Investment plan <fees>',
+          ),
+          taxesRaw: _parseXmlInt(
+            _XmlCodecHelpers._childText(planEl, 'taxes'),
+            'Investment plan <taxes>',
+          ),
           transactionUuids: txUuids,
         );
         _collectUnknownChildren(
@@ -399,10 +414,12 @@ class _XmlDecoder {
         final rootEl = rawRootEl != null ? _resolveXStreamRef(rawRootEl, idMap) : null;
         if (rootEl == null) continue;
         final dims = <String>[];
-        final dimsEl = taxEl.getElement('dimensions');
+        final rawDimsEl = taxEl.getElement('dimensions');
+        final dimsEl = rawDimsEl != null ? _resolveXStreamRef(rawDimsEl, idMap) : null;
         if (dimsEl != null) {
-          for (final s in dimsEl.childElements.where((e) => e.name.local == 'string')) {
-            dims.add(s.innerText);
+          for (final rawS in dimsEl.childElements.where((e) => e.name.local == 'string')) {
+            final s = _resolveXStreamRef(rawS, idMap);
+            if (s != null) dims.add(s.innerText);
           }
         }
         final taxId = _XmlCodecHelpers._childText(taxEl, 'id');
@@ -447,8 +464,14 @@ class _XmlDecoder {
     if (propsEl != null) {
       elementToRefToken[propsEl] = 'section:properties';
       elementToRefToken[rawPropsEl!] = 'section:properties';
-      for (final entryEl in propsEl.childElements.where((e) => e.name.local == 'entry')) {
-        final strings = entryEl.childElements.where((e) => e.name.local == 'string').toList();
+      for (final rawEntryEl in propsEl.childElements.where((e) => e.name.local == 'entry')) {
+        final entryEl = _resolveXStreamRef(rawEntryEl, idMap);
+        if (entryEl == null) continue;
+        final strings = entryEl.childElements
+            .where((e) => e.name.local == 'string')
+            .map((s) => _resolveXStreamRef(s, idMap))
+            .whereType<XmlElement>()
+            .toList();
         if (strings.length >= 2) {
           client.properties[strings[0].innerText] = strings[1].innerText;
         }
@@ -510,9 +533,11 @@ class _XmlDecoder {
     }
 
     // Pre-assign stable internal anchors to any preserved element that is targeted
-    // by a `reference="..."` attribute anywhere in the preserved subtrees (including
-    // nested references inside non-domain targets that will be materialized inline).
+    // by a `reference="..."` attribute anywhere in the preserved subtrees, and mark
+    // any referenced non-domain target so it is materialized at most once (blocks
+    // Billion Laughs / exponential DAG expansion attacks).
     final anchorMap = <XmlElement, String>{};
+    final nonDomainAnchoredTargets = <XmlElement>{};
     int anchorCounter = 0;
     final scanQueue = <XmlElement>[...preservedNodes];
     final scannedForAnchors = <XmlElement>{...preservedNodes};
@@ -526,6 +551,7 @@ class _XmlDecoder {
         if (preservedNodes.contains(target)) {
           anchorMap.putIfAbsent(target, () => 'a${++anchorCounter}');
         } else {
+          nonDomainAnchoredTargets.add(target);
           if (scannedForAnchors.add(target)) {
             scanQueue.add(target);
           }
@@ -538,6 +564,11 @@ class _XmlDecoder {
       }
     }
 
+    final buildState = _PreservedBuildState(
+      anchorCounter: anchorCounter,
+      remainingNodes: _XmlCodecHelpers._maxPreservedNodes,
+    );
+
     for (final el in preservedRootElements) {
       final serialized = _serializePreservedElement(
         el,
@@ -545,6 +576,8 @@ class _XmlDecoder {
         isIdRefMode: isIdRefMode,
         elementToRefToken: elementToRefToken,
         anchorMap: anchorMap,
+        nonDomainAnchoredTargets: nonDomainAnchoredTargets,
+        buildState: buildState,
       );
       if (serialized != null) {
         client.preservedSections[el.name.local] = serialized;
@@ -558,6 +591,8 @@ class _XmlDecoder {
           isIdRefMode: isIdRefMode,
           elementToRefToken: elementToRefToken,
           anchorMap: anchorMap,
+          nonDomainAnchoredTargets: nonDomainAnchoredTargets,
+          buildState: buildState,
         );
         if (serialized != null) {
           targetList.add(serialized);
@@ -583,22 +618,56 @@ class _XmlDecoder {
     }
   }
 
+  static int _parseXmlInt(
+    String? raw,
+    String fieldDescription, {
+    int defaultIfMissing = 0,
+    bool required = false,
+  }) {
+    if (raw == null || raw.trim().isEmpty) {
+      if (required) {
+        throw FormatException('$fieldDescription is missing required integer value.');
+      }
+      return defaultIfMissing;
+    }
+    final parsed = int.tryParse(raw.trim());
+    if (parsed == null) {
+      throw FormatException('$fieldDescription has unparseable integer value "$raw".');
+    }
+    return parsed;
+  }
+
   static void _reindexClassificationTokens(
     XmlElement el,
     Classification cls,
     String taxonomyId,
     Map<XmlElement, String> elementToRefToken,
-    Map<String, XmlElement> idMap,
-  ) {
+    Map<String, XmlElement> idMap, [
+    Set<XmlElement>? activeElements,
+    int depth = 0,
+  ]) {
+    if (depth > _XmlCodecHelpers._maxXmlRecursionDepth) {
+      throw const FormatException('Classification hierarchy exceeds maximum recursion depth.');
+    }
+    final nextActive = <XmlElement>{...?activeElements, el};
     elementToRefToken[el] = 'classification:$taxonomyId:${cls.id}';
-    final childrenEl = el.getElement('children');
+    final rawChildrenEl = el.getElement('children');
+    final childrenEl = rawChildrenEl != null ? _resolveXStreamRef(rawChildrenEl, idMap) : null;
     if (childrenEl == null) return;
     int idx = 0;
     for (final rawCEl in childrenEl.childElements.where((e) => e.name.local == 'classification')) {
       final cEl = _resolveXStreamRef(rawCEl, idMap);
-      if (cEl != null && idx < cls.children.length) {
+      if (cEl != null && !nextActive.contains(cEl) && idx < cls.children.length) {
         elementToRefToken[rawCEl] = 'classification:$taxonomyId:${cls.children[idx].id}';
-        _reindexClassificationTokens(cEl, cls.children[idx], taxonomyId, elementToRefToken, idMap);
+        _reindexClassificationTokens(
+          cEl,
+          cls.children[idx],
+          taxonomyId,
+          elementToRefToken,
+          idMap,
+          nextActive,
+          depth + 1,
+        );
         idx++;
       }
     }
@@ -610,6 +679,8 @@ class _XmlDecoder {
     required bool isIdRefMode,
     required Map<XmlElement, String> elementToRefToken,
     required Map<XmlElement, String> anchorMap,
+    required Set<XmlElement> nonDomainAnchoredTargets,
+    required _PreservedBuildState buildState,
   }) {
     final builder = XmlBuilder();
     final emitted = _buildPreservedNode(
@@ -619,6 +690,8 @@ class _XmlDecoder {
       isIdRefMode: isIdRefMode,
       elementToRefToken: elementToRefToken,
       anchorMap: anchorMap,
+      nonDomainAnchoredTargets: nonDomainAnchoredTargets,
+      buildState: buildState,
       visited: <XmlElement>{},
     );
     if (!emitted) return null;
@@ -635,9 +708,15 @@ class _XmlDecoder {
     required bool isIdRefMode,
     required Map<XmlElement, String> elementToRefToken,
     required Map<XmlElement, String> anchorMap,
+    required Set<XmlElement> nonDomainAnchoredTargets,
+    required _PreservedBuildState buildState,
     required Set<XmlElement> visited,
     bool preserveWhitespaceOnlyText = false,
+    int depth = 0,
   }) {
+    if (depth > _XmlCodecHelpers._maxXmlRecursionDepth) {
+      throw const FormatException('Preserved XML exceeds maximum recursion depth.');
+    }
     if (node is XmlCDATA) {
       builder.cdata(node.value);
       return true;
@@ -650,6 +729,11 @@ class _XmlDecoder {
       return false;
     }
     if (node is! XmlElement) return false;
+    if (--buildState.remainingNodes < 0) {
+      throw const FormatException(
+        'Preserved XML exceeds maximum node expansion limit (possible DoS / Billion Laughs).',
+      );
+    }
 
     final tag = node.name.qualified;
     final ref = node.getAttribute('reference');
@@ -681,15 +765,33 @@ class _XmlDecoder {
         return true;
       }
 
+      // If this non-domain target was already materialized once elsewhere in preserved XML,
+      // emit a symbolic anchor reference instead of re-expanding its subtree (prevents
+      // exponential DAG / Billion Laughs expansion).
+      final existingNonDomainAnchor = buildState.emittedNonDomainAnchors[target];
+      if (existingNonDomainAnchor != null) {
+        final attrs = _preservedNodeAttrs(node, isIdRefMode: isIdRefMode, stripReference: true);
+        attrs[_XmlCodecHelpers._internalRefAttr] = 'anchor:$existingNonDomainAnchor';
+        if (nodeAnchor != null) attrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+        builder.element(tag, attributes: attrs);
+        return true;
+      }
+
       // Target lives in a known non-domain XML node (e.g. a shared <entry> or <price>):
-      // materialize a clean inline copy with cycle protection.
+      // materialize a clean inline copy with cycle protection and anchor-once deduplication.
       if (visited.contains(target)) return false;
       final nextVisited = {...visited, target};
       final mergedAttrs = <String, String>{
         ..._preservedNodeAttrs(target, isIdRefMode: isIdRefMode, stripReference: true),
         ..._preservedNodeAttrs(node, isIdRefMode: isIdRefMode, stripReference: true),
       };
-      if (nodeAnchor != null) mergedAttrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+      if (nonDomainAnchoredTargets.contains(target)) {
+        final effectiveAnchor = nodeAnchor ?? 'a${++buildState.anchorCounter}';
+        buildState.emittedNonDomainAnchors[target] = effectiveAnchor;
+        mergedAttrs[_XmlCodecHelpers._internalAnchorAttr] = effectiveAnchor;
+      } else if (nodeAnchor != null) {
+        mergedAttrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+      }
       final isLeafTarget = target.childElements.isEmpty;
       builder.element(tag, attributes: mergedAttrs, nest: () {
         for (final child in target.children) {
@@ -700,8 +802,11 @@ class _XmlDecoder {
             isIdRefMode: isIdRefMode,
             elementToRefToken: elementToRefToken,
             anchorMap: anchorMap,
+            nonDomainAnchoredTargets: nonDomainAnchoredTargets,
+            buildState: buildState,
             visited: nextVisited,
             preserveWhitespaceOnlyText: isLeafTarget,
+            depth: depth + 1,
           );
         }
       });
@@ -721,8 +826,27 @@ class _XmlDecoder {
       return true;
     }
 
+    // Deduplicate non-domain elements that are both direct children and referenced targets
+    // (defeats direct-child + 1-ref binary DAG Billion Laughs payloads).
+    if (nonDomainAnchoredTargets.contains(node)) {
+      final existingNonDomainAnchor = buildState.emittedNonDomainAnchors[node];
+      if (existingNonDomainAnchor != null) {
+        final attrs = _preservedNodeAttrs(node, isIdRefMode: isIdRefMode, stripReference: true);
+        attrs[_XmlCodecHelpers._internalRefAttr] = 'anchor:$existingNonDomainAnchor';
+        if (nodeAnchor != null) attrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+        builder.element(tag, attributes: attrs);
+        return true;
+      }
+    }
+
     final attrs = _preservedNodeAttrs(node, isIdRefMode: isIdRefMode);
-    if (nodeAnchor != null) attrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+    if (nonDomainAnchoredTargets.contains(node)) {
+      final effectiveAnchor = nodeAnchor ?? 'a${++buildState.anchorCounter}';
+      buildState.emittedNonDomainAnchors[node] = effectiveAnchor;
+      attrs[_XmlCodecHelpers._internalAnchorAttr] = effectiveAnchor;
+    } else if (nodeAnchor != null) {
+      attrs[_XmlCodecHelpers._internalAnchorAttr] = nodeAnchor;
+    }
     final isLeaf = node.childElements.isEmpty;
     builder.element(tag, attributes: attrs, nest: () {
       for (final child in node.children) {
@@ -733,8 +857,11 @@ class _XmlDecoder {
           isIdRefMode: isIdRefMode,
           elementToRefToken: elementToRefToken,
           anchorMap: anchorMap,
+          nonDomainAnchoredTargets: nonDomainAnchoredTargets,
+          buildState: buildState,
           visited: visited,
           preserveWhitespaceOnlyText: isLeaf,
+          depth: depth + 1,
         );
       }
     });
@@ -779,7 +906,10 @@ class _XmlDecoder {
           prices.add(SecurityPrice(date: date, valueRaw: val));
         }
       }
-      prices.sort((a, b) => a.date.compareTo(b.date));
+      final deduped = Security.sortAndDeduplicatePrices(prices);
+      prices
+        ..clear()
+        ..addAll(deduped);
     }
 
     LatestSecurityPrice? latest;
@@ -806,23 +936,28 @@ class _XmlDecoder {
       }
     }
 
-    // Parse <events> into Security.events so splits/notes work in XML AND survive XML <-> Protobuf.
+    // Parse <events> into Security.events (including <event> and XStream-aliased
+    // <dividendEvent> / subclass tags) so splits, notes, and dividend events
+    // work in XML AND survive XML round-trips losslessly.
     final events = <SecurityEvent>[];
     final rawEventsEl = secEl.getElement('events');
     final eventsEl = rawEventsEl != null ? _resolveXStreamRef(rawEventsEl, idMap) : null;
     if (eventsEl != null) {
       const knownEventChildren = {'date', 'type', 'details', 'source'};
-      for (final rawEvEl in eventsEl.childElements.where((e) => e.name.local == 'event')) {
+      for (final rawEvEl in eventsEl.childElements) {
         final evEl = _resolveXStreamRef(rawEvEl, idMap);
         if (evEl == null) continue;
+        final tagName = rawEvEl.name.local;
         final date = _XmlCodecHelpers._parseDate(_XmlCodecHelpers._childText(evEl, 'date')) ??
             _XmlCodecHelpers._parseDateTime(_XmlCodecHelpers._childText(evEl, 'date'));
         if (date == null) continue;
+        final defaultType = tagName == 'dividendEvent' ? 'DIVIDEND_PAYMENT' : 'NOTE';
         final ev = SecurityEvent(
-          type: _XmlCodecHelpers._childText(evEl, 'type') ?? 'NOTE',
+          type: _XmlCodecHelpers._childText(evEl, 'type') ?? defaultType,
           date: date,
           details: _XmlCodecHelpers._childText(evEl, 'details'),
           source: _XmlCodecHelpers._childText(evEl, 'source'),
+          xmlTagName: tagName,
           xmlClass: evEl.getAttribute('class') ?? rawEvEl.getAttribute('class'),
         );
         events.add(ev);
@@ -933,13 +1068,26 @@ class _XmlDecoder {
       );
     }
 
+    final rawType = _XmlCodecHelpers._childText(txEl, 'type');
+    if (rawType == null || rawType.trim().isEmpty) {
+      throw FormatException(
+        'Account transaction ${txUuid ?? '(missing uuid)'} is missing required <type> element.',
+      );
+    }
+
     final tx = AccountTransaction(
       uuid: txUuid,
       date: parsedTxDate ?? DateTime.now(),
       currencyCode: _XmlCodecHelpers._childText(txEl, 'currencyCode') ?? defaultCurrency,
-      amountRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'amount') ?? '') ?? 0,
-      sharesRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'shares') ?? '') ?? 0,
-      type: AccountTransactionTypeExt.fromXml(_XmlCodecHelpers._childText(txEl, 'type') ?? 'DEPOSIT'),
+      amountRaw: _parseXmlInt(
+        _XmlCodecHelpers._childText(txEl, 'amount'),
+        'Account transaction ${txUuid ?? '(missing uuid)'} <amount>',
+      ),
+      sharesRaw: _parseXmlInt(
+        _XmlCodecHelpers._childText(txEl, 'shares'),
+        'Account transaction ${txUuid ?? '(missing uuid)'} <shares>',
+      ),
+      type: AccountTransactionTypeExt.fromXml(rawType),
       securityUuid: secUuid,
       note: _XmlCodecHelpers._childText(txEl, 'note'),
       source: _XmlCodecHelpers._childText(txEl, 'source'),
@@ -1008,13 +1156,28 @@ class _XmlDecoder {
       );
     }
 
+    final rawType = _XmlCodecHelpers._childText(txEl, 'type');
+    if (rawType == null || rawType.trim().isEmpty) {
+      throw FormatException(
+        'Portfolio transaction ${txUuid ?? '(missing uuid)'}'
+        '${portfolioName != null ? ' in portfolio "$portfolioName"' : ''}'
+        ' is missing required <type> element.',
+      );
+    }
+
     final tx = PortfolioTransaction(
       uuid: txUuid,
       date: parsedTxDate ?? DateTime.now(),
       currencyCode: _XmlCodecHelpers._childText(txEl, 'currencyCode') ?? defaultCurrency,
-      amountRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'amount') ?? '') ?? 0,
-      sharesRaw: int.tryParse(_XmlCodecHelpers._childText(txEl, 'shares') ?? '') ?? 0,
-      type: PortfolioTransactionTypeExt.fromXml(_XmlCodecHelpers._childText(txEl, 'type') ?? 'BUY'),
+      amountRaw: _parseXmlInt(
+        _XmlCodecHelpers._childText(txEl, 'amount'),
+        'Portfolio transaction ${txUuid ?? '(missing uuid)'} <amount>',
+      ),
+      sharesRaw: _parseXmlInt(
+        _XmlCodecHelpers._childText(txEl, 'shares'),
+        'Portfolio transaction ${txUuid ?? '(missing uuid)'} <shares>',
+      ),
+      type: PortfolioTransactionTypeExt.fromXml(rawType),
       securityUuid: secUuid,
       note: _XmlCodecHelpers._childText(txEl, 'note'),
       source: _XmlCodecHelpers._childText(txEl, 'source'),
@@ -1043,17 +1206,53 @@ class _XmlDecoder {
     for (final rawUEl in unitsEl.childElements.where((e) => e.name.local == 'unit')) {
       final uEl = _resolveXStreamRef(rawUEl, idMap);
       if (uEl == null) continue;
-      final type = TransactionUnit.fromXmlType(uEl.getAttribute('type') ?? 'FEE');
-      final amountEl = uEl.getElement('amount');
-      if (amountEl == null) continue;
+      final rawUnitType = uEl.getAttribute('type');
+      if (rawUnitType == null || rawUnitType.trim().isEmpty) {
+        throw const FormatException('Transaction <unit> is missing required type attribute.');
+      }
+      final type = TransactionUnit.fromXmlType(rawUnitType);
+      final rawAmountEl = uEl.getElement('amount');
+      if (rawAmountEl == null) continue;
+      final amountEl = _resolveXStreamRef(rawAmountEl, idMap);
+      if (amountEl == null) {
+        throw FormatException(
+          'Unresolved XStream <amount> reference "${rawAmountEl.getAttribute('reference')}" in <unit>.',
+        );
+      }
       final currency = amountEl.getAttribute('currency') ?? 'EUR';
-      final amountRaw = int.tryParse(amountEl.getAttribute('amount') ?? '') ?? 0;
+      final amountRaw = _parseXmlInt(
+        amountEl.getAttribute('amount'),
+        'Transaction <unit> <amount>',
+        required: true,
+      );
 
-      final forexEl = uEl.getElement('forex');
+      final rawForexEl = uEl.getElement('forex');
+      final forexEl = rawForexEl != null ? _resolveXStreamRef(rawForexEl, idMap) : null;
+      if (rawForexEl != null && forexEl == null) {
+        throw FormatException(
+          'Unresolved XStream <forex> reference "${rawForexEl.getAttribute('reference')}" in <unit>.',
+        );
+      }
       final forexCurrency = forexEl?.getAttribute('currency');
-      final forexAmountRaw =
-          forexEl != null ? int.tryParse(forexEl.getAttribute('amount') ?? '') : null;
-      final exchangeRate = double.tryParse(_XmlCodecHelpers._childText(uEl, 'exchangeRate') ?? '');
+      final forexAmountRaw = forexEl != null
+          ? _parseXmlInt(
+              forexEl.getAttribute('amount'),
+              'Transaction <unit> <forex>',
+              required: true,
+            )
+          : null;
+      final rawExRateEl = uEl.getElement('exchangeRate');
+      final exRateEl = rawExRateEl != null ? _resolveXStreamRef(rawExRateEl, idMap) : null;
+      final rawExRateText = exRateEl?.innerText;
+      double? exchangeRate;
+      if (rawExRateText != null && rawExRateText.trim().isNotEmpty) {
+        exchangeRate = double.tryParse(rawExRateText.trim());
+        if (exchangeRate == null) {
+          throw FormatException(
+            'Transaction <unit> has unparseable <exchangeRate> "$rawExRateText".',
+          );
+        }
+      }
 
       final unit = TransactionUnit(
         type: type,
@@ -1170,7 +1369,11 @@ class _XmlDecoder {
     String? taxonomyId,
     List<(List<String>, List<XmlElement>)> pendingPreserved, [
     Set<XmlElement>? activeElements,
+    int depth = 0,
   ]) {
+    if (depth > _XmlCodecHelpers._maxXmlRecursionDepth) {
+      throw const FormatException('Classification hierarchy exceeds maximum recursion depth.');
+    }
     const knownClassificationChildren = {
       'id',
       'name',
@@ -1186,7 +1389,8 @@ class _XmlDecoder {
 
     final nextActive = <XmlElement>{...?activeElements, el};
     final children = <Classification>[];
-    final childrenEl = el.getElement('children');
+    final rawChildrenEl = el.getElement('children');
+    final childrenEl = rawChildrenEl != null ? _resolveXStreamRef(rawChildrenEl, idMap) : null;
     if (childrenEl != null) {
       for (final rawCEl in childrenEl.childElements.where((e) => e.name.local == 'classification')) {
         final cEl = _resolveXStreamRef(rawCEl, idMap);
@@ -1200,6 +1404,7 @@ class _XmlDecoder {
             taxonomyId,
             pendingPreserved,
             nextActive,
+            depth + 1,
           );
           children.add(parsedChild);
           if (taxonomyId != null) {
@@ -1345,5 +1550,15 @@ class _XmlDecoder {
     }
     return current;
   }
+}
 
+class _PreservedBuildState {
+  int anchorCounter;
+  int remainingNodes;
+  final Map<XmlElement, String> emittedNonDomainAnchors = {};
+
+  _PreservedBuildState({
+    required this.anchorCounter,
+    required this.remainingNodes,
+  });
 }

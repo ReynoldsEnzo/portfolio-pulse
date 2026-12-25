@@ -39,6 +39,9 @@ class PortfolioXmlCodec {
   /// with anti-Zip-Bomb enforcement and decodes into a [PortfolioClient].
   static DecodedPortfolio decodeBytes(Uint8List bytes, {String? password}) {
     if (PortfolioCrypto.isEncryptedBytes(bytes)) {
+      if (bytes.length > maxDecompressedBytes) {
+        throw const FormatException('Encrypted portfolio file exceeds 100 MB security limit.');
+      }
       if (password == null || password.isEmpty) {
         throw const IncorrectPortfolioPasswordException(
           'Ce fichier .portfolio est chiffré. Mot de passe requis.',
@@ -63,6 +66,9 @@ class PortfolioXmlCodec {
     }
 
     if (PortfolioProtobufCodec.isProtobufPayload(bytes)) {
+      if (bytes.length > maxDecompressedBytes) {
+        throw const FormatException('Protobuf file exceeds 100 MB security limit.');
+      }
       return DecodedPortfolio(
         client: PortfolioProtobufCodec.decode(bytes),
         format: PortfolioFileFormat.protobuf,

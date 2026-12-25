@@ -269,12 +269,16 @@ class _SettingsPasswordDialogState extends State<_SettingsPasswordDialog> {
         FilledButton(
           onPressed: () {
             final p1 = _pwdCtrl.text;
-            if (p1.length < 4) {
-              setState(() => _err = l10n.setPasswordMinLengthError);
-              return;
-            }
-            if (widget.confirm && p1 != _confirmCtrl.text) {
-              setState(() => _err = l10n.setPasswordMismatchError);
+            if (widget.confirm) {
+              if (p1.length < 4) {
+                setState(() => _err = l10n.setPasswordMinLengthError);
+                return;
+              }
+              if (p1 != _confirmCtrl.text) {
+                setState(() => _err = l10n.setPasswordMismatchError);
+                return;
+              }
+            } else if (p1.isEmpty) {
               return;
             }
             Navigator.pop(context, p1);

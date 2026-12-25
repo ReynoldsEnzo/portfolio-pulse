@@ -2,6 +2,15 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../domain/models/portfolio_models.dart';
 
+enum _DstRule {
+  none,
+  eu,
+  us,
+  au,
+  nz,
+  il,
+}
+
 class QuoteUpdateSummary {
   final int updatedSecurities;
   final int updatedFxPairs;
@@ -56,77 +65,163 @@ class LiveQuoteService {
 
   /// Whether Yahoo's intraday `regularMarketPrice` is allowed to update [sec.latest].
   static bool canUpdateLatestFromYahoo(Security sec) {
-    if (!isYahooFeed(sec.feed)) return false;
     final lf = sec.latestFeed?.trim().toUpperCase();
-    if (lf == null || lf.isEmpty || lf == 'SAME') return true;
-    return isYahooFeed(lf);
+    if (lf == null || lf.isEmpty || lf == 'SAME') {
+      return isYahooFeed(sec.feed);
+    }
+    return lf == 'YAHOO' || lf == 'YAHOO-ADJUSTEDCLOSE';
   }
 
-  /// Standard UTC offsets (in seconds) for major stock exchange IANA timezones,
-  /// used as a fallback if Yahoo omits `meta.gmtoffset`.
-  static const Map<String, int> _exchangeTimezoneOffsets = {
-    'UTC': 0,
-    'GMT': 0,
-    'Europe/London': 0,
-    'Europe/Dublin': 0,
-    'Europe/Lisbon': 0,
-    'Europe/Berlin': 3600,
-    'Europe/Frankfurt': 3600,
-    'Europe/Paris': 3600,
-    'Europe/Amsterdam': 3600,
-    'Europe/Brussels': 3600,
-    'Europe/Zurich': 3600,
-    'Europe/Vienna': 3600,
-    'Europe/Milan': 3600,
-    'Europe/Rome': 3600,
-    'Europe/Madrid': 3600,
-    'Europe/Stockholm': 3600,
-    'Europe/Oslo': 3600,
-    'Europe/Copenhagen': 3600,
-    'Europe/Warsaw': 3600,
-    'Europe/Helsinki': 7200,
-    'Europe/Athens': 7200,
-    'Africa/Johannesburg': 7200,
-    'Asia/Jerusalem': 7200,
-    'Asia/Tel_Aviv': 7200,
-    'Asia/Dubai': 14400,
-    'Asia/Kolkata': 19800,
-    'Asia/Calcutta': 19800,
-    'Asia/Bangkok': 25200,
-    'Asia/Jakarta': 25200,
-    'Asia/Hong_Kong': 28800,
-    'Asia/Shanghai': 28800,
-    'Asia/Singapore': 28800,
-    'Asia/Taipei': 28800,
-    'Asia/Kuala_Lumpur': 28800,
-    'Asia/Tokyo': 32400,
-    'Asia/Seoul': 32400,
-    'Australia/Sydney': 36000,
-    'Australia/Melbourne': 36000,
-    'Australia/Brisbane': 36000,
-    'Pacific/Auckland': 43200,
-    'America/Sao_Paulo': -10800,
-    'America/Argentina/Buenos_Aires': -10800,
-    'America/New_York': -18000,
-    'America/Toronto': -18000,
-    'America/Chicago': -21600,
-    'America/Mexico_City': -21600,
-    'America/Denver': -25200,
-    'America/Los_Angeles': -28800,
-    'America/Vancouver': -28800,
+  /// Whether CoinGecko's spot quote is allowed to update [sec.latest].
+  static bool canUpdateLatestFromCoinGecko(Security sec) {
+    final lf = sec.latestFeed?.trim().toUpperCase();
+    if (lf == null || lf.isEmpty || lf == 'SAME') {
+      return isCoinGeckoFeed(sec.feed);
+    }
+    return lf == 'COINGECKO';
+  }
+
+  /// Standard UTC offsets (in seconds) and DST rules for major stock exchange
+  /// IANA timezones, enabling exact historical date resolution across DST transitions
+  /// even when `meta.gmtoffset` reflects only today's offset.
+  static const Map<String, ({int stdOffset, _DstRule rule})> _exchangeTimezoneSpecs = {
+    'UTC': (stdOffset: 0, rule: _DstRule.none),
+    'GMT': (stdOffset: 0, rule: _DstRule.none),
+    'Europe/London': (stdOffset: 0, rule: _DstRule.eu),
+    'Europe/Dublin': (stdOffset: 0, rule: _DstRule.eu),
+    'Europe/Lisbon': (stdOffset: 0, rule: _DstRule.eu),
+    'Europe/Berlin': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Frankfurt': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Paris': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Amsterdam': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Brussels': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Zurich': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Vienna': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Milan': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Rome': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Madrid': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Stockholm': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Oslo': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Copenhagen': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Warsaw': (stdOffset: 3600, rule: _DstRule.eu),
+    'Europe/Helsinki': (stdOffset: 7200, rule: _DstRule.eu),
+    'Europe/Athens': (stdOffset: 7200, rule: _DstRule.eu),
+    'Africa/Johannesburg': (stdOffset: 7200, rule: _DstRule.none),
+    'Asia/Jerusalem': (stdOffset: 7200, rule: _DstRule.il),
+    'Asia/Tel_Aviv': (stdOffset: 7200, rule: _DstRule.il),
+    'Asia/Dubai': (stdOffset: 14400, rule: _DstRule.none),
+    'Asia/Kolkata': (stdOffset: 19800, rule: _DstRule.none),
+    'Asia/Calcutta': (stdOffset: 19800, rule: _DstRule.none),
+    'Asia/Bangkok': (stdOffset: 25200, rule: _DstRule.none),
+    'Asia/Jakarta': (stdOffset: 25200, rule: _DstRule.none),
+    'Asia/Hong_Kong': (stdOffset: 28800, rule: _DstRule.none),
+    'Asia/Shanghai': (stdOffset: 28800, rule: _DstRule.none),
+    'Asia/Singapore': (stdOffset: 28800, rule: _DstRule.none),
+    'Asia/Taipei': (stdOffset: 28800, rule: _DstRule.none),
+    'Asia/Kuala_Lumpur': (stdOffset: 28800, rule: _DstRule.none),
+    'Asia/Tokyo': (stdOffset: 32400, rule: _DstRule.none),
+    'Asia/Seoul': (stdOffset: 32400, rule: _DstRule.none),
+    'Australia/Sydney': (stdOffset: 36000, rule: _DstRule.au),
+    'Australia/Melbourne': (stdOffset: 36000, rule: _DstRule.au),
+    'Australia/Brisbane': (stdOffset: 36000, rule: _DstRule.none),
+    'Pacific/Auckland': (stdOffset: 43200, rule: _DstRule.nz),
+    'America/Sao_Paulo': (stdOffset: -10800, rule: _DstRule.none),
+    'America/Argentina/Buenos_Aires': (stdOffset: -10800, rule: _DstRule.none),
+    'America/New_York': (stdOffset: -18000, rule: _DstRule.us),
+    'America/Toronto': (stdOffset: -18000, rule: _DstRule.us),
+    'America/Chicago': (stdOffset: -21600, rule: _DstRule.us),
+    'America/Mexico_City': (stdOffset: -21600, rule: _DstRule.none),
+    'America/Denver': (stdOffset: -25200, rule: _DstRule.us),
+    'America/Los_Angeles': (stdOffset: -28800, rule: _DstRule.us),
+    'America/Vancouver': (stdOffset: -28800, rule: _DstRule.us),
   };
 
+  static int _nthWeekdayDay(int year, int month, int weekday, int n) {
+    final firstWeekday = DateTime.utc(year, month, 1).weekday;
+    final offset = (weekday - firstWeekday + 7) % 7;
+    return 1 + offset + (n - 1) * 7;
+  }
+
+  static int _lastWeekdayDay(int year, int month, int weekday) {
+    final lastDay = DateTime.utc(year, month + 1, 0);
+    final offset = (lastDay.weekday - weekday + 7) % 7;
+    return lastDay.day - offset;
+  }
+
+  static int _utcSec(int year, int month, int day, int hour) =>
+      DateTime.utc(year, month, day, hour).millisecondsSinceEpoch ~/ 1000;
+
+  static bool _isDstAt(int epochSeconds, int stdOffset, _DstRule rule) {
+    if (rule == _DstRule.none) return false;
+    final approxYear =
+        DateTime.fromMillisecondsSinceEpoch((epochSeconds + stdOffset) * 1000, isUtc: true).year;
+    switch (rule) {
+      case _DstRule.none:
+        return false;
+      case _DstRule.eu:
+        // EU/UK/CH: last Sun of March 01:00 UTC -> last Sun of October 01:00 UTC
+        final start = _utcSec(approxYear, 3, _lastWeekdayDay(approxYear, 3, DateTime.sunday), 1);
+        final end = _utcSec(approxYear, 10, _lastWeekdayDay(approxYear, 10, DateTime.sunday), 1);
+        return epochSeconds >= start && epochSeconds < end;
+      case _DstRule.us:
+        // US/Canada: since 2007 2nd Sun Mar 02:00 std -> 1st Sun Nov 02:00 dst;
+        // pre-2007: 1st Sun Apr 02:00 std -> last Sun Oct 02:00 dst.
+        final int start;
+        final int end;
+        if (approxYear >= 2007) {
+          start = _utcSec(approxYear, 3, _nthWeekdayDay(approxYear, 3, DateTime.sunday, 2), 2) -
+              stdOffset;
+          end = _utcSec(approxYear, 11, _nthWeekdayDay(approxYear, 11, DateTime.sunday, 1), 2) -
+              (stdOffset + 3600);
+        } else {
+          start = _utcSec(approxYear, 4, _nthWeekdayDay(approxYear, 4, DateTime.sunday, 1), 2) -
+              stdOffset;
+          end = _utcSec(approxYear, 10, _lastWeekdayDay(approxYear, 10, DateTime.sunday), 2) -
+              (stdOffset + 3600);
+        }
+        return epochSeconds >= start && epochSeconds < end;
+      case _DstRule.au:
+        // Australia (NSW/VIC): 1st Sun Oct 02:00 AEST -> 1st Sun Apr 03:00 AEDT
+        final end = _utcSec(approxYear, 4, _nthWeekdayDay(approxYear, 4, DateTime.sunday, 1), 3) -
+            (stdOffset + 3600);
+        final start = _utcSec(approxYear, 10, _nthWeekdayDay(approxYear, 10, DateTime.sunday, 1), 2) -
+            stdOffset;
+        return epochSeconds < end || epochSeconds >= start;
+      case _DstRule.nz:
+        // New Zealand: last Sun Sep 02:00 NZST -> 1st Sun Apr 03:00 NZDT
+        final end = _utcSec(approxYear, 4, _nthWeekdayDay(approxYear, 4, DateTime.sunday, 1), 3) -
+            (stdOffset + 3600);
+        final start = _utcSec(approxYear, 9, _lastWeekdayDay(approxYear, 9, DateTime.sunday), 2) -
+            stdOffset;
+        return epochSeconds < end || epochSeconds >= start;
+      case _DstRule.il:
+        // Israel: Friday before last Sun Mar 02:00 IST -> last Sun Oct 02:00 IDT
+        final lastSunMar = _lastWeekdayDay(approxYear, 3, DateTime.sunday);
+        final start = _utcSec(approxYear, 3, lastSunMar - 2, 2) - stdOffset;
+        final end = _utcSec(approxYear, 10, _lastWeekdayDay(approxYear, 10, DateTime.sunday), 2) -
+            (stdOffset + 3600);
+        return epochSeconds >= start && epochSeconds < end;
+    }
+  }
+
   /// Converts a Unix timestamp (seconds) into the exchange's local calendar date
-  /// using `meta.gmtoffset` (preferred) or `meta.exchangeTimezoneName`.
-  /// Prevents exchanges that open before 00:00 UTC (e.g. ASX, NZX) from shifting by a day.
+  /// using DST-aware rules for [exchangeTimezoneName] (preferred for historical bars)
+  /// or [gmtOffsetSeconds] as fallback when the timezone name is unknown or omitted.
+  /// Prevents both exchanges opening before 00:00 UTC (ASX, NZX) and midnight FX bars
+  /// (`Europe/London`) from shifting by 1 day across DST transitions.
   static DateTime exchangeLocalDate(
     int epochSeconds, {
     int? gmtOffsetSeconds,
     String? exchangeTimezoneName,
   }) {
-    final offset = gmtOffsetSeconds ??
-        (exchangeTimezoneName != null ? _exchangeTimezoneOffsets[exchangeTimezoneName] : null) ??
-        0;
+    final tzKey = exchangeTimezoneName?.trim();
+    final spec = tzKey != null ? _exchangeTimezoneSpecs[tzKey] : null;
+    final int offset;
+    if (spec != null) {
+      offset = spec.stdOffset + (_isDstAt(epochSeconds, spec.stdOffset, spec.rule) ? 3600 : 0);
+    } else {
+      offset = gmtOffsetSeconds ?? 0;
+    }
     final shifted = DateTime.fromMillisecondsSinceEpoch(
       (epochSeconds + offset) * 1000,
       isUtc: true,
@@ -162,7 +257,6 @@ class LiveQuoteService {
   }
 
   Future<QuoteUpdateSummary> updateAllQuotes(PortfolioClient client) async {
-    int updatedSec = 0;
     int updatedFx = 0;
     final errors = <String>[];
     final updatedUuids = <String>{};
@@ -171,30 +265,33 @@ class LiveQuoteService {
     final yahooSecs = <Security>[];
     for (final sec in client.securities) {
       if (sec.isRetired) continue;
-      if (isCoinGeckoFeed(sec.feed)) {
+      if (isCoinGeckoFeed(sec.feed) || canUpdateLatestFromCoinGecko(sec)) {
         coinGeckoSecs.add(sec);
-      } else if (isYahooFeed(sec.feed) &&
+      }
+      if ((isYahooFeed(sec.feed) || canUpdateLatestFromYahoo(sec)) &&
           sec.tickerSymbol != null &&
           sec.tickerSymbol!.trim().isNotEmpty) {
         yahooSecs.add(sec);
       }
     }
 
-    // 1a. Batch all CoinGecko securities into 1 HTTP call (avoids HTTP 429 rate-limits)
-    if (coinGeckoSecs.isNotEmpty) {
-      try {
-        final updatedCoinUuids = await _updateCoinGeckoBatch(coinGeckoSecs, errors);
-        updatedSec += updatedCoinUuids.length;
-        updatedUuids.addAll(updatedCoinUuids);
-      } catch (e) {
-        errors.add('CoinGecko: $e');
-      }
-    }
-
     // Determine earliest transaction dates so new or partially-populated securities
     // and FX pairs backfill history back to first activity (1Y-5Y / max).
+    // Include transaction currencies, linked security currencies, AND unit currencies
+    // (including forexCurrencyCode) so buying a USD ETF from an EUR account in 2016
+    // properly records earliestTxByCurr['USD'] = 2016 and fetches 'max' USD/EUR history.
+    final secByUuid = {for (final s in client.securities) s.uuid: s};
     final earliestTxBySec = <String, DateTime>{};
     final earliestTxByCurr = <String, DateTime>{};
+
+    void recordCurrDate(String? rawCode, DateTime d) {
+      if (rawCode == null || rawCode.trim().isEmpty) return;
+      final major = PortfolioClient.resolveCurrencyUnit(rawCode).major;
+      if (major.isEmpty) return;
+      final prevC = earliestTxByCurr[major];
+      if (prevC == null || d.isBefore(prevC)) earliestTxByCurr[major] = d;
+    }
+
     for (final p in client.portfolios) {
       for (final tx in p.transactions) {
         final d = DateTime(tx.date.year, tx.date.month, tx.date.day);
@@ -202,21 +299,41 @@ class LiveQuoteService {
         if (prevSec == null || d.isBefore(prevSec)) {
           earliestTxBySec[tx.securityUuid] = d;
         }
-        final major = PortfolioClient.resolveCurrencyUnit(tx.currencyCode).major;
-        if (major.isNotEmpty) {
-          final prevC = earliestTxByCurr[major];
-          if (prevC == null || d.isBefore(prevC)) earliestTxByCurr[major] = d;
+        recordCurrDate(tx.currencyCode, d);
+        final sec = secByUuid[tx.securityUuid];
+        if (sec != null) recordCurrDate(sec.currencyCode, d);
+        for (final u in tx.units) {
+          recordCurrDate(u.currencyCode, d);
+          recordCurrDate(u.forexCurrencyCode, d);
         }
       }
     }
     for (final a in client.accounts) {
       for (final tx in a.transactions) {
         final d = DateTime(tx.date.year, tx.date.month, tx.date.day);
-        final major = PortfolioClient.resolveCurrencyUnit(tx.currencyCode).major;
-        if (major.isNotEmpty) {
-          final prevC = earliestTxByCurr[major];
-          if (prevC == null || d.isBefore(prevC)) earliestTxByCurr[major] = d;
+        recordCurrDate(tx.currencyCode, d);
+        if (tx.securityUuid != null) {
+          final sec = secByUuid[tx.securityUuid!];
+          if (sec != null) recordCurrDate(sec.currencyCode, d);
         }
+        for (final u in tx.units) {
+          recordCurrDate(u.currencyCode, d);
+          recordCurrDate(u.forexCurrencyCode, d);
+        }
+      }
+    }
+
+    // 1a. Update CoinGecko securities (1 batched spot call + adaptive daily history)
+    if (coinGeckoSecs.isNotEmpty) {
+      try {
+        final updatedCoinUuids = await _updateCoinGeckoBatch(
+          coinGeckoSecs,
+          errors,
+          earliestTxBySec: earliestTxBySec,
+        );
+        updatedUuids.addAll(updatedCoinUuids);
+      } catch (e) {
+        errors.add('CoinGecko: $e');
       }
     }
 
@@ -234,7 +351,6 @@ class LiveQuoteService {
               earliestNeededDate: earliestTxBySec[sec.uuid],
             );
             if (ok) {
-              updatedSec++;
               updatedUuids.add(sec.uuid);
             }
           } catch (e) {
@@ -246,7 +362,7 @@ class LiveQuoteService {
 
     // 2. Update FX pairs in parallel for all foreign major currencies
     //    (resolves minor-unit codes like GBp/GBX -> GBP, ZAc -> ZAR, ILA -> ILS, USc -> USD
-    //    so Yahoo is queried for GBPEUR=X instead of 404 GBXEUR=X).
+    //    and includes currencies referenced by transactions and transaction units).
     final baseMajor = PortfolioClient.resolveCurrencyUnit(client.baseCurrency).major;
     final foreignCurrencies = <String>{};
     void addForeignMajor(String rawCode) {
@@ -260,6 +376,9 @@ class LiveQuoteService {
     }
     for (final a in client.accounts) {
       addForeignMajor(a.currencyCode);
+    }
+    for (final curr in earliestTxByCurr.keys) {
+      addForeignMajor(curr);
     }
 
     final fxList = foreignCurrencies.toList();
@@ -286,7 +405,7 @@ class LiveQuoteService {
     }
 
     return QuoteUpdateSummary(
-      updatedSecurities: updatedSec,
+      updatedSecurities: updatedUuids.length,
       updatedFxPairs: updatedFx,
       errors: errors,
       updatedSecurityUuids: updatedUuids,
@@ -352,14 +471,18 @@ class LiveQuoteService {
         String? tzName,
         double scale,
         bool hasSplitEvent,
+        bool hasDividendEvent,
       })?> _fetchYahooChart(
     Security sec,
     String symbol,
     String range,
-    DateTime now,
-  ) async {
+    DateTime now, {
+    bool? useAdjustedCloseOverride,
+  }) async {
+    final useAdjClose = useAdjustedCloseOverride ?? isYahooAdjustedCloseFeed(sec.feed);
+    final eventsParam = useAdjClose ? 'splits,div' : 'splits';
     final uri = Uri.parse(
-      'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d&events=splits',
+      'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d&events=$eventsParam',
     );
     final res = await _http.get(uri, headers: {
       'User-Agent': _userAgent,
@@ -371,7 +494,9 @@ class LiveQuoteService {
     final json = jsonDecode(res.body) as Map<String, dynamic>;
     final chart = json['chart'] as Map<String, dynamic>?;
     final results = chart?['result'] as List<dynamic>?;
-    if (results == null || results.isEmpty) return null;
+    if (results == null || results.isEmpty || results.first is! Map<String, dynamic>) {
+      return null;
+    }
 
     final first = results.first as Map<String, dynamic>;
     final meta = first['meta'] as Map<String, dynamic>?;
@@ -400,35 +525,45 @@ class LiveQuoteService {
         nowEpochSec >= regularStart &&
         nowEpochSec < regularEnd;
 
-    final timestamps = (first['timestamp'] as List<dynamic>?)?.cast<num>();
+    final timestamps = first['timestamp'] as List<dynamic>?;
     final indicators = first['indicators'] as Map<String, dynamic>?;
     List<dynamic>? closes;
-    if (isYahooAdjustedCloseFeed(sec.feed)) {
+    if (useAdjClose) {
       final adjList = indicators?['adjclose'] as List<dynamic>?;
-      final adjFirst =
-          (adjList != null && adjList.isNotEmpty) ? adjList.first as Map<String, dynamic>? : null;
+      final adjFirst = (adjList != null && adjList.isNotEmpty && adjList.first is Map<String, dynamic>)
+          ? adjList.first as Map<String, dynamic>
+          : null;
       closes = adjFirst?['adjclose'] as List<dynamic>?;
     }
     if (closes == null) {
       final quoteList = indicators?['quote'] as List<dynamic>?;
-      final quoteFirst = (quoteList != null && quoteList.isNotEmpty)
-          ? quoteList.first as Map<String, dynamic>?
-          : null;
+      final quoteFirst =
+          (quoteList != null && quoteList.isNotEmpty && quoteList.first is Map<String, dynamic>)
+              ? quoteList.first as Map<String, dynamic>
+              : null;
       closes = quoteFirst?['close'] as List<dynamic>?;
     }
 
     final events = first['events'] as Map<String, dynamic>?;
     final splits = events?['splits'] as Map<String, dynamic>?;
     final hasSplitEvent = splits != null && splits.isNotEmpty;
+    final dividends = events?['dividends'] as Map<String, dynamic>?;
+    final hasDividendEvent = dividends != null && dividends.isNotEmpty;
 
     final batch = <DateTime, double>{};
     DateTime? earliestHistoricalDate;
     DateTime? newestHistoricalDate;
     if (timestamps != null && closes != null) {
       for (int i = 0; i < timestamps.length && i < closes.length; i++) {
+        final rawTs = timestamps[i];
         final closeVal = closes[i];
-        if (closeVal is num && closeVal > 0 && !closeVal.isNaN && !closeVal.isInfinite) {
-          final ts = timestamps[i].toInt();
+        if (rawTs is num &&
+            rawTs.isFinite &&
+            closeVal is num &&
+            closeVal > 0 &&
+            !closeVal.isNaN &&
+            !closeVal.isInfinite) {
+          final ts = rawTs.toInt();
           // Skip today's incomplete intraday bar while the exchange is still open;
           // intraday prices belong in `<latest>` via `regularMarketPrice`.
           if (marketCurrentlyOpen && ts >= regularStart) continue;
@@ -457,6 +592,7 @@ class LiveQuoteService {
       tzName: tzName,
       scale: scale,
       hasSplitEvent: hasSplitEvent,
+      hasDividendEvent: hasDividendEvent,
     );
   }
 
@@ -466,17 +602,33 @@ class LiveQuoteService {
   }) async {
     final symbol = Uri.encodeComponent(sec.tickerSymbol!.trim());
     final now = _now();
+    final updateHistorical = isYahooFeed(sec.feed);
+    final updateLatest = canUpdateLatestFromYahoo(sec);
+    if (!updateHistorical && !updateLatest) return false;
+
     final firstStored = sec.prices.isNotEmpty ? sec.prices.first.date : null;
     final lastStored = sec.prices.isNotEmpty ? sec.prices.last.date : null;
-    final range = chooseAdaptiveRange(
-      lastStored,
-      firstPriceDate: firstStored,
-      existingPriceCount: sec.prices.length,
-      earliestNeededDate: earliestNeededDate,
-      now: now,
-    );
+    final range = updateHistorical
+        ? chooseAdaptiveRange(
+            lastStored,
+            firstPriceDate: firstStored,
+            existingPriceCount: sec.prices.length,
+            earliestNeededDate: earliestNeededDate,
+            now: now,
+          )
+        : '5d';
 
-    final initialFetch = await _fetchYahooChart(sec, symbol, range, now);
+    final useAdjClose = updateHistorical
+        ? isYahooAdjustedCloseFeed(sec.feed)
+        : isYahooAdjustedCloseFeed(sec.latestFeed);
+
+    final initialFetch = await _fetchYahooChart(
+      sec,
+      symbol,
+      range,
+      now,
+      useAdjustedCloseOverride: useAdjClose,
+    );
     if (initialFetch == null) return false;
     var fetched = initialFetch;
 
@@ -484,53 +636,99 @@ class LiveQuoteService {
     var earliestBatchDate = fetched.earliestDate;
     var newestHistoricalDate = fetched.newestDate;
 
-    // Detect retroactive stock split adjustment (Yahoo v8 divides all historical closes
-    // by the split factor). If a short window (e.g. '1mo') overwrites recent prices while
-    // leaving older stored prices at pre-split 10x levels, it injects a fake -90% crash cliff!
-    if (batch.isNotEmpty && earliestBatchDate != null && sec.prices.isNotEmpty) {
+    // Detect retroactive stock split (and, for YAHOO-ADJUSTEDCLOSE, dividend) adjustments.
+    // Yahoo v8 rescales all historical closes by the split/dividend factor; overwriting
+    // only a short '1mo' window while leaving older stored prices unadjusted injects a cliff.
+    bool isSplitAdjusted = fetched.hasSplitEvent || (useAdjClose && fetched.hasDividendEvent);
+    if (updateHistorical &&
+        batch.isNotEmpty &&
+        earliestBatchDate != null &&
+        sec.prices.isNotEmpty) {
       final hasOlderExistingPrices = sec.prices.first.date.isBefore(earliestBatchDate);
-      if (hasOlderExistingPrices) {
-        final existingByKey = <int, double>{
-          for (final p in sec.prices) _dayKey(p.date): p.value,
-        };
-        final overlapRatios = <double>[];
-        for (final entry in batch.entries) {
+      final existingByKey = <int, double>{
+        for (final p in sec.prices) _dayKey(p.date): p.value,
+      };
+      final ratioThreshold = useAdjClose ? 0.001 : 0.15;
+
+      ({
+        List<(DateTime date, double ratio)> overlapByDate,
+        double? medianRatio,
+        double? boundaryRatio,
+        bool medianShifted,
+        bool boundaryShifted,
+      }) analyzeOverlap(Map<DateTime, double> candidateBatch) {
+        final overlap = <(DateTime date, double ratio)>[];
+        for (final entry in candidateBatch.entries) {
           final oldVal = existingByKey[_dayKey(entry.key)];
           if (oldVal != null && oldVal > 1e-9) {
-            overlapRatios.add(entry.value / oldVal);
+            overlap.add((entry.key, entry.value / oldVal));
           }
         }
-        overlapRatios.sort();
-        final double? medianRatio =
-            overlapRatios.isNotEmpty ? overlapRatios[overlapRatios.length ~/ 2] : null;
-        final bool splitRatioDetected =
-            medianRatio != null && (medianRatio - 1.0).abs() > 0.15;
+        overlap.sort((a, b) => a.$1.compareTo(b.$1));
+        final sortedRatios = [for (final e in overlap) e.$2]..sort();
+        final double? median =
+            sortedRatios.isNotEmpty ? sortedRatios[sortedRatios.length ~/ 2] : null;
+        final double? boundary = overlap.isNotEmpty ? overlap.first.$2 : null;
+        return (
+          overlapByDate: overlap,
+          medianRatio: median,
+          boundaryRatio: boundary,
+          medianShifted: median != null && (median - 1.0).abs() > ratioThreshold,
+          boundaryShifted: boundary != null && (boundary - 1.0).abs() > ratioThreshold,
+        );
+      }
 
-        if (splitRatioDetected || fetched.hasSplitEvent) {
-          if (range != 'max') {
-            try {
-              final fullFetch = await _fetchYahooChart(sec, symbol, 'max', now);
-              if (fullFetch != null && fullFetch.batch.isNotEmpty) {
-                fetched = fullFetch;
-                batch = Map<DateTime, double>.of(fullFetch.batch);
-                earliestBatchDate = fullFetch.earliestDate;
-                newestHistoricalDate = fullFetch.newestDate;
-              }
-            } catch (_) {
-              // Fall back to rescaling remaining older stored quotes below
+      var analysis = analyzeOverlap(batch);
+      final bool eventTriggered =
+          fetched.hasSplitEvent || (useAdjClose && fetched.hasDividendEvent);
+
+      if (analysis.medianShifted || analysis.boundaryShifted || eventTriggered) {
+        isSplitAdjusted = true;
+        if (hasOlderExistingPrices && range != 'max') {
+          try {
+            final fullFetch = await _fetchYahooChart(
+              sec,
+              symbol,
+              'max',
+              now,
+              useAdjustedCloseOverride: useAdjClose,
+            );
+            if (fullFetch != null && fullFetch.batch.isNotEmpty) {
+              fetched = fullFetch;
+              batch = Map<DateTime, double>.of(fullFetch.batch);
+              earliestBatchDate = fullFetch.earliestDate;
+              newestHistoricalDate = fullFetch.newestDate;
+              // Recompute overlap ratios against the newly fetched 'max' series so
+              // pre-'max' manual points are rescaled by the true left-boundary ratio,
+              // never by a stale short-window ('1mo') ratio.
+              analysis = analyzeOverlap(batch);
             }
+          } catch (_) {
+            // Fall back to rescaling remaining older stored quotes below
           }
+        }
 
-          // If stored prices still predate the earliest returned Yahoo quote (e.g. pre-Yahoo
-          // manual history or partial feed) and overlapping dates show a consistent split ratio,
-          // rescale those older points so no artificial split cliff remains.
-          if (earliestBatchDate != null &&
-              splitRatioDetected &&
-              overlapRatios.every((r) => (r / medianRatio - 1.0).abs() <= 0.10)) {
+        // If stored prices still predate the earliest returned Yahoo quote (e.g. pre-Yahoo
+        // manual history or partial feed), rescale those older points using the consistent
+        // left-boundary adjustment ratio so no artificial split/dividend cliff remains.
+        final rescaleRatio =
+            analysis.boundaryShifted ? analysis.boundaryRatio : analysis.medianRatio;
+        if (earliestBatchDate != null &&
+            rescaleRatio != null &&
+            analysis.overlapByDate.isNotEmpty &&
+            (rescaleRatio - 1.0).abs() > ratioThreshold) {
+          final leftWindowEnd = analysis.overlapByDate.first.$1.add(const Duration(days: 90));
+          final boundarySamples = analysis.overlapByDate
+              .where((e) => !e.$1.isAfter(leftWindowEnd))
+              .take(3);
+          final boundaryConsistent = boundarySamples.every(
+            (e) => (e.$2 / rescaleRatio - 1.0).abs() <= (useAdjClose ? 0.02 : 0.10),
+          );
+          if (boundaryConsistent) {
             for (final p in sec.prices) {
               if (p.date.isBefore(earliestBatchDate)) {
                 final day = DateTime(p.date.year, p.date.month, p.date.day);
-                batch.putIfAbsent(day, () => p.value * medianRatio);
+                batch.putIfAbsent(day, () => p.value * rescaleRatio);
               }
             }
           }
@@ -545,17 +743,18 @@ class LiveQuoteService {
     final nowEpochSec = now.toUtc().millisecondsSinceEpoch ~/ 1000;
 
     bool updated = false;
-    if (batch.isNotEmpty) {
+    if (updateHistorical && batch.isNotEmpty) {
       sec.applyCachedPricesBatch(
         batch,
         overwriteExisting: true,
         updateLatestFromNewest: false,
+        isSplitAdjusted: isSplitAdjusted,
       );
       updated = true;
     }
 
     // Store intraday / live regularMarketPrice in `<latest>` (never in historical `prices`).
-    if (canUpdateLatestFromYahoo(sec)) {
+    if (updateLatest) {
       final regPrice = meta?['regularMarketPrice'];
       if (regPrice is num && regPrice > 0 && !regPrice.isNaN && !regPrice.isInfinite) {
         final regTime = (meta?['regularMarketTime'] as num?)?.toInt();
@@ -585,12 +784,16 @@ class LiveQuoteService {
         if (appliedLatest) updated = true;
       } else if (newestHistoricalDate != null) {
         final newestVal = batch[newestHistoricalDate]!;
-        if (sec.latest == null || newestHistoricalDate.isAfter(sec.latest!.date)) {
-          sec.applyCachedLatestPrice(
+        final curLatestDay = sec.latest == null
+            ? null
+            : DateTime(sec.latest!.date.year, sec.latest!.date.month, sec.latest!.date.day);
+        if (curLatestDay == null || !newestHistoricalDate.isBefore(curLatestDay)) {
+          final appliedLatest = sec.applyCachedLatestPrice(
             newestHistoricalDate,
             newestVal,
             fetchedAt: now.toUtc(),
           );
+          if (appliedLatest) updated = true;
         }
       }
     }
@@ -608,45 +811,165 @@ class LiveQuoteService {
     return sec.name.trim().toLowerCase();
   }
 
-  Future<Set<String>> _updateCoinGeckoBatch(List<Security> secs, List<String> errors) async {
-    final ids = secs.map(resolveCoinGeckoId).toSet().join(',');
-    final currencies = secs
-        .map((s) => PortfolioClient.resolveCurrencyUnit(s.currencyCode).major.toLowerCase())
-        .where((c) => c.isNotEmpty)
-        .toSet()
-        .join(',');
-    final uri = Uri.parse(
-      'https://api.coingecko.com/api/v3/simple/price?ids=${Uri.encodeComponent(ids)}&vs_currencies=${Uri.encodeComponent(currencies)}',
-    );
-    final res = await _http.get(uri, headers: {'User-Agent': _userAgent}).timeout(
-      const Duration(seconds: 12),
-    );
-    if (res.statusCode != 200) {
-      errors.add('CoinGecko: HTTP ${res.statusCode}');
-      return const {};
+  static int? _chooseCoinGeckoHistoryDays(
+    Security sec, {
+    DateTime? earliestNeededDate,
+    required DateTime todayUtc,
+  }) {
+    // CoinGecko public API supports up to 365 days of daily history.
+    final yesterdayUtc = DateTime.utc(todayUtc.year, todayUtc.month, todayUtc.day - 1);
+    if (sec.prices.isEmpty) return 365;
+    final first = sec.prices.first.date;
+    final last = sec.prices.last.date;
+    final firstUtc = DateTime.utc(first.year, first.month, first.day);
+    final lastUtc = DateTime.utc(last.year, last.month, last.day);
+
+    final gapDays = todayUtc.difference(lastUtc).inDays;
+    int requiredDays = gapDays > 0 ? gapDays + 2 : 0;
+
+    if (sec.prices.length < 20 || lastUtc.difference(firstUtc).inDays < 300) {
+      if (requiredDays < 365) requiredDays = 365;
     }
-    final json = jsonDecode(res.body) as Map<String, dynamic>;
+    if (earliestNeededDate != null) {
+      final neededUtc = DateTime.utc(
+        earliestNeededDate.year,
+        earliestNeededDate.month,
+        earliestNeededDate.day,
+      );
+      final minSupported = DateTime.utc(todayUtc.year, todayUtc.month, todayUtc.day - 360);
+      final effectiveNeeded = neededUtc.isBefore(minSupported) ? minSupported : neededUtc;
+      if (firstUtc.isAfter(effectiveNeeded)) {
+        final neededSpan = todayUtc.difference(effectiveNeeded).inDays + 2;
+        if (neededSpan > requiredDays) requiredDays = neededSpan;
+      }
+    }
+
+    // Already up-to-date through yesterday with sufficient historical coverage.
+    if (!lastUtc.isBefore(yesterdayUtc) && requiredDays <= 2) {
+      return null;
+    }
+    return requiredDays.clamp(2, 365);
+  }
+
+  Future<Set<String>> _updateCoinGeckoBatch(
+    List<Security> secs,
+    List<String> errors, {
+    Map<String, DateTime> earliestTxBySec = const {},
+  }) async {
     final now = _now();
+    final nowUtc = now.toUtc();
     final today = DateTime(now.year, now.month, now.day);
+    final todayUtc = DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day);
     final updatedUuids = <String>{};
-    for (final sec in secs) {
-      final coinId = resolveCoinGeckoId(sec);
-      final unit = PortfolioClient.resolveCurrencyUnit(sec.currencyCode);
-      final vs = unit.major.toLowerCase();
-      final coinData = json[coinId] as Map<String, dynamic>?;
-      final price = coinData?[vs];
-      if (price is num && price > 0) {
-        // CoinGecko `/simple/price` is an intraday spot quote -> store in `<latest>`,
-        // not as a historical daily close.
-        if (sec.applyCachedLatestPrice(
-          today,
-          price.toDouble() * unit.divisor,
-          fetchedAt: now.toUtc(),
-        )) {
-          updatedUuids.add(sec.uuid);
+
+    // 1. Batched spot quotes via `/simple/price` (1 HTTP call for all coins)
+    final spotSecs = secs.where(canUpdateLatestFromCoinGecko).toList();
+    if (spotSecs.isNotEmpty) {
+      final ids = spotSecs.map(resolveCoinGeckoId).toSet().join(',');
+      final currencies = spotSecs
+          .map((s) => PortfolioClient.resolveCurrencyUnit(s.currencyCode).major.toLowerCase())
+          .where((c) => c.isNotEmpty)
+          .toSet()
+          .join(',');
+      if (ids.isNotEmpty && currencies.isNotEmpty) {
+        final uri = Uri.parse(
+          'https://api.coingecko.com/api/v3/simple/price?ids=${Uri.encodeComponent(ids)}&vs_currencies=${Uri.encodeComponent(currencies)}',
+        );
+        final res = await _http.get(uri, headers: {'User-Agent': _userAgent}).timeout(
+          const Duration(seconds: 12),
+        );
+        if (res.statusCode != 200) {
+          errors.add('CoinGecko: HTTP ${res.statusCode}');
+          return updatedUuids;
+        }
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic>) {
+          for (final sec in spotSecs) {
+            final coinId = resolveCoinGeckoId(sec);
+            final unit = PortfolioClient.resolveCurrencyUnit(sec.currencyCode);
+            final vs = unit.major.toLowerCase();
+            final coinData = decoded[coinId] as Map<String, dynamic>?;
+            final price = coinData?[vs];
+            if (price is num && price > 0 && price.isFinite) {
+              // CoinGecko `/simple/price` is an intraday spot quote -> store in `<latest>`,
+              // not as a historical daily close.
+              if (sec.applyCachedLatestPrice(
+                today,
+                price.toDouble() * unit.divisor,
+                fetchedAt: nowUtc,
+              )) {
+                updatedUuids.add(sec.uuid);
+              }
+            }
+          }
         }
       }
     }
+
+    // 2. Historical daily closes via `/coins/{id}/market_chart?interval=daily`
+    //    so charts, daily change, 24/7 weekend crypto detection, and correlation work.
+    final historySecs = secs.where((s) => isCoinGeckoFeed(s.feed)).toList();
+    bool rateLimited = false;
+    for (final sec in historySecs) {
+      if (rateLimited) break;
+      final days = _chooseCoinGeckoHistoryDays(
+        sec,
+        earliestNeededDate: earliestTxBySec[sec.uuid],
+        todayUtc: todayUtc,
+      );
+      if (days == null) continue;
+
+      final coinId = resolveCoinGeckoId(sec);
+      final unit = PortfolioClient.resolveCurrencyUnit(sec.currencyCode);
+      final vs = unit.major.toLowerCase();
+      if (coinId.isEmpty || vs.isEmpty) continue;
+
+      try {
+        final histUri = Uri.parse(
+          'https://api.coingecko.com/api/v3/coins/${Uri.encodeComponent(coinId)}'
+          '/market_chart?vs_currency=${Uri.encodeComponent(vs)}&days=$days&interval=daily',
+        );
+        final histRes = await _http.get(histUri, headers: {'User-Agent': _userAgent}).timeout(
+          const Duration(seconds: 12),
+        );
+        if (histRes.statusCode == 429) {
+          rateLimited = true;
+          continue;
+        }
+        if (histRes.statusCode != 200) continue;
+
+        final decoded = jsonDecode(histRes.body);
+        if (decoded is! Map<String, dynamic>) continue;
+        final rawPrices = decoded['prices'];
+        if (rawPrices is! List<dynamic>) continue;
+
+        final histBatch = <DateTime, double>{};
+        for (final entry in rawPrices) {
+          if (entry is! List<dynamic> || entry.length < 2) continue;
+          final rawTs = entry[0];
+          final rawVal = entry[1];
+          if (rawTs is! num || !rawTs.isFinite) continue;
+          if (rawVal is! num || !rawVal.isFinite || rawVal <= 0) continue;
+          final dtUtc = DateTime.fromMillisecondsSinceEpoch(rawTs.toInt(), isUtc: true);
+          final dayUtc = DateTime.utc(dtUtc.year, dtUtc.month, dtUtc.day);
+          // Skip today's incomplete intraday point (today's spot belongs in `<latest>`).
+          if (!dayUtc.isBefore(todayUtc)) continue;
+          histBatch[DateTime(dayUtc.year, dayUtc.month, dayUtc.day)] =
+              rawVal.toDouble() * unit.divisor;
+        }
+        if (histBatch.isNotEmpty) {
+          sec.applyCachedPricesBatch(
+            histBatch,
+            overwriteExisting: true,
+            updateLatestFromNewest: false,
+          );
+          updatedUuids.add(sec.uuid);
+        }
+      } catch (_) {
+        // Degrade gracefully: keep already-updated spot prices if history call fails
+      }
+    }
+
     return updatedUuids;
   }
 
@@ -777,24 +1100,36 @@ class LiveQuoteService {
     }
     final json = jsonDecode(res.body) as Map<String, dynamic>;
     final results = (json['chart'] as Map<String, dynamic>?)?['result'] as List<dynamic>?;
-    if (results == null || results.isEmpty) return false;
+    if (results == null || results.isEmpty || results.first is! Map<String, dynamic>) {
+      return false;
+    }
 
     final first = results.first as Map<String, dynamic>;
     final meta = first['meta'] as Map<String, dynamic>?;
     final gmtOffset = _extractGmtOffset(meta);
     final tzName = meta?['exchangeTimezoneName'] as String?;
-    final timestamps = (first['timestamp'] as List<dynamic>?)?.cast<num>();
-    final quotes = ((first['indicators'] as Map<String, dynamic>?)?['quote'] as List<dynamic>?)
-        ?.first as Map<String, dynamic>?;
+    final timestamps = first['timestamp'] as List<dynamic>?;
+    final quoteList = (first['indicators'] as Map<String, dynamic>?)?['quote'] as List<dynamic>?;
+    final quotes = (quoteList != null &&
+            quoteList.isNotEmpty &&
+            quoteList.first is Map<String, dynamic>)
+        ? quoteList.first as Map<String, dynamic>
+        : null;
     final closes = quotes?['close'] as List<dynamic>?;
 
     bool updated = false;
     if (timestamps != null && closes != null) {
       for (int i = 0; i < timestamps.length && i < closes.length; i++) {
+        final rawTs = timestamps[i];
         final c = closes[i];
-        if (c is num && c > 0 && !c.isNaN && !c.isInfinite) {
+        if (rawTs is num &&
+            rawTs.isFinite &&
+            c is num &&
+            c > 0 &&
+            !c.isNaN &&
+            !c.isInfinite) {
           final dt = exchangeLocalDate(
-            timestamps[i].toInt(),
+            rawTs.toInt(),
             gmtOffsetSeconds: gmtOffset,
             exchangeTimezoneName: tzName,
           );

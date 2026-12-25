@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/preferences/app_preferences.dart';
@@ -9,6 +10,7 @@ import '../../data/sync/sync_transport.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_crypto.dart';
+import '../../domain/parser/portfolio_xml_codec.dart';
 import '../providers/portfolio_controller.dart';
 
 /// Unified synchronization coordinator owning Google Drive, WebDAV, and Android
@@ -77,7 +79,7 @@ class SyncCoordinator {
       }
       final res = await syncWithGoogleDrive();
       if (!_controller.isSameSession(epoch, entry.id)) return;
-      if (res.status == SyncStatus.conflict) {
+      if (res.status == SyncStatus.conflict || res.requiresPassword) {
         _controller.updateState((s) => s.copyWith(pendingDriveConflict: res));
       }
     } catch (e) {
@@ -139,6 +141,7 @@ class SyncCoordinator {
   Future<void> updateActiveEntryWebDav({
     required String href,
     required String? etag,
+    String? lastSyncedMd5,
     String? entryId,
     int? startEpoch,
     int? startMutationSeq,
@@ -157,6 +160,7 @@ class SyncCoordinator {
         webdavHref: href,
         webdavEtag: etag,
         clearWebdavEtag: etag == null,
+        lastSyncedMd5: lastSyncedMd5 ?? curr.lastSyncedMd5,
         hasUnsyncedChanges: hasUnsynced,
       ),
     );
@@ -167,8 +171,10 @@ class SyncCoordinator {
     String? password,
     String? webdavHref,
     String? webdavEtag,
+    bool clearWebdavEtag = false,
     String? driveFileId,
     String? driveMd5,
+    String? lastSyncedMd5,
     DateTime? driveModifiedTime,
   }) async {
     final entry = _controller.currentState.activeEntry;
@@ -189,10 +195,13 @@ class SyncCoordinator {
         entry,
         bytes,
         format: decoded.format,
+        zipEntryName: decoded.zipEntryName,
+        clearZipEntryName: decoded.zipEntryName == null,
         driveFileId: driveFileId ?? entry.driveFileId,
         webdavHref: webdavHref ?? entry.webdavHref,
-        webdavEtag: webdavEtag ?? entry.webdavEtag,
-        lastSyncedMd5: driveMd5,
+        webdavEtag: clearWebdavEtag ? null : (webdavEtag ?? entry.webdavEtag),
+        clearWebdavEtag: clearWebdavEtag,
+        lastSyncedMd5: lastSyncedMd5 ?? driveMd5,
         lastSyncedRemoteModified: driveModifiedTime,
         hasUnsyncedChanges: false,
       );
@@ -296,7 +305,10 @@ class SyncCoordinator {
   Future<(RemoteSyncFile, Uint8List)> downloadWebDavFile(String remoteHref) =>
       webDavTransport.downloadFile(remoteHref);
 
-  Future<SyncTransportResult> syncWithWebDav({bool forceOverwriteRemote = false}) async {
+  Future<SyncTransportResult> syncWithWebDav({
+    bool forceOverwriteRemote = false,
+    String? password,
+  }) async {
     final initialEntry = _controller.currentState.activeEntry;
     if (initialEntry == null) {
       return SyncTransportResult(
@@ -329,22 +341,151 @@ class SyncCoordinator {
           message: currentAppL10n.ctrlSyncError('Active portfolio changed during sync'),
         );
       }
+      final capturedPwd = password ?? _controller.activePassword;
       final res = await webDavTransport.syncEntry(
         diskEntry,
         localMd5: localMd5,
         localBytes: localBytes,
         forceOverwriteRemote: forceOverwriteRemote,
       );
-      if (res.status == SyncStatus.uploaded && res.remoteId != null) {
+
+      bool isSameContext() => _controller.isSameSession(epoch, entryId);
+      bool wasMutatedLocally() => _controller.hasLocalMutationsSince(
+            snap.mutationSeq,
+            startCompletedSeq: snap.completedSeq,
+            checkInFlight: true,
+          );
+      SyncTransportResult conflictResult() {
+        if (isSameContext()) _controller.updateState((s) => s.copyWith(isSyncing: false));
+        return SyncTransportResult(
+          kind: SyncTransportKind.webDav,
+          status: SyncStatus.conflict,
+          message:
+              '${currentAppL10n.setWebDavConflictTitle}: concurrent local modifications detected.',
+          remoteId: res.remoteId ?? diskEntry.webdavHref,
+        );
+      }
+
+      if (res.status == SyncStatus.downloaded && res.downloadedBytes != null) {
+        if (!isSameContext()) return res;
+        if (wasMutatedLocally()) return conflictResult();
+
+        final dlBytes = res.downloadedBytes!;
+        final DecodedPortfolio decoded;
+        try {
+          decoded = await decodePortfolioInIsolate(dlBytes, password: capturedPwd);
+        } on IncorrectPortfolioPasswordException catch (e) {
+          if (isSameContext()) {
+            _controller.updateState((s) => s.copyWith(isSyncing: false));
+          }
+          return SyncTransportResult(
+            kind: SyncTransportKind.webDav,
+            status: SyncStatus.error,
+            message: e.message,
+            remoteId: res.remoteId ?? diskEntry.webdavHref,
+            versionTag: res.versionTag,
+            requiresPassword: true,
+          );
+        }
+        if (!isSameContext()) return res;
+        if (wasMutatedLocally()) return conflictResult();
+
+        await storage.hydrateFxRatesCache(decoded.client);
+        await storage.hydrateQuotesCache(decoded.client);
+        if (!isSameContext()) return res;
+        if (wasMutatedLocally()) return conflictResult();
+
+        final remoteMd5 = md5.convert(dlBytes).toString();
+        final PortfolioFileEntry updated;
+        try {
+          updated = await storage.replaceFileBytesAtomic(
+            diskEntry,
+            dlBytes,
+            format: decoded.format,
+            zipEntryName: decoded.zipEntryName,
+            clearZipEntryName: decoded.zipEntryName == null,
+            webdavHref: res.remoteId ?? diskEntry.webdavHref,
+            webdavEtag: res.versionTag,
+            clearWebdavEtag: res.versionTag == null,
+            lastSyncedMd5: remoteMd5,
+            hasUnsyncedChanges: false,
+            expectedLocalMd5: localMd5,
+          );
+        } on LocalFileChangedException {
+          return conflictResult();
+        } on SafConflictException catch (e) {
+          AppLogger.warn('SAF', 'External SAF conflict during WebDAV download', e);
+          if (isSameContext()) {
+            _controller.updateState(
+              (s) => s.copyWith(
+                isSyncing: false,
+                pendingSafConflict: e.message,
+                revision: s.revision + 1,
+              ),
+            );
+          }
+          return SyncTransportResult(
+            kind: SyncTransportKind.webDav,
+            status: SyncStatus.conflict,
+            message: e.message,
+            remoteId: res.remoteId ?? diskEntry.webdavHref,
+          );
+        }
+        if (decoded.format.isEncrypted) {
+          if (password != null) {
+            await vault.savePortfolioPassword(updated.id, password);
+          }
+        } else {
+          try {
+            await vault.deletePortfolioPassword(updated.id);
+          } catch (e) {
+            AppLogger.warn(
+              'SecureVault',
+              'Failed to clear stale password after decrypted WebDAV download',
+              e,
+            );
+          }
+        }
+        final entries = await storage.listEntries();
+        if (!isSameContext()) {
+          _controller.updateState((s) => s.copyWith(entries: entries));
+          return res;
+        }
+        final shouldUpdatePassword = !decoded.format.isEncrypted || password != null;
+        _controller.applyLoadedSession(
+          client: decoded.client,
+          entry: updated,
+          entries: entries,
+          activePassword: decoded.format.isEncrypted ? capturedPwd : null,
+          updatePassword: shouldUpdatePassword,
+          clearScopeFilter: false,
+          clearSafConflict: false,
+        );
+      } else if (res.status == SyncStatus.uploaded && res.remoteId != null) {
         await updateActiveEntryWebDav(
           href: res.remoteId!,
           etag: res.versionTag,
+          lastSyncedMd5: localMd5,
           entryId: entryId,
           startEpoch: epoch,
           startMutationSeq: snap.mutationSeq,
           startCompletedSeq: snap.completedSeq,
         );
-      } else if (_controller.isSameSession(epoch, entryId)) {
+      } else if (res.status == SyncStatus.upToDate &&
+          res.remoteId != null &&
+          (diskEntry.hasUnsyncedChanges ||
+              res.versionTag != diskEntry.webdavEtag ||
+              diskEntry.lastSyncedMd5 != localMd5)) {
+        await updateActiveEntryWebDav(
+          href: res.remoteId!,
+          etag: res.versionTag,
+          lastSyncedMd5: localMd5,
+          entryId: entryId,
+          startEpoch: epoch,
+          startMutationSeq: snap.mutationSeq,
+          startCompletedSeq: snap.completedSeq,
+        );
+      } else if (isSameContext()) {
         _controller.updateState((s) => s.copyWith(isSyncing: false));
       }
       return res;
@@ -377,14 +518,17 @@ class SyncCoordinator {
   // GOOGLE DRIVE SYNC
   // ---------------------------------------------------------------------------
 
-  Future<SyncResult> syncWithGoogleDrive({bool forceOverwriteRemote = false}) async {
+  Future<SyncResult> syncWithGoogleDrive({
+    bool forceOverwriteRemote = false,
+    String? password,
+  }) async {
     final initialEntry = _controller.currentState.activeEntry;
     if (initialEntry == null) {
       return SyncResult(status: SyncStatus.error, message: currentAppL10n.ctrlNoActivePortfolio);
     }
     final epoch = _controller.portfolioEpoch;
     final entryId = initialEntry.id;
-    final capturedPwd = _controller.activePassword;
+    final capturedPwd = password ?? _controller.activePassword;
     _controller.updateState((s) => s.copyWith(isSyncing: true));
     try {
       // Drain in-flight local saves BEFORE snapshotting sequence counters and disk MD5
@@ -427,7 +571,20 @@ class SyncCoordinator {
         if (wasMutatedLocally()) return conflictResult();
 
         final dlBytes = res.downloadedBytes!;
-        final decoded = await decodePortfolioInIsolate(dlBytes, password: capturedPwd);
+        final DecodedPortfolio decoded;
+        try {
+          decoded = await decodePortfolioInIsolate(dlBytes, password: capturedPwd);
+        } on IncorrectPortfolioPasswordException catch (e) {
+          if (isSameContext()) {
+            _controller.updateState((s) => s.copyWith(isSyncing: false));
+          }
+          return SyncResult(
+            status: SyncStatus.error,
+            message: e.message,
+            remoteInfo: res.remoteInfo,
+            requiresPassword: true,
+          );
+        }
         if (!isSameContext()) return res;
         if (wasMutatedLocally()) return conflictResult();
 
@@ -442,24 +599,60 @@ class SyncCoordinator {
             diskEntry,
             dlBytes,
             format: decoded.format,
+            zipEntryName: decoded.zipEntryName,
+            clearZipEntryName: decoded.zipEntryName == null,
             driveFileId: res.remoteInfo?.id ?? diskEntry.driveFileId,
-            lastSyncedMd5: res.remoteInfo?.md5Checksum,
+            lastSyncedMd5: res.remoteInfo?.md5Checksum ?? md5.convert(dlBytes).toString(),
             lastSyncedRemoteModified: res.remoteInfo?.modifiedTime,
             hasUnsyncedChanges: false,
             expectedLocalMd5: localMd5,
           );
         } on LocalFileChangedException {
           return conflictResult();
+        } on SafConflictException catch (e) {
+          AppLogger.warn('SAF', 'External SAF conflict during Google Drive download', e);
+          if (isSameContext()) {
+            _controller.updateState(
+              (s) => s.copyWith(
+                isSyncing: false,
+                pendingSafConflict: e.message,
+                revision: s.revision + 1,
+              ),
+            );
+          }
+          return SyncResult(
+            status: SyncStatus.conflict,
+            message: e.message,
+            remoteInfo: res.remoteInfo,
+          );
+        }
+        if (decoded.format.isEncrypted) {
+          if (password != null) {
+            await vault.savePortfolioPassword(updated.id, password);
+          }
+        } else {
+          try {
+            await vault.deletePortfolioPassword(updated.id);
+          } catch (e) {
+            AppLogger.warn(
+              'SecureVault',
+              'Failed to clear stale password after decrypted Google Drive download',
+              e,
+            );
+          }
         }
         final entries = await storage.listEntries();
         if (!isSameContext()) {
           _controller.updateState((s) => s.copyWith(entries: entries));
           return res;
         }
+        final shouldUpdatePassword = !decoded.format.isEncrypted || password != null;
         _controller.applyLoadedSession(
           client: decoded.client,
           entry: updated,
           entries: entries,
+          activePassword: decoded.format.isEncrypted ? capturedPwd : null,
+          updatePassword: shouldUpdatePassword,
           clearScopeFilter: false,
           clearSafConflict: false,
         );
@@ -475,6 +668,25 @@ class SyncCoordinator {
             driveFileId: res.remoteInfo!.id,
             lastSyncedMd5: res.remoteInfo!.md5Checksum,
             lastSyncedRemoteModified: res.remoteInfo!.modifiedTime,
+            hasUnsyncedChanges: hasUnsynced,
+          ),
+        );
+      } else if (res.status == SyncStatus.upToDate &&
+          (diskEntry.hasUnsyncedChanges ||
+              diskEntry.lastSyncedMd5 != (res.remoteInfo?.md5Checksum ?? localMd5) ||
+              (res.remoteInfo?.modifiedTime != null &&
+                  diskEntry.lastSyncedRemoteModified != res.remoteInfo!.modifiedTime))) {
+        await _applyPostUploadMetadata(
+          entryId: entryId,
+          epoch: epoch,
+          startMutationSeq: snap.mutationSeq,
+          startCompletedSeq: snap.completedSeq,
+          checkInFlight: true,
+          clearPendingConflict: true,
+          transform: (curr, hasUnsynced) => curr.copyWith(
+            driveFileId: res.remoteInfo?.id ?? curr.driveFileId,
+            lastSyncedMd5: res.remoteInfo?.md5Checksum ?? localMd5,
+            lastSyncedRemoteModified: res.remoteInfo?.modifiedTime ?? curr.lastSyncedRemoteModified,
             hasUnsyncedChanges: hasUnsynced,
           ),
         );
@@ -556,8 +768,12 @@ class SyncCoordinator {
         password: password,
         webdavHref: kind == SyncTransportKind.webDav ? remoteId : null,
         webdavEtag: kind == SyncTransportKind.webDav ? fileInfo.versionTag : null,
+        clearWebdavEtag: kind == SyncTransportKind.webDav && fileInfo.versionTag == null,
         driveFileId: kind == SyncTransportKind.googleDrive ? fileInfo.remoteId : null,
         driveMd5: kind == SyncTransportKind.googleDrive ? fileInfo.versionTag : null,
+        lastSyncedMd5: kind == SyncTransportKind.webDav
+            ? md5.convert(bytes).toString()
+            : fileInfo.versionTag,
         driveModifiedTime: kind == SyncTransportKind.googleDrive ? fileInfo.modifiedTime : null,
       );
       return SyncTransportResult(

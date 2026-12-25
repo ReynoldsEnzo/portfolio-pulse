@@ -531,8 +531,9 @@ void main() {
       expect(div.yieldOnCost, closeTo(0.04, 1e-4));
 
       final forecast = PortfolioAnalyticsEngine.computeDividendForecast(client, asOfDate: asOf);
-      // Forecast = 40 (heldSec, NOT 80!) + 100 (interest) - 30 (interestCharge) = 110 (soldSec excluded)
-      expect(forecast.totalNext12Months, closeTo(110.0, 1e-2));
+      // Forecast = 40 (heldSec, NOT 80!) + 100 (interest) = 140
+      // (soldSec excluded; historical interestCharge NOT projected on debt-free positive-cash account!)
+      expect(forecast.totalNext12Months, closeTo(140.0, 1e-2));
       expect(forecast.yieldOnCostBySecurityUuid[heldSec.uuid], closeTo(0.04, 1e-4));
       expect(forecast.yieldOnCostBySecurityUuid.containsKey(soldSec.uuid), isFalse);
     });

@@ -419,10 +419,21 @@ final dividendForecastProvider = Provider<DividendForecastReport?>((ref) {
 });
 
 final unifiedTransactionsProvider = Provider<List<UnifiedTransaction>>((ref) {
-  final client = ref.watch(filteredClientProvider);
+  final key = ref.watch(
+    portfolioProvider.select((s) => (
+          s.client,
+          s.revision,
+          s.selectedPortfolioUuid,
+          s.selectedAccountUuid,
+        )),
+  );
+  final client = key.$1;
   if (client == null) return const [];
-  ref.watch(portfolioProvider.select((s) => s.revision));
-  return PortfolioAnalyticsEngine.buildUnifiedTransactions(client);
+  return PortfolioAnalyticsEngine.buildScopedUnifiedTransactions(
+    client,
+    portfolioUuid: key.$3,
+    accountUuid: key.$4,
+  );
 });
 
 class RiskAndFeesAnalytics {

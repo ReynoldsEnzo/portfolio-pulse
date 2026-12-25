@@ -49,7 +49,9 @@ class _XmlEncodeContext {
         planById = {for (final p in client.plans) p.internalId: p} {
     for (final tax in client.taxonomies) {
       taxonomyById[tax.id] = tax;
+      final visitedCls = Set<Classification>.identity();
       void indexCls(Classification cls, Classification? parent) {
+        if (!visitedCls.add(cls)) return;
         classificationParent[cls] = parent;
         classificationByKey['${tax.id}:${cls.id}'] = (
           taxId: tax.id,
@@ -171,7 +173,9 @@ class _XmlEncoder {
       }
     }
 
+    final visitedCls = Set<Classification>.identity();
     void indexCls(Classification cls) {
+      if (!visitedCls.add(cls)) return;
       indexList(cls.preservedChildrenXml);
       for (final a in cls.assignments) {
         indexList(a.preservedChildrenXml);
@@ -535,14 +539,17 @@ class _XmlEncoder {
         countTag('events');
         final eventsPath = [...curPath, 'events'];
         builder.element('events', nest: () {
-          for (int k = 0; k < sec.events.length; k++) {
-            final ev = sec.events[k];
-            final evPath = [...eventsPath, _XmlCodecHelpers._xpathSeg('event', k)];
+          final eventTagCounts = <String, int>{};
+          for (final ev in sec.events) {
+            final tagName = ev.xmlTagName.isNotEmpty ? ev.xmlTagName : 'event';
+            final tagIdx = eventTagCounts[tagName] ?? 0;
+            eventTagCounts[tagName] = tagIdx + 1;
+            final evPath = [...eventsPath, _XmlCodecHelpers._xpathSeg(tagName, tagIdx)];
             final evSiblingCounts = <String, int>{};
             final evAttrs = <String, String>{
               if (ev.xmlClass != null && ev.xmlClass!.isNotEmpty) 'class': ev.xmlClass!,
             };
-            builder.element('event', attributes: evAttrs, nest: () {
+            builder.element(tagName, attributes: evAttrs, nest: () {
               evSiblingCounts['date'] = 1;
               _XmlCodecHelpers._elText(builder, 'date', _XmlCodecHelpers._formatIsoDate(ev.date));
               evSiblingCounts['type'] = 1;

@@ -23,6 +23,7 @@ Future<Uint8List> encodePortfolioInIsolate(
   PortfolioClient client,
   PortfolioFileFormat format, {
   String? password,
+  String? zipEntryName,
   bool includeCachedQuotes = true,
 }) =>
     Isolate.run(
@@ -30,6 +31,7 @@ Future<Uint8List> encodePortfolioInIsolate(
         client,
         format: format,
         password: password,
+        zipEntryName: zipEntryName,
         includeCachedQuotes: includeCachedQuotes,
       ),
     );
@@ -68,7 +70,9 @@ class PortfolioFileEntry {
   final String id;
   final String name;
   final String localPath;
+  final String? relativePath;
   final PortfolioFileFormat format;
+  final String? zipEntryName;
   final String? driveFileId;
   final String? safUri;
   final String? lastKnownSafSha256;
@@ -83,7 +87,9 @@ class PortfolioFileEntry {
     required this.id,
     required this.name,
     required this.localPath,
+    this.relativePath,
     required this.format,
+    this.zipEntryName,
     this.driveFileId,
     this.safUri,
     this.lastKnownSafSha256,
@@ -98,7 +104,10 @@ class PortfolioFileEntry {
   PortfolioFileEntry copyWith({
     String? name,
     String? localPath,
+    String? relativePath,
     PortfolioFileFormat? format,
+    String? zipEntryName,
+    bool clearZipEntryName = false,
     String? driveFileId,
     String? safUri,
     String? lastKnownSafSha256,
@@ -114,7 +123,9 @@ class PortfolioFileEntry {
       id: id,
       name: name ?? this.name,
       localPath: localPath ?? this.localPath,
+      relativePath: relativePath ?? this.relativePath,
       format: format ?? this.format,
+      zipEntryName: clearZipEntryName ? null : (zipEntryName ?? this.zipEntryName),
       driveFileId: driveFileId ?? this.driveFileId,
       safUri: safUri ?? this.safUri,
       lastKnownSafSha256: lastKnownSafSha256 ?? this.lastKnownSafSha256,
@@ -131,7 +142,9 @@ class PortfolioFileEntry {
         'id': id,
         'name': name,
         'localPath': localPath,
+        if (relativePath != null) 'relativePath': relativePath,
         'format': format.name,
+        if (zipEntryName != null) 'zipEntryName': zipEntryName,
         'driveFileId': driveFileId,
         'safUri': safUri,
         'lastKnownSafSha256': lastKnownSafSha256,
@@ -147,10 +160,12 @@ class PortfolioFileEntry {
         id: j['id'] as String,
         name: j['name'] as String,
         localPath: j['localPath'] as String,
+        relativePath: j['relativePath'] as String?,
         format: PortfolioFileFormat.values.firstWhere(
           (f) => f.name == (j['format'] as String?),
           orElse: () => PortfolioFileFormat.zip,
         ),
+        zipEntryName: j['zipEntryName'] as String?,
         driveFileId: j['driveFileId'] as String?,
         safUri: j['safUri'] as String?,
         lastKnownSafSha256: j['lastKnownSafSha256'] as String?,
@@ -267,19 +282,151 @@ class PortfolioStorageRepository {
     return dir;
   }
 
-  Future<List<PortfolioFileEntry>> listEntries() async {
+  static List<String>? _safeRelativeSegments(String rawRelative) {
+    final normalized = rawRelative.replaceAll('\\', '/').trim();
+    if (normalized.isEmpty) return null;
+    final segments = normalized.split('/').where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty) return null;
+    for (final seg in segments) {
+      if (seg == '.' || seg == '..') return null;
+    }
+    return segments;
+  }
+
+  static String? _computeRelativePath(String localPath, Directory appRootDir) {
+    try {
+      if (!p.isWithin(appRootDir.path, localPath)) return null;
+      final rel = p.relative(localPath, from: appRootDir.path);
+      final segs = _safeRelativeSegments(rel);
+      if (segs == null) return null;
+      return p.posix.joinAll(segs);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static List<String>? _extractLegacyManagedSegments(String rawPath) {
+    final normalized = rawPath.replaceAll('\\', '/');
+    const marker = '/portfolio_pulse/';
+    final idx = normalized.lastIndexOf(marker);
+    if (idx < 0) return null;
+    return _safeRelativeSegments(normalized.substring(idx + 1));
+  }
+
+  /// Rebases [entry.localPath] against the current application container directory
+  /// (critical on iOS where app updates/reinstalls rotate the sandbox container UUID).
+  /// Never drops entries whose file is temporarily missing so user sync bindings are preserved.
+  Future<(PortfolioFileEntry, bool)> _rebaseEntry(
+    PortfolioFileEntry entry,
+    Directory appRootDir,
+    Directory portfoliosDir,
+  ) async {
+    // 1. Prefer stored relativePath when it resolves to an existing file in the current container.
+    final storedRelSegs =
+        entry.relativePath != null ? _safeRelativeSegments(entry.relativePath!) : null;
+    if (storedRelSegs != null) {
+      final relCandidate = p.joinAll([appRootDir.path, ...storedRelSegs]);
+      if (await File(relCandidate).exists()) {
+        final canonicalRel = p.posix.joinAll(storedRelSegs);
+        if (relCandidate != entry.localPath || canonicalRel != entry.relativePath) {
+          return (
+            entry.copyWith(localPath: relCandidate, relativePath: canonicalRel),
+            true,
+          );
+        }
+        return (entry, false);
+      }
+    }
+
+    // 2. If the stored absolute localPath exists as-is, backfill relativePath if inside container.
+    if (await File(entry.localPath).exists()) {
+      final computedRel = entry.relativePath ?? _computeRelativePath(entry.localPath, appRootDir);
+      if (computedRel != entry.relativePath) {
+        return (entry.copyWith(relativePath: computedRel), true);
+      }
+      return (entry, false);
+    }
+
+    // 3. Stored absolute path does not exist (e.g. iOS container UUID changed):
+    //    try rebasing via legacy `/portfolio_pulse/...` suffix or managed filename.
+    final legacySegs = _extractLegacyManagedSegments(entry.localPath);
+    if (legacySegs != null) {
+      final legacyCandidate = p.joinAll([appRootDir.path, ...legacySegs]);
+      if (await File(legacyCandidate).exists()) {
+        return (
+          entry.copyWith(
+            localPath: legacyCandidate,
+            relativePath: p.posix.joinAll(legacySegs),
+          ),
+          true,
+        );
+      }
+    }
+
+    final baseName = p.basename(entry.localPath.replaceAll('\\', '/'));
+    if (baseName.isNotEmpty && baseName != '.' && baseName != '..') {
+      final managedCandidate = p.join(portfoliosDir.path, baseName);
+      if (await File(managedCandidate).exists()) {
+        final rel = _computeRelativePath(managedCandidate, appRootDir);
+        return (
+          entry.copyWith(localPath: managedCandidate, relativePath: rel),
+          true,
+        );
+      }
+    }
+
+    // 4. Even if the file is currently missing on disk, rebase managed container paths
+    //    to the current container without dropping the entry or its cloud/SAF bindings.
+    final fallbackSegs = storedRelSegs ?? legacySegs;
+    if (fallbackSegs != null) {
+      final rebased = p.joinAll([appRootDir.path, ...fallbackSegs]);
+      final canonicalRel = p.posix.joinAll(fallbackSegs);
+      if (rebased != entry.localPath || canonicalRel != entry.relativePath) {
+        return (
+          entry.copyWith(localPath: rebased, relativePath: canonicalRel),
+          true,
+        );
+      }
+    }
+    return (entry, false);
+  }
+
+  Future<(List<PortfolioFileEntry>, bool)> _readRebasedEntriesUnlocked() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_entriesKey);
-    if (raw == null) return [];
+    if (raw == null) return (<PortfolioFileEntry>[], false);
     final list = (jsonDecode(raw) as List<dynamic>)
         .map((e) => PortfolioFileEntry.fromJson(e as Map<String, dynamic>))
         .toList();
-    // Filter out missing files
-    final existing = <PortfolioFileEntry>[];
+    if (list.isEmpty) return (list, false);
+
+    final appRootDir = await _appRootDir();
+    final portfoliosDir = await _portfoliosDir();
+    final rebased = <PortfolioFileEntry>[];
+    bool changed = false;
     for (final e in list) {
-      if (await File(e.localPath).exists()) existing.add(e);
+      final (resolved, didChange) = await _rebaseEntry(e, appRootDir, portfoliosDir);
+      rebased.add(resolved);
+      if (didChange) changed = true;
     }
-    return existing;
+    return (rebased, changed);
+  }
+
+  Future<List<PortfolioFileEntry>> listEntries() async {
+    final (entries, changed) = await _readRebasedEntriesUnlocked();
+    if (changed) {
+      await _enqueueRegistry(() async {
+        final (latestEntries, stillChanged) = await _readRebasedEntriesUnlocked();
+        if (stillChanged) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            _entriesKey,
+            jsonEncode(latestEntries.map((e) => e.toJson()).toList()),
+          );
+        }
+      });
+    }
+    return entries;
   }
 
   Future<void> saveEntries(List<PortfolioFileEntry> entries) {
@@ -296,7 +443,7 @@ class PortfolioStorageRepository {
     List<PortfolioFileEntry> Function(List<PortfolioFileEntry> current) updater,
   ) {
     return _enqueueRegistry(() async {
-      final current = await listEntries();
+      final (current, _) = await _readRebasedEntriesUnlocked();
       final updated = updater(List<PortfolioFileEntry>.of(current));
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
@@ -312,22 +459,20 @@ class PortfolioStorageRepository {
   /// local paths, formats, or WebDAV/Drive metadata captured before earlier writes ran.
   Future<PortfolioFileEntry> _readLatestEntry(PortfolioFileEntry fallback) {
     return _enqueueRegistry(() async {
-      final entries = await listEntries();
+      final (entries, _) = await _readRebasedEntriesUnlocked();
       for (final e in entries) {
         if (e.id == fallback.id) return e;
       }
-      return fallback;
+      final appRootDir = await _appRootDir();
+      final portfoliosDir = await _portfoliosDir();
+      return (await _rebaseEntry(fallback, appRootDir, portfoliosDir)).$1;
     });
   }
 
   Future<PortfolioFileEntry?> _findRawEntryInRegistry(String entryId) {
     return _enqueueRegistry(() async {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_entriesKey);
-      if (raw == null) return null;
-      final list = (jsonDecode(raw) as List<dynamic>)
-          .map((e) => PortfolioFileEntry.fromJson(e as Map<String, dynamic>));
-      for (final e in list) {
+      final (entries, _) = await _readRebasedEntriesUnlocked();
+      for (final e in entries) {
         if (e.id == entryId) return e;
       }
       return null;
@@ -351,6 +496,7 @@ class PortfolioStorageRepository {
   }
 
   Future<(PortfolioFileEntry, PortfolioClient)> createDemoPortfolio() async {
+    final appRoot = await _appRootDir();
     final dir = await _portfoliosDir();
     final id = _uuid.v4();
     final filePath = p.join(dir.path, 'demo_$id.portfolio');
@@ -363,6 +509,7 @@ class PortfolioStorageRepository {
       id: id,
       name: 'Portefeuille Démo',
       localPath: filePath,
+      relativePath: _computeRelativePath(filePath, appRoot),
       format: PortfolioFileFormat.zip,
       lastModifiedLocal: DateTime.now(),
     );
@@ -376,6 +523,7 @@ class PortfolioStorageRepository {
     String name, {
     String baseCurrency = 'EUR',
   }) async {
+    final appRoot = await _appRootDir();
     final dir = await _portfoliosDir();
     final id = _uuid.v4();
     final safeName = name.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
@@ -400,6 +548,7 @@ class PortfolioStorageRepository {
       id: id,
       name: name,
       localPath: filePath,
+      relativePath: _computeRelativePath(filePath, appRoot),
       format: PortfolioFileFormat.zip,
       lastModifiedLocal: DateTime.now(),
     );
@@ -430,32 +579,98 @@ class PortfolioStorageRepository {
       if (decoded is! Map<String, dynamic>) return;
 
       for (final sec in client.securities) {
-        if (sec.isRetired || !LiveQuoteService.isSupportedMobileFeed(sec.feed)) continue;
+        final canHydrateYahooHist = LiveQuoteService.isYahooFeed(sec.feed);
+        final canHydrateCoinGeckoHist = LiveQuoteService.isCoinGeckoFeed(sec.feed);
+        final canHydrateHist = canHydrateYahooHist || canHydrateCoinGeckoHist;
+        final canHydrateLatest = LiveQuoteService.canUpdateLatestFromYahoo(sec) ||
+            LiveQuoteService.canUpdateLatestFromCoinGecko(sec);
+        if (sec.isRetired || (!canHydrateHist && !canHydrateLatest)) continue;
         final secData = decoded[sec.uuid];
         if (secData is! Map<String, dynamic>) continue;
 
         final rawPrices = secData['prices'];
-        if (rawPrices is Map<String, dynamic> && LiveQuoteService.isYahooFeed(sec.feed)) {
+        final isSplitAdjustedCache = secData['splitAdjusted'] == true;
+        bool overwriteLatestForSplit = false;
+        bool staleSplitCacheSkipped = false;
+        if (rawPrices is Map<String, dynamic> && canHydrateHist) {
           final batch = <DateTime, double>{};
+          DateTime? earliestCacheDate;
+          DateTime? newestCacheDate;
           rawPrices.forEach((dateStr, priceVal) {
             final dt = DateTime.tryParse(dateStr);
             if (dt != null && priceVal is num && priceVal > 0) {
-              batch[DateTime(dt.year, dt.month, dt.day)] = priceVal.toDouble();
+              final day = DateTime(dt.year, dt.month, dt.day);
+              batch[day] = priceVal.toDouble();
+              if (earliestCacheDate == null || day.isBefore(earliestCacheDate!)) {
+                earliestCacheDate = day;
+              }
+              if (newestCacheDate == null || day.isAfter(newestCacheDate!)) {
+                newestCacheDate = day;
+              }
             }
           });
           if (batch.isNotEmpty) {
-            sec.applyCachedPricesBatch(
-              batch,
-              overwriteExisting: false,
-              updateLatestFromNewest: false,
-            );
+            bool overwriteForSplit = false;
+            if (canHydrateYahooHist && sec.prices.isNotEmpty) {
+              final existingByKey = <int, double>{
+                for (final sp in sec.prices)
+                  sp.date.year * 10000 + sp.date.month * 100 + sp.date.day: sp.value,
+              };
+              final overlapRatios = <double>[];
+              for (final entry in batch.entries) {
+                final k = entry.key.year * 10000 + entry.key.month * 100 + entry.key.day;
+                final oldVal = existingByKey[k];
+                if (oldVal != null && oldVal > 1e-9) {
+                  overlapRatios.add(entry.value / oldVal);
+                }
+              }
+              overlapRatios.sort();
+              final double? medianRatio =
+                  overlapRatios.isNotEmpty ? overlapRatios[overlapRatios.length ~/ 2] : null;
+              final ratioThreshold =
+                  LiveQuoteService.isYahooAdjustedCloseFeed(sec.feed) ? 0.001 : 0.15;
+              final bool splitRatioDetected =
+                  medianRatio != null && (medianRatio - 1.0).abs() > ratioThreshold;
+
+              if (splitRatioDetected) {
+                final cacheHasNewerDates =
+                    newestCacheDate != null && newestCacheDate!.isAfter(sec.prices.last.date);
+                if (isSplitAdjustedCache || cacheHasNewerDates) {
+                  overwriteForSplit = true;
+                  overwriteLatestForSplit = true;
+                  // Rescale any even-older persisted points predating the cached history
+                  // when overlapping ratios are consistent, preventing any residual cliff.
+                  if (earliestCacheDate != null &&
+                      overlapRatios.every((r) => (r / medianRatio - 1.0).abs() <= 0.10)) {
+                    for (final sp in sec.prices) {
+                      if (sp.date.isBefore(earliestCacheDate!)) {
+                        final day = DateTime(sp.date.year, sp.date.month, sp.date.day);
+                        batch.putIfAbsent(day, () => sp.value * medianRatio);
+                      }
+                    }
+                  }
+                } else {
+                  // Desktop already updated `.portfolio` to post-split prices while the
+                  // sidecar cache is stale pre-split — skip mixing mismatched cached quotes.
+                  staleSplitCacheSkipped = true;
+                }
+              }
+            }
+
+            if (!staleSplitCacheSkipped) {
+              sec.applyCachedPricesBatch(
+                batch,
+                overwriteExisting: overwriteForSplit,
+                updateLatestFromNewest: false,
+                isSplitAdjusted:
+                    canHydrateYahooHist && (overwriteForSplit || isSplitAdjustedCache),
+              );
+            }
           }
         }
 
         final rawLatest = secData['latest'];
-        if (rawLatest is Map<String, dynamic> &&
-            (LiveQuoteService.isCoinGeckoFeed(sec.feed) ||
-                LiveQuoteService.canUpdateLatestFromYahoo(sec))) {
+        if (!staleSplitCacheSkipped && rawLatest is Map<String, dynamic> && canHydrateLatest) {
           final dateStr = rawLatest['date'] as String?;
           final dt = dateStr != null ? DateTime.tryParse(dateStr) : null;
           final val = rawLatest['value'];
@@ -463,8 +678,9 @@ class PortfolioStorageRepository {
             final day = DateTime(dt.year, dt.month, dt.day);
             final fetchedAtStr = rawLatest['fetchedAt'] as String?;
             final fetchedAt = fetchedAtStr != null ? DateTime.tryParse(fetchedAtStr) : null;
-            final allowSameDay = fetchedAt != null &&
-                (sec.updatedAt == null || fetchedAt.isAfter(sec.updatedAt!));
+            final allowSameDay = overwriteLatestForSplit ||
+                (fetchedAt != null &&
+                    (sec.updatedAt == null || fetchedAt.isAfter(sec.updatedAt!)));
             sec.applyCachedLatestPrice(
               day,
               val.toDouble(),
@@ -517,12 +733,20 @@ class PortfolioStorageRepository {
         updates.forEach((uuid, snapshot) {
           final target = merged.putIfAbsent(uuid, () => <String, dynamic>{});
           final newPrices = snapshot['prices'];
+          final isSplitAdjusted = snapshot['splitAdjusted'] == true;
           if (newPrices is Map<String, dynamic>) {
-            final existingPrices = target['prices'] is Map<String, dynamic>
-                ? Map<String, dynamic>.from(target['prices'] as Map<String, dynamic>)
-                : <String, dynamic>{};
-            existingPrices.addAll(newPrices);
-            target['prices'] = existingPrices;
+            if (isSplitAdjusted) {
+              // Replace any older pre-split cached points cleanly so stale 10x values
+              // never remain mixed into `quotes_cache.json`.
+              target['prices'] = Map<String, dynamic>.from(newPrices);
+              target['splitAdjusted'] = true;
+            } else {
+              final existingPrices = target['prices'] is Map<String, dynamic>
+                  ? Map<String, dynamic>.from(target['prices'] as Map<String, dynamic>)
+                  : <String, dynamic>{};
+              existingPrices.addAll(newPrices);
+              target['prices'] = existingPrices;
+            }
           }
           if (snapshot['latest'] != null) {
             target['latest'] = snapshot['latest'];
@@ -626,6 +850,7 @@ class PortfolioStorageRepository {
     final decoded = await decodePortfolioInIsolate(bytes, password: password);
     await hydrateFxRatesCache(decoded.client);
     await hydrateQuotesCache(decoded.client);
+    final appRoot = await _appRootDir();
     final dir = await _portfoliosDir();
     final id = _uuid.v4();
     final ext = decoded.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
@@ -637,7 +862,9 @@ class PortfolioStorageRepository {
       id: id,
       name: displayName,
       localPath: filePath,
+      relativePath: _computeRelativePath(filePath, appRoot),
       format: decoded.format,
+      zipEntryName: decoded.zipEntryName,
       driveFileId: driveFileId,
       safUri: safUri,
       lastKnownSafSha256: safUri != null ? sha256.convert(bytes).toString() : null,
@@ -652,6 +879,31 @@ class PortfolioStorageRepository {
     await _mutateRegistry((entries) => [...entries, entry]);
     await setActivePortfolioId(entry.id);
     return (entry, decoded.client);
+  }
+
+  Future<bool> _hasExternalSafConflict(PortfolioFileEntry current) async {
+    if (current.safUri == null || current.lastKnownSafSha256 == null) return false;
+    final currentExternal = await _readSafUri(current.safUri!);
+    if (currentExternal == null || currentExternal.isEmpty) return false;
+    final currentHash = sha256.convert(currentExternal).toString();
+    return currentHash != current.lastKnownSafSha256;
+  }
+
+  Future<void> _restoreLocalFromBackup(File? backupFile, String targetPath) async {
+    if (backupFile == null || !await backupFile.exists()) return;
+    final rollbackTmp = File('$targetPath.${_uuid.v4()}.rollback.tmp');
+    try {
+      await backupFile.copy(rollbackTmp.path);
+      await rollbackTmp.rename(targetPath);
+      await _excludeFromBackup(targetPath);
+    } catch (e) {
+      AppLogger.error('Storage', 'Failed to restore local file from backup after SAF error', e);
+      if (await rollbackTmp.exists()) {
+        try {
+          await rollbackTmp.delete();
+        } catch (_) {}
+      }
+    }
   }
 
   /// Updates metadata fields of [entryId] atomically inside the serialized registry queue.
@@ -758,44 +1010,89 @@ class PortfolioStorageRepository {
           }
         }
 
-        if (!identicalUnderLock) {
-          final localFile = File(current.localPath);
+        final desiredExt = decoded.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+        final newLocalPath = p.extension(current.localPath).toLowerCase() == desiredExt
+            ? current.localPath
+            : p.setExtension(current.localPath, desiredExt);
+        final appRoot = await _appRootDir();
+        final newRelativePath = _computeRelativePath(newLocalPath, appRoot);
+        final oldFile = File(current.localPath);
+
+        bool localCacheRefreshed = identicalUnderLock && newLocalPath == current.localPath;
+        if (!localCacheRefreshed) {
           if ((createBackupBeforeSafOverwrite || updatedSafHash != current.lastKnownSafSha256) &&
-              await localFile.exists()) {
-            await _createBackup(current.id, localFile);
+              await oldFile.exists()) {
+            await _createBackup(current.id, oldFile);
           }
-          final tmp = File('${current.localPath}.${_uuid.v4()}.tmp');
+          final tmp = File('$newLocalPath.${_uuid.v4()}.tmp');
           try {
             await tmp.writeAsBytes(bytes, flush: true);
-            await tmp.rename(current.localPath);
-            await _excludeFromBackup(current.localPath);
+            await tmp.rename(newLocalPath);
+            await _excludeFromBackup(newLocalPath);
+            localCacheRefreshed = true;
           } catch (e) {
             AppLogger.warn('Storage', 'Failed to refresh local cache from SAF', e);
-            if (await tmp.exists()) await tmp.delete();
+            if (await tmp.exists()) {
+              try {
+                await tmp.delete();
+              } catch (_) {}
+            }
+            if (resetUnsyncedOnSafReload) rethrow;
           }
         }
+
+        if (!localCacheRefreshed) return;
 
         if (updatedSafHash != current.lastKnownSafSha256 ||
             resetUnsyncedOnSafReload ||
             identicalUnderLock ||
-            decoded.format != current.format) {
+            decoded.format != current.format ||
+            decoded.zipEntryName != current.zipEntryName ||
+            newLocalPath != current.localPath) {
           await updateEntryMetadata(
             current.id,
-            (curr) => curr.copyWith(
-              format: decoded.format,
-              lastKnownSafSha256: updatedSafHash,
-              hasUnsyncedChanges: (resetUnsyncedOnSafReload || identicalUnderLock)
-                  ? false
-                  : curr.hasUnsyncedChanges,
-              lastModifiedLocal: resetUnsyncedOnSafReload ? DateTime.now() : curr.lastModifiedLocal,
-            ),
+            (curr) {
+              final hasRemoteCloudSync = curr.driveFileId != null || curr.webdavHref != null;
+              final bool nextUnsynced;
+              if (hasRemoteCloudSync) {
+                nextUnsynced = identicalUnderLock ? curr.hasUnsyncedChanges : true;
+              } else {
+                nextUnsynced = (resetUnsyncedOnSafReload || identicalUnderLock)
+                    ? false
+                    : curr.hasUnsyncedChanges;
+              }
+              return curr.copyWith(
+                format: decoded.format,
+                zipEntryName: decoded.zipEntryName,
+                clearZipEntryName: decoded.zipEntryName == null,
+                localPath: newLocalPath,
+                relativePath: newRelativePath,
+                lastKnownSafSha256: updatedSafHash,
+                hasUnsyncedChanges: nextUnsynced,
+                lastModifiedLocal:
+                    resetUnsyncedOnSafReload ? DateTime.now() : curr.lastModifiedLocal,
+              );
+            },
           );
+          if (newLocalPath != current.localPath && await oldFile.exists()) {
+            try {
+              await oldFile.delete();
+            } catch (e) {
+              AppLogger.warn('Storage', 'Failed to remove old cache file after SAF format change', e);
+            }
+          }
         }
       });
-    } else if (decoded.format != initialEntry.format && !_deletedEntryIds.contains(entry.id)) {
+    } else if ((decoded.format != initialEntry.format ||
+            decoded.zipEntryName != initialEntry.zipEntryName) &&
+        !_deletedEntryIds.contains(entry.id)) {
       await updateEntryMetadata(
         entry.id,
-        (curr) => curr.copyWith(format: decoded.format),
+        (curr) => curr.copyWith(
+          format: decoded.format,
+          zipEntryName: decoded.zipEntryName,
+          clearZipEntryName: decoded.zipEntryName == null,
+        ),
       );
     }
     return decoded;
@@ -809,20 +1106,24 @@ class PortfolioStorageRepository {
     PortfolioFileEntry entry,
     Uint8List bytes, {
     required PortfolioFileFormat format,
+    String? zipEntryName,
+    bool clearZipEntryName = false,
     String? driveFileId,
     String? webdavHref,
     String? webdavEtag,
+    bool clearWebdavEtag = false,
     String? lastSyncedMd5,
     DateTime? lastSyncedRemoteModified,
     bool hasUnsyncedChanges = false,
     String? expectedLocalMd5,
+    bool forceOverwriteSaf = false,
   }) {
     return _enqueueWrite(entry.id, () async {
       _ensureNotDeleted(entry.id);
       final current = await _readLatestEntry(entry);
-      final targetFile = File(current.localPath);
-      if (expectedLocalMd5 != null && await targetFile.exists()) {
-        final existingBytes = await targetFile.readAsBytes();
+      final oldFile = File(current.localPath);
+      if (expectedLocalMd5 != null && await oldFile.exists()) {
+        final existingBytes = await oldFile.readAsBytes();
         final actualMd5 = md5.convert(existingBytes).toString();
         if (actualMd5 != expectedLocalMd5) {
           throw const LocalFileChangedException(
@@ -831,11 +1132,34 @@ class PortfolioStorageRepository {
         }
       }
 
-      final tmpFile = File('${current.localPath}.${_uuid.v4()}.tmp');
+      if (current.safUri != null && !forceOverwriteSaf && await _hasExternalSafConflict(current)) {
+        throw SafConflictException(
+          entry: current,
+          message: currentAppL10n.dataSafConflictMessage,
+        );
+      }
+
+      final desiredExt = format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+      final newLocalPath = p.extension(current.localPath).toLowerCase() == desiredExt
+          ? current.localPath
+          : p.setExtension(current.localPath, desiredExt);
+      final appRoot = await _appRootDir();
+      final newRelativePath = _computeRelativePath(newLocalPath, appRoot);
+
+      final tmpFile = File('$newLocalPath.${_uuid.v4()}.tmp');
+      File? backupFile;
+      bool localRenamed = false;
       String? newSafHash = current.lastKnownSafSha256;
       bool safSyncFailed = false;
       try {
         await tmpFile.writeAsBytes(bytes, flush: true);
+        if (await oldFile.exists()) {
+          backupFile = await _createBackup(current.id, oldFile);
+        }
+        await tmpFile.rename(newLocalPath);
+        localRenamed = true;
+        await _excludeFromBackup(newLocalPath);
+
         if (current.safUri != null) {
           final synced = await _writeSafUri(current.safUri!, bytes);
           if (synced) {
@@ -848,13 +1172,24 @@ class PortfolioStorageRepository {
             );
           }
         }
-        if (await targetFile.exists()) {
-          await _createBackup(current.id, targetFile);
-        }
-        await tmpFile.rename(current.localPath);
-        await _excludeFromBackup(current.localPath);
       } catch (_) {
-        if (await tmpFile.exists()) await tmpFile.delete();
+        if (await tmpFile.exists()) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
+        }
+        if (localRenamed) {
+          if (newLocalPath != current.localPath) {
+            final newFile = File(newLocalPath);
+            if (await newFile.exists()) {
+              try {
+                await newFile.delete();
+              } catch (_) {}
+            }
+          } else {
+            await _restoreLocalFromBackup(backupFile, current.localPath);
+          }
+        }
         rethrow;
       }
 
@@ -864,10 +1199,15 @@ class PortfolioStorageRepository {
         final base = idx >= 0 ? entries[idx] : current;
         updated = base.copyWith(
           format: format,
+          zipEntryName: clearZipEntryName ? null : (zipEntryName ?? base.zipEntryName),
+          clearZipEntryName: clearZipEntryName,
+          localPath: newLocalPath,
+          relativePath: newRelativePath,
           driveFileId: driveFileId ?? base.driveFileId,
           lastKnownSafSha256: newSafHash ?? base.lastKnownSafSha256,
           webdavHref: webdavHref ?? base.webdavHref,
-          webdavEtag: webdavEtag ?? base.webdavEtag,
+          webdavEtag: clearWebdavEtag ? null : (webdavEtag ?? base.webdavEtag),
+          clearWebdavEtag: clearWebdavEtag,
           lastSyncedMd5: lastSyncedMd5 ?? base.lastSyncedMd5,
           lastSyncedRemoteModified: lastSyncedRemoteModified ?? base.lastSyncedRemoteModified,
           lastModifiedLocal: DateTime.now(),
@@ -880,6 +1220,14 @@ class PortfolioStorageRepository {
         }
         return entries;
       });
+
+      if (newLocalPath != current.localPath && await oldFile.exists()) {
+        try {
+          await oldFile.delete();
+        } catch (e) {
+          AppLogger.warn('Storage', 'Failed to remove old file after atomic replace rename', e);
+        }
+      }
       return updated;
     });
   }
@@ -887,8 +1235,8 @@ class PortfolioStorageRepository {
   /// Writes the updated [PortfolioClient] to disk after creating a rotating `.bak` backup.
   /// Serialized per portfolio ID with unique temp filenames so concurrent saves/syncs
   /// can never race on `.tmp`. Heavy XML/Protobuf + PBKDF2/AES-256 runs in Isolate.run.
-  /// For Android SAF documents, stages the encoded file and validates/writes SAF BEFORE
-  /// replacing [localPath], so any non-conflict SAF failure leaves disk and memory in sync.
+  /// Commits local backup & rename BEFORE writing external SAF (rolling back local disk
+  /// on thrown SAF errors) so local I/O errors can never leave SAF mutated ahead of disk.
   Future<PortfolioFileEntry> saveClient(
     PortfolioFileEntry entry,
     PortfolioClient client, {
@@ -907,72 +1255,74 @@ class PortfolioStorageRepository {
         client,
         format,
         password: password,
+        zipEntryName: current.zipEntryName,
         includeCachedQuotes: includeCachedQuotes,
       );
       _ensureNotDeleted(current.id);
 
-      // Stage into a unique temp file before touching SAF or localPath so any failure
-      // leaves localPath & registry completely untouched (no memory/disk split-brain).
       final tmpFile = File('${current.localPath}.${_uuid.v4()}.tmp');
+      File? backupFile;
+      bool localRenamed = false;
       bool syncedViaSaf = false;
       String? newSafHash = current.lastKnownSafSha256;
       try {
         await tmpFile.writeAsBytes(bytes, flush: true);
 
-        if (current.safUri != null) {
-          if (!forceOverwriteSaf && current.lastKnownSafSha256 != null) {
-            final currentExternal = await _readSafUri(current.safUri!);
-            if (currentExternal != null && currentExternal.isNotEmpty) {
-              final currentHash = sha256.convert(currentExternal).toString();
-              if (currentHash != current.lastKnownSafSha256) {
-                // External SAF conflict: commit local copy cleanly so both memory and disk
-                // hold the user's edit while the conflict resolution dialog is presented.
-                if (await targetFile.exists()) {
-                  await _createBackup(current.id, targetFile);
-                }
-                await saveFxRatesCache(client);
-                await tmpFile.rename(current.localPath);
-                await _excludeFromBackup(current.localPath);
-                if (includeCachedQuotes) {
-                  for (final sec in client.securities) {
-                    sec.markAllPricesPersisted();
-                  }
-                }
-                late PortfolioFileEntry conflictEntry;
-                await _mutateRegistry((entries) {
-                  final idx = entries.indexWhere((e) => e.id == current.id);
-                  final base = idx >= 0 ? entries[idx] : current;
-                  conflictEntry = base.copyWith(
-                    lastModifiedLocal: DateTime.now(),
-                    hasUnsyncedChanges: true,
-                  );
-                  if (idx >= 0) entries[idx] = conflictEntry;
-                  return entries;
-                });
-                throw SafConflictException(
-                  entry: conflictEntry,
-                  message: currentAppL10n.dataSafConflictMessage,
-                );
-              }
+        if (current.safUri != null &&
+            !forceOverwriteSaf &&
+            await _hasExternalSafConflict(current)) {
+          // External SAF conflict: commit local copy cleanly so both memory and disk
+          // hold the user's edit while the conflict resolution dialog is presented.
+          if (await targetFile.exists()) {
+            await _createBackup(current.id, targetFile);
+          }
+          await saveFxRatesCache(client);
+          await tmpFile.rename(current.localPath);
+          await _excludeFromBackup(current.localPath);
+          if (includeCachedQuotes) {
+            for (final sec in client.securities) {
+              sec.markAllPricesPersisted();
             }
           }
+          late PortfolioFileEntry conflictEntry;
+          await _mutateRegistry((entries) {
+            final idx = entries.indexWhere((e) => e.id == current.id);
+            final base = idx >= 0 ? entries[idx] : current;
+            conflictEntry = base.copyWith(
+              lastModifiedLocal: DateTime.now(),
+              hasUnsyncedChanges: true,
+            );
+            if (idx >= 0) entries[idx] = conflictEntry;
+            return entries;
+          });
+          throw SafConflictException(
+            entry: conflictEntry,
+            message: currentAppL10n.dataSafConflictMessage,
+          );
+        }
+
+        if (await targetFile.exists()) {
+          backupFile = await _createBackup(current.id, targetFile);
+        }
+        await saveFxRatesCache(client);
+        await tmpFile.rename(current.localPath);
+        localRenamed = true;
+        await _excludeFromBackup(current.localPath);
+
+        if (current.safUri != null) {
           syncedViaSaf = await _writeSafUri(current.safUri!, bytes);
           if (syncedViaSaf) {
             newSafHash = sha256.convert(bytes).toString();
           }
         }
-
-        if (await targetFile.exists()) {
-          await _createBackup(current.id, targetFile);
-        }
-        await saveFxRatesCache(client);
-        await tmpFile.rename(current.localPath);
-        await _excludeFromBackup(current.localPath);
-      } catch (_) {
+      } catch (e) {
         if (await tmpFile.exists()) {
           try {
             await tmpFile.delete();
           } catch (_) {}
+        }
+        if (localRenamed && e is! SafConflictException) {
+          await _restoreLocalFromBackup(backupFile, current.localPath);
         }
         rethrow;
       }
@@ -987,12 +1337,19 @@ class PortfolioStorageRepository {
       await _mutateRegistry((entries) {
         final idx = entries.indexWhere((e) => e.id == current.id);
         final base = idx >= 0 ? entries[idx] : current;
+        final hasRemoteCloudSync = base.driveFileId != null || base.webdavHref != null;
+        final bool nextUnsynced;
+        if (hasRemoteCloudSync) {
+          nextUnsynced = markUnsynced ? true : base.hasUnsyncedChanges;
+        } else {
+          nextUnsynced = syncedViaSaf
+              ? false
+              : ((current.safUri != null || markUnsynced) ? true : base.hasUnsyncedChanges);
+        }
         updated = base.copyWith(
           lastKnownSafSha256: syncedViaSaf ? newSafHash : base.lastKnownSafSha256,
           lastModifiedLocal: DateTime.now(),
-          hasUnsyncedChanges: syncedViaSaf
-              ? false
-              : ((current.safUri != null || markUnsynced) ? true : base.hasUnsyncedChanges),
+          hasUnsyncedChanges: nextUnsynced,
         );
         if (idx >= 0) {
           entries[idx] = updated;
@@ -1008,9 +1365,9 @@ class PortfolioStorageRepository {
   /// Atomically converts [entry] to [targetFormat], updating the local filename
   /// extension (`.xml` vs `.portfolio`) to match the payload format.
   ///
-  /// Stages the encoded bytes and validates/writes any linked SAF document BEFORE
-  /// replacing the active local file or mutating the registry, so any failure
-  /// (SAF conflict, I/O error, or encoding failure) leaves disk & registry untouched.
+  /// Verifies external SAF conflict and completes local backup + rename BEFORE
+  /// writing to SAF (rolling back local disk if SAF fails), so neither local I/O
+  /// errors nor SAF errors leave disk, SAF, and registry out of sync.
   Future<PortfolioFileEntry> convertEntryFormat(
     PortfolioFileEntry entry,
     PortfolioClient client, {
@@ -1022,10 +1379,16 @@ class PortfolioStorageRepository {
     return _enqueueWrite(entry.id, () async {
       _ensureNotDeleted(entry.id);
       final current = await _readLatestEntry(entry);
+      final samePayloadFamily =
+          current.format.isProtobuf == targetFormat.isProtobuf &&
+          current.format != PortfolioFileFormat.xml &&
+          targetFormat != PortfolioFileFormat.xml;
+      final nextZipEntryName = samePayloadFamily ? current.zipEntryName : null;
       final bytes = await encodePortfolioInIsolate(
         client,
         targetFormat,
         password: password,
+        zipEntryName: nextZipEntryName,
         includeCachedQuotes: includeCachedQuotes,
       );
       _ensureNotDeleted(current.id);
@@ -1034,8 +1397,12 @@ class PortfolioStorageRepository {
       final newLocalPath = p.extension(current.localPath).toLowerCase() == desiredExt
           ? current.localPath
           : p.setExtension(current.localPath, desiredExt);
+      final appRoot = await _appRootDir();
+      final newRelativePath = _computeRelativePath(newLocalPath, appRoot);
 
       final tmpFile = File('$newLocalPath.${_uuid.v4()}.tmp');
+      File? backupFile;
+      bool localRenamed = false;
       bool syncedViaSaf = false;
       String? newSafHash = current.lastKnownSafSha256;
       final oldFile = File(current.localPath);
@@ -1043,19 +1410,25 @@ class PortfolioStorageRepository {
       try {
         await tmpFile.writeAsBytes(bytes, flush: true);
 
+        if (current.safUri != null &&
+            !forceOverwriteSaf &&
+            await _hasExternalSafConflict(current)) {
+          throw SafConflictException(
+            entry: current,
+            message: currentAppL10n.dataSafConflictMessage,
+          );
+        }
+
+        if (await oldFile.exists()) {
+          backupFile = await _createBackup(current.id, oldFile);
+        }
+
+        await saveFxRatesCache(client);
+        await tmpFile.rename(newLocalPath);
+        localRenamed = true;
+        await _excludeFromBackup(newLocalPath);
+
         if (current.safUri != null) {
-          if (!forceOverwriteSaf && current.lastKnownSafSha256 != null) {
-            final currentExternal = await _readSafUri(current.safUri!);
-            if (currentExternal != null && currentExternal.isNotEmpty) {
-              final currentHash = sha256.convert(currentExternal).toString();
-              if (currentHash != current.lastKnownSafSha256) {
-                throw SafConflictException(
-                  entry: current,
-                  message: currentAppL10n.dataSafConflictMessage,
-                );
-              }
-            }
-          }
           syncedViaSaf = await _writeSafUri(current.safUri!, bytes);
           if (!syncedViaSaf) {
             throw FileSystemException(
@@ -1065,19 +1438,23 @@ class PortfolioStorageRepository {
           }
           newSafHash = sha256.convert(bytes).toString();
         }
-
-        if (await oldFile.exists()) {
-          await _createBackup(current.id, oldFile);
-        }
-
-        await saveFxRatesCache(client);
-        await tmpFile.rename(newLocalPath);
-        await _excludeFromBackup(newLocalPath);
       } catch (_) {
         if (await tmpFile.exists()) {
           try {
             await tmpFile.delete();
           } catch (_) {}
+        }
+        if (localRenamed) {
+          if (newLocalPath != current.localPath) {
+            final newFile = File(newLocalPath);
+            if (await newFile.exists()) {
+              try {
+                await newFile.delete();
+              } catch (_) {}
+            }
+          } else {
+            await _restoreLocalFromBackup(backupFile, current.localPath);
+          }
         }
         rethrow;
       }
@@ -1092,12 +1469,16 @@ class PortfolioStorageRepository {
       await _mutateRegistry((entries) {
         final idx = entries.indexWhere((e) => e.id == current.id);
         final base = idx >= 0 ? entries[idx] : current;
+        final hasRemoteCloudSync = base.driveFileId != null || base.webdavHref != null;
         updated = base.copyWith(
           format: targetFormat,
+          zipEntryName: nextZipEntryName,
+          clearZipEntryName: nextZipEntryName == null,
           localPath: newLocalPath,
+          relativePath: newRelativePath,
           lastKnownSafSha256: syncedViaSaf ? newSafHash : base.lastKnownSafSha256,
           lastModifiedLocal: DateTime.now(),
-          hasUnsyncedChanges: syncedViaSaf ? false : true,
+          hasUnsyncedChanges: (syncedViaSaf && !hasRemoteCloudSync) ? false : true,
         );
         if (idx >= 0) {
           entries[idx] = updated;
@@ -1210,6 +1591,7 @@ class PortfolioStorageRepository {
     PortfolioFileEntry entry,
     File backupFile, {
     String? password,
+    bool forceOverwriteSaf = false,
   }) {
     return _enqueueWrite(entry.id, () async {
       _ensureNotDeleted(entry.id);
@@ -1231,16 +1613,30 @@ class PortfolioStorageRepository {
       await hydrateFxRatesCache(decoded.client);
       await hydrateQuotesCache(decoded.client);
 
-      final targetFile = File(current.localPath);
-      if (await targetFile.exists()) {
-        await _createBackup(current.id, targetFile);
+      if (current.safUri != null && !forceOverwriteSaf && await _hasExternalSafConflict(current)) {
+        throw SafConflictException(
+          entry: current,
+          message: currentAppL10n.dataSafConflictMessage,
+        );
       }
 
-      final tmpFile = File('${current.localPath}.${_uuid.v4()}.tmp');
+      final desiredExt = decoded.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+      final newLocalPath = p.extension(current.localPath).toLowerCase() == desiredExt
+          ? current.localPath
+          : p.setExtension(current.localPath, desiredExt);
+      final appRoot = await _appRootDir();
+      final newRelativePath = _computeRelativePath(newLocalPath, appRoot);
+
+      final oldFile = File(current.localPath);
+      if (await oldFile.exists()) {
+        await _createBackup(current.id, oldFile);
+      }
+
+      final tmpFile = File('$newLocalPath.${_uuid.v4()}.tmp');
       try {
         await tmpFile.writeAsBytes(backupBytes, flush: true);
-        await tmpFile.rename(current.localPath);
-        await _excludeFromBackup(current.localPath);
+        await tmpFile.rename(newLocalPath);
+        await _excludeFromBackup(newLocalPath);
       } catch (_) {
         if (await tmpFile.exists()) await tmpFile.delete();
         rethrow;
@@ -1263,11 +1659,16 @@ class PortfolioStorageRepository {
       await _mutateRegistry((entries) {
         final idx = entries.indexWhere((e) => e.id == current.id);
         final base = idx >= 0 ? entries[idx] : current;
+        final hasRemoteCloudSync = base.driveFileId != null || base.webdavHref != null;
         updated = base.copyWith(
           format: decoded.format,
+          zipEntryName: decoded.zipEntryName,
+          clearZipEntryName: decoded.zipEntryName == null,
+          localPath: newLocalPath,
+          relativePath: newRelativePath,
           lastKnownSafSha256: syncedViaSaf ? newSafHash : base.lastKnownSafSha256,
           lastModifiedLocal: DateTime.now(),
-          hasUnsyncedChanges: syncedViaSaf ? false : true,
+          hasUnsyncedChanges: (syncedViaSaf && !hasRemoteCloudSync) ? false : true,
         );
         if (idx >= 0) {
           entries[idx] = updated;
@@ -1276,6 +1677,13 @@ class PortfolioStorageRepository {
         }
         return entries;
       });
+      if (newLocalPath != current.localPath && await oldFile.exists()) {
+        try {
+          await oldFile.delete();
+        } catch (e) {
+          AppLogger.warn('Storage', 'Failed to remove old file after backup restore rename', e);
+        }
+      }
       return (updated, decoded);
     });
   }

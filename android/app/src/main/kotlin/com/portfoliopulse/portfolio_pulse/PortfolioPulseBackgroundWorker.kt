@@ -128,8 +128,8 @@ class PortfolioPulseBackgroundWorker(
 
         /**
          * Minor-unit currency codes mapped to (majorIsoCode, minorUnitsPerMajor).
-         * Mirrors Dart's LiveQuoteService._minorUnitCurrencies so GBp/GBX/ZAc/ILA
-         * quotes are normalized to major units before comparing against alert targets.
+         * Mirrors Dart's PortfolioClient.minorUnitCurrencies so GBp/GBX/ZAc/ILA/USc/EUc
+         * quotes are normalized accurately before comparing against alert targets.
          */
         private val MINOR_UNIT_CURRENCIES: Map<String, Pair<String, Double>> = mapOf(
             "GBp" to ("GBP" to 100.0),
@@ -137,14 +137,53 @@ class PortfolioPulseBackgroundWorker(
             "GBx" to ("GBP" to 100.0),
             "ZAc" to ("ZAR" to 100.0),
             "ZAC" to ("ZAR" to 100.0),
+            "ZAx" to ("ZAR" to 100.0),
+            "ZAX" to ("ZAR" to 100.0),
             "ILA" to ("ILS" to 100.0),
             "ILa" to ("ILS" to 100.0),
             "ILX" to ("ILS" to 100.0),
+            "ILx" to ("ILS" to 100.0),
             "USc" to ("USD" to 100.0),
             "USX" to ("USD" to 100.0),
+            "USx" to ("USD" to 100.0),
             "EUc" to ("EUR" to 100.0),
             "EUX" to ("EUR" to 100.0),
+            "EUx" to ("EUR" to 100.0),
         )
+
+        /**
+         * Resolves a currency code (potentially a minor-unit code such as GBp, GBX,
+         * ZAc, ILA, USc, or EUc) into `(majorIsoUppercase, minorUnitsPerMajor)`.
+         * Case-sensitive keys are checked BEFORE uppercasing so `GBp` (pence) is never
+         * conflated with `GBP` (pounds).
+         */
+        internal fun resolveCurrencyUnit(currencyCode: String): Pair<String, Double> {
+            val trimmed = currencyCode.trim()
+            if (trimmed.isEmpty()) return "" to 1.0
+            MINOR_UNIT_CURRENCIES[trimmed]?.let { return it }
+            val upper = trimmed.uppercase(Locale.US)
+            MINOR_UNIT_CURRENCIES[upper]?.let { return it }
+            return upper to 1.0
+        }
+
+        /**
+         * Returns the CoinGecko `vs_currencies` parameter (lowercase major ISO code)
+         * for [securityCurrency] (e.g. `GBp` -> `gbp`, `USc` -> `usd`, `EUc` -> `eur`).
+         */
+        internal fun resolveCoinGeckoRequestCurrency(securityCurrency: String): String {
+            val (major, _) = resolveCurrencyUnit(securityCurrency)
+            return major.lowercase(Locale.US)
+        }
+
+        /**
+         * Scales a CoinGecko spot price (always returned in major currency units) into
+         * [securityCurrency] units (e.g. multiplying by 100 for `GBp`/`USc`/`EUc`).
+         */
+        internal fun scaleCoinGeckoPrice(majorPrice: Double?, securityCurrency: String): Double? {
+            if (majorPrice == null || majorPrice.isNaN() || majorPrice <= 0.0) return null
+            val (_, divisor) = resolveCurrencyUnit(securityCurrency)
+            return majorPrice * divisor
+        }
 
         /**
          * Computes the multiplicative scale factor to convert a Yahoo Finance price in
@@ -159,13 +198,8 @@ class PortfolioPulseBackgroundWorker(
             val sRaw = securityCurrency.trim()
             if (yRaw.isNullOrEmpty() || sRaw.isEmpty()) return 1.0
 
-            val yMinor = MINOR_UNIT_CURRENCIES[yRaw]
-            val sMinor = MINOR_UNIT_CURRENCIES[sRaw]
-            val yMajor = yMinor?.first ?: yRaw.uppercase(Locale.US)
-            val yDiv = yMinor?.second ?: 1.0
-            val sMajor = sMinor?.first ?: sRaw.uppercase(Locale.US)
-            val sDiv = sMinor?.second ?: 1.0
-
+            val (yMajor, yDiv) = resolveCurrencyUnit(yRaw)
+            val (sMajor, sDiv) = resolveCurrencyUnit(sRaw)
             if (yMajor != sMajor) return null
             return sDiv / yDiv
         }
@@ -541,8 +575,11 @@ class PortfolioPulseBackgroundWorker(
                     pendingAlerts.add(a)
                     val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
                     if (feed == "COINGECKO") {
-                        val vs = a.optString("currency", "EUR").lowercase(Locale.US)
-                        cgIdsByCurrency.getOrPut(vs) { mutableSetOf() }.add(ticker.lowercase(Locale.US))
+                        val vs = resolveCoinGeckoRequestCurrency(a.optString("currency", "EUR"))
+                        if (vs.isNotEmpty()) {
+                            cgIdsByCurrency.getOrPut(vs) { mutableSetOf() }
+                                .add(ticker.lowercase(Locale.US))
+                        }
                     }
                 }
 
@@ -573,7 +610,11 @@ class PortfolioPulseBackgroundWorker(
                     val triggerAbove = a.optBoolean("triggerAbove", true)
 
                     val price: Double? = if (feed == "COINGECKO") {
-                        cgPrices["${ticker.lowercase(Locale.US)}:${currency.lowercase(Locale.US)}"]
+                        val vs = resolveCoinGeckoRequestCurrency(currency)
+                        scaleCoinGeckoPrice(
+                            cgPrices["${ticker.lowercase(Locale.US)}:$vs"],
+                            currency
+                        )
                     } else {
                         try {
                             fetchYahooPrice(ticker, currency)

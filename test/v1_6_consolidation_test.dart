@@ -191,17 +191,22 @@ void main() {
       expect(GitHubUpdateService.sanitizeVersionForFilename('1.6.0-beta.1'), '1.6.0-beta.1');
     });
 
-    test('LiveQuoteService batches all CoinGecko securities in 1 HTTP call and uses upsertPricesBatch', () async {
-      int requestCount = 0;
+    test('LiveQuoteService batches all CoinGecko spot quotes in 1 HTTP call and fetches daily history', () async {
+      int simplePriceCount = 0;
+      int marketChartCount = 0;
       final mockClient = MockClient((req) async {
-        requestCount++;
-        return http.Response(
-          jsonEncode({
-            'bitcoin': {'eur': 85000.0},
-            'ethereum': {'eur': 3200.0},
-          }),
-          200,
-        );
+        if (req.url.path.contains('/simple/price')) {
+          simplePriceCount++;
+          return http.Response(
+            jsonEncode({
+              'bitcoin': {'eur': 85000.0},
+              'ethereum': {'eur': 3200.0},
+            }),
+            200,
+          );
+        }
+        marketChartCount++;
+        return http.Response(jsonEncode({'prices': <dynamic>[]}), 200);
       });
       final btc = Security(name: 'BTC', onlineId: 'bitcoin', currencyCode: 'EUR', feed: 'COINGECKO');
       final eth = Security(name: 'ETH', onlineId: 'ethereum', currencyCode: 'EUR', feed: 'COINGECKO');
@@ -211,7 +216,8 @@ void main() {
       final summary = await svc.updateAllQuotes(client);
       svc.close();
 
-      expect(requestCount, 1); // 1 single batched HTTP call for 2 coins!
+      expect(simplePriceCount, 1); // 1 single batched spot HTTP call for 2 coins!
+      expect(marketChartCount, 2); // 1 daily history call per coin missing history
       expect(summary.updatedSecurities, 2);
       expect(btc.latestPrice, closeTo(85000.0, 0.01));
       expect(eth.latestPrice, closeTo(3200.0, 0.01));

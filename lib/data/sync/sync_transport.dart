@@ -40,6 +40,7 @@ class SyncTransportResult {
   final DateTime? modifiedTime;
   final DriveFileSummary? driveInfo;
   final Uint8List? downloadedBytes;
+  final bool requiresPassword;
 
   const SyncTransportResult({
     required this.kind,
@@ -50,6 +51,7 @@ class SyncTransportResult {
     this.modifiedTime,
     this.driveInfo,
     this.downloadedBytes,
+    this.requiresPassword = false,
   });
 
   SyncResult toLegacySyncResult() => SyncResult(
@@ -57,6 +59,7 @@ class SyncTransportResult {
         message: message,
         remoteInfo: driveInfo,
         downloadedBytes: downloadedBytes,
+        requiresPassword: requiresPassword,
       );
 }
 
@@ -247,16 +250,159 @@ class WebDavSyncTransport implements SyncTransport {
     var targetHref = resolveTargetHref(effectiveEntry);
     try {
       final Uint8List bytes;
+      final String computedMd5;
       if (localBytes != null) {
         bytes = localBytes;
+        computedMd5 = localMd5 ?? md5.convert(bytes).toString();
       } else if (storage != null) {
-        final (freshEntry, diskBytes, _) = await storage!.readLatestEntryAndBytesMd5(entry);
+        final (freshEntry, diskBytes, diskMd5) = await storage!.readLatestEntryAndBytesMd5(entry);
         effectiveEntry = freshEntry;
         targetHref = resolveTargetHref(effectiveEntry);
         bytes = diskBytes;
+        computedMd5 = localMd5 ?? diskMd5;
       } else {
         bytes = await File(effectiveEntry.localPath).readAsBytes();
+        computedMd5 = localMd5 ?? md5.convert(bytes).toString();
       }
+
+      String displayTarget;
+      try {
+        displayTarget = Uri.decodeComponent(targetHref);
+      } catch (_) {
+        displayTarget = targetHref;
+      }
+
+      final isLinked = effectiveEntry.webdavHref != null;
+      final localChanged = effectiveEntry.hasUnsyncedChanges ||
+          (effectiveEntry.lastSyncedMd5 != null && computedMd5 != effectiveEntry.lastSyncedMd5);
+
+      if (isLinked && !forceOverwriteRemote) {
+        final baselineEtag = effectiveEntry.webdavEtag?.trim();
+        final hasBaselineEtag = baselineEtag != null && baselineEtag.isNotEmpty;
+
+        if (!localChanged) {
+          final probe = await webDav.probeRemoteFile(
+            baseUrl: creds.$1,
+            fileHrefOrName: targetHref,
+            username: creds.$2,
+            password: creds.$3,
+          );
+          if (probe.exists) {
+            if (hasBaselineEtag && probe.etag != null) {
+              if (WebDavSyncService.etagsMatchWeak(probe.etag!, baselineEtag)) {
+                return SyncTransportResult(
+                  kind: SyncTransportKind.webDav,
+                  status: SyncStatus.upToDate,
+                  message: currentAppL10n.dataDriveUpToDate,
+                  remoteId: targetHref,
+                  versionTag: probe.etag,
+                );
+              }
+              // Remote ETag changed while local has no unsynced changes -> download newer remote!
+              final (remoteBytes, dlEtag) = await webDav.downloadFile(
+                baseUrl: creds.$1,
+                fileHrefOrName: targetHref,
+                username: creds.$2,
+                password: creds.$3,
+              );
+              final effectiveEtag = dlEtag ?? probe.etag;
+              if (md5.convert(remoteBytes).toString() == computedMd5) {
+                return SyncTransportResult(
+                  kind: SyncTransportKind.webDav,
+                  status: SyncStatus.upToDate,
+                  message: currentAppL10n.dataDriveUpToDate,
+                  remoteId: targetHref,
+                  versionTag: effectiveEtag,
+                );
+              }
+              return SyncTransportResult(
+                kind: SyncTransportKind.webDav,
+                status: SyncStatus.downloaded,
+                message: currentAppL10n.setWebDavReloadedSnack,
+                remoteId: targetHref,
+                versionTag: effectiveEtag,
+                downloadedBytes: remoteBytes,
+              );
+            }
+            if (hasBaselineEtag && probe.etag == null) {
+              // Server omitted ETag on HEAD despite having a baseline ETag -> fail closed!
+              return SyncTransportResult(
+                kind: SyncTransportKind.webDav,
+                status: SyncStatus.conflict,
+                message:
+                    '${currentAppL10n.setWebDavConflictTitle}: remote ETag could not be verified before sync.',
+                remoteId: targetHref,
+              );
+            }
+            // Linked without baseline ETag (e.g., Synology/Nginx/Apache omitted ETag):
+            // inspect remote via GET and compare content MD5 rather than blindly PUTting.
+            final (remoteBytes, dlEtag) = await webDav.downloadFile(
+              baseUrl: creds.$1,
+              fileHrefOrName: targetHref,
+              username: creds.$2,
+              password: creds.$3,
+            );
+            final effectiveEtag = dlEtag ?? probe.etag;
+            if (md5.convert(remoteBytes).toString() == computedMd5) {
+              return SyncTransportResult(
+                kind: SyncTransportKind.webDav,
+                status: SyncStatus.upToDate,
+                message: currentAppL10n.dataDriveUpToDate,
+                remoteId: targetHref,
+                versionTag: effectiveEtag,
+              );
+            }
+            if (effectiveEntry.lastSyncedMd5 != null &&
+                computedMd5 == effectiveEntry.lastSyncedMd5) {
+              return SyncTransportResult(
+                kind: SyncTransportKind.webDav,
+                status: SyncStatus.downloaded,
+                message: currentAppL10n.setWebDavReloadedSnack,
+                remoteId: targetHref,
+                versionTag: effectiveEtag,
+                downloadedBytes: remoteBytes,
+              );
+            }
+            return SyncTransportResult(
+              kind: SyncTransportKind.webDav,
+              status: SyncStatus.conflict,
+              message:
+                  '${currentAppL10n.setWebDavConflictTitle}: remote file differs without a verifiable ETag.',
+              remoteId: targetHref,
+            );
+          }
+          // HEAD returned 404/410: fall through to conditional PUT ONLY for strong ETag
+          // (If-Match) or unlinked creation (If-None-Match: *); weak ETag fails closed.
+          if (hasBaselineEtag && !WebDavSyncService.isStrongEtag(baselineEtag)) {
+            return SyncTransportResult(
+              kind: SyncTransportKind.webDav,
+              status: SyncStatus.conflict,
+              message:
+                  '${currentAppL10n.setWebDavConflictTitle}: remote file was deleted or moved by another device.',
+              remoteId: targetHref,
+            );
+          }
+        } else if (!hasBaselineEtag) {
+          // Local has unsynced edits on a linked WebDAV file with NO baseline ETag:
+          // NEVER force an unconditional PUT overwrite — check remote existence and fail closed!
+          final probe = await webDav.probeRemoteFile(
+            baseUrl: creds.$1,
+            fileHrefOrName: targetHref,
+            username: creds.$2,
+            password: creds.$3,
+          );
+          if (probe.exists) {
+            return SyncTransportResult(
+              kind: SyncTransportKind.webDav,
+              status: SyncStatus.conflict,
+              message:
+                  '${currentAppL10n.setWebDavConflictTitle}: server provided no baseline ETag; confirm overwrite or reload the remote version.',
+              remoteId: targetHref,
+            );
+          }
+        }
+      }
+
       final newEtag = await webDav.uploadFile(
         baseUrl: creds.$1,
         fileName: targetHref,
@@ -264,15 +410,8 @@ class WebDavSyncTransport implements SyncTransport {
         username: creds.$2,
         password: creds.$3,
         expectedEtag: forceOverwriteRemote ? null : effectiveEntry.webdavEtag,
-        forceOverwrite: forceOverwriteRemote ||
-            (effectiveEntry.webdavHref != null && effectiveEntry.webdavEtag == null),
+        forceOverwrite: forceOverwriteRemote,
       );
-      String displayTarget;
-      try {
-        displayTarget = Uri.decodeComponent(targetHref);
-      } catch (_) {
-        displayTarget = targetHref;
-      }
       return SyncTransportResult(
         kind: SyncTransportKind.webDav,
         status: SyncStatus.uploaded,

@@ -40,7 +40,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   int _mutationSeq = 0;
   int _mutationCompletedSeq = 0;
   int _inFlightMutations = 0;
-  Future<void> _activeMutationChain = Future<void>.value();
+  Future<void>? _activeMutationChain;
 
   PortfolioController.withServices({
     required this.storage,
@@ -128,6 +128,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   Future<void> drainInFlightMutations() async {
     while (_inFlightMutations > 0) {
       final pending = _activeMutationChain;
+      if (pending == null) break;
       try {
         await pending;
       } catch (_) {}
@@ -138,14 +139,22 @@ class PortfolioController extends StateNotifier<PortfolioState> {
   Future<T> runSerializedMutation<T>(Future<T> Function() action) async {
     final completer = Completer<void>();
     final prevChain = _activeMutationChain;
-    _activeMutationChain = prevChain.whenComplete(() => completer.future);
+    _activeMutationChain = completer.future;
     _mutationSeq++;
     _inFlightMutations++;
     try {
+      if (prevChain != null) {
+        try {
+          await prevChain;
+        } catch (_) {}
+      }
       return await action();
     } finally {
       _inFlightMutations--;
       _mutationCompletedSeq++;
+      if (identical(_activeMutationChain, completer.future)) {
+        _activeMutationChain = null;
+      }
       if (!completer.isCompleted) completer.complete();
     }
   }
@@ -502,28 +511,49 @@ class PortfolioController extends StateNotifier<PortfolioState> {
 
   /// Executes an in-memory [mutator] on the active [PortfolioClient], persists
   /// atomically with automatic rollback on failure, and optionally refreshes
-  /// background alerts. Returning `null` from [mutator] signals a no-op.
+  /// background alerts. Both the in-memory mutation and persistence run strictly
+  /// inside the same serialized turn so concurrent mutations cannot interleave
+  /// or roll back each other's edits. Returning `null` from [mutator] signals a no-op.
   Future<void> mutateClient(
     VoidCallback? Function(PortfolioClient client) mutator, {
     bool persist = true,
     bool syncBackgroundAlerts = false,
     bool requestNotificationPermission = false,
   }) async {
-    final client = state.client;
-    if (client == null) return;
-    final rollback = mutator(client);
-    if (rollback == null) return;
-    if (persist) {
-      await persistMutation(onErrorRollback: rollback);
-    }
-    if (syncBackgroundAlerts) {
-      unawaited(
-        homeWidget.syncBackgroundAlerts(
-          client,
-          requestPermission: requestNotificationPermission,
-        ),
-      );
-    }
+    final initialClient = state.client;
+    if (initialClient == null) return;
+    final epoch = _portfolioEpoch;
+    final initialEntryId = state.activeEntry?.id;
+
+    await runSerializedMutation(() async {
+      if (epoch != _portfolioEpoch) return;
+      final client = state.client;
+      if (client == null || !identical(client, initialClient)) return;
+      if (initialEntryId != null && state.activeEntry?.id != initialEntryId) return;
+
+      final rollback = mutator(client);
+      if (rollback == null) return;
+
+      if (persist) {
+        final entry = state.activeEntry;
+        if (entry != null) {
+          await _persistMutationUnlocked(
+            client: client,
+            entry: entry,
+            epoch: epoch,
+            onErrorRollback: rollback,
+          );
+        }
+      }
+      if (syncBackgroundAlerts) {
+        unawaited(
+          homeWidget.syncBackgroundAlerts(
+            client,
+            requestPermission: requestNotificationPermission,
+          ),
+        );
+      }
+    });
   }
 
   Future<void> persistMutation({
@@ -532,62 +562,87 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     bool? includeCachedQuotes,
     VoidCallback? onErrorRollback,
   }) async {
-    final client = state.client;
-    final entry = state.activeEntry;
-    if (client == null || entry == null) return;
+    final initialClient = state.client;
+    final initialEntry = state.activeEntry;
+    if (initialClient == null || initialEntry == null) return;
     final epoch = _portfolioEpoch;
-    final entryId = entry.id;
-    final capturedPwd = _activePassword;
+    final entryId = initialEntry.id;
 
     await runSerializedMutation(() async {
-      try {
-        final writeCachedQuotes = includeCachedQuotes ?? await shouldPersistQuotesToFile();
-        final updatedEntry = await storage.saveClient(
-          entry,
-          client,
-          password: capturedPwd,
-          markUnsynced: markUnsynced,
-          forceOverwriteSaf: forceOverwriteSaf,
-          includeCachedQuotes: writeCachedQuotes,
-        );
-        final entries = await storage.listEntries();
-        if (!isSameSession(epoch, entryId)) {
-          state = state.copyWith(entries: entries);
-          return;
-        }
-        state = state.copyWith(
-          activeEntry: updatedEntry,
-          entries: entries,
-          clearSafConflict: true,
-          clearError: true,
-          revision: state.revision + 1,
-        );
-        unawaited(_syncHomeWidget(client, updatedEntry));
-      } on SafConflictException catch (e) {
-        AppLogger.warn('SAF', 'External modification conflict detected', e);
-        final entries = await storage.listEntries();
-        if (!isSameSession(epoch, entryId)) {
-          state = state.copyWith(entries: entries);
-          return;
-        }
-        state = state.copyWith(
-          activeEntry: e.entry,
-          entries: entries,
-          pendingSafConflict: e.message,
-          revision: state.revision + 1,
-        );
-        unawaited(_syncHomeWidget(client, e.entry));
-      } catch (e) {
-        onErrorRollback?.call();
-        AppLogger.error('Storage', 'Save mutation failed', e);
-        if (isSameSession(epoch, entryId)) {
-          state = state.copyWith(
-            errorMessage: currentAppL10n.ctrlSaveFailedError('$e'),
-            revision: state.revision + 1,
-          );
-        }
-        rethrow;
-      }
+      if (!isSameSession(epoch, entryId)) return;
+      final client = state.client;
+      final entry = state.activeEntry;
+      if (client == null || entry == null || !identical(client, initialClient)) return;
+      await _persistMutationUnlocked(
+        client: client,
+        entry: entry,
+        epoch: epoch,
+        markUnsynced: markUnsynced,
+        forceOverwriteSaf: forceOverwriteSaf,
+        includeCachedQuotes: includeCachedQuotes,
+        onErrorRollback: onErrorRollback,
+      );
     });
+  }
+
+  Future<void> _persistMutationUnlocked({
+    required PortfolioClient client,
+    required PortfolioFileEntry entry,
+    required int epoch,
+    bool markUnsynced = true,
+    bool forceOverwriteSaf = false,
+    bool? includeCachedQuotes,
+    VoidCallback? onErrorRollback,
+  }) async {
+    final entryId = entry.id;
+    final capturedPwd = _activePassword;
+    try {
+      final writeCachedQuotes = includeCachedQuotes ?? await shouldPersistQuotesToFile();
+      final updatedEntry = await storage.saveClient(
+        entry,
+        client,
+        password: capturedPwd,
+        markUnsynced: markUnsynced,
+        forceOverwriteSaf: forceOverwriteSaf,
+        includeCachedQuotes: writeCachedQuotes,
+      );
+      final entries = await storage.listEntries();
+      if (!isSameSession(epoch, entryId)) {
+        state = state.copyWith(entries: entries);
+        return;
+      }
+      state = state.copyWith(
+        activeEntry: updatedEntry,
+        entries: entries,
+        clearSafConflict: true,
+        clearError: true,
+        revision: state.revision + 1,
+      );
+      unawaited(_syncHomeWidget(client, updatedEntry));
+    } on SafConflictException catch (e) {
+      AppLogger.warn('SAF', 'External modification conflict detected', e);
+      final entries = await storage.listEntries();
+      if (!isSameSession(epoch, entryId)) {
+        state = state.copyWith(entries: entries);
+        return;
+      }
+      state = state.copyWith(
+        activeEntry: e.entry,
+        entries: entries,
+        pendingSafConflict: e.message,
+        revision: state.revision + 1,
+      );
+      unawaited(_syncHomeWidget(client, e.entry));
+    } catch (e) {
+      onErrorRollback?.call();
+      AppLogger.error('Storage', 'Save mutation failed', e);
+      if (isSameSession(epoch, entryId)) {
+        state = state.copyWith(
+          errorMessage: currentAppL10n.ctrlSaveFailedError('$e'),
+          revision: state.revision + 1,
+        );
+      }
+      rethrow;
+    }
   }
 }

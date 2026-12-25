@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import '../../domain/models/portfolio_client.dart';
 
 class AppFormatters {
   /// Global active locale synchronized with `appSettingsProvider` (`'en_US'`, `'de_DE'`, or `'fr_FR'`).
@@ -205,7 +206,14 @@ class AppFormatters {
   }
 
   static String currencySymbol(String code) {
-    switch (code.toUpperCase()) {
+    final trimmed = code.trim();
+    if (trimmed.isEmpty) return '';
+    // Preserve case-sensitive minor-unit currency codes (GBp, GBx, ZAc, USc, EUc, ILa, ...)
+    // so 1500 GBp (£15) is never formatted as £1,500.00.
+    if (PortfolioClient.minorUnitCurrencies.containsKey(trimmed)) {
+      return trimmed;
+    }
+    switch (trimmed.toUpperCase()) {
       case 'EUR':
         return '€';
       case 'USD':
@@ -221,7 +229,7 @@ class AppFormatters {
       case 'BTC':
         return '₿';
       default:
-        return code;
+        return trimmed;
     }
   }
 }

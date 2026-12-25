@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,25 @@ import '../../state/portfolio_providers.dart';
 
 part 'widgets/settings_dialogs.dart';
 part 'widgets/settings_sync_actions.dart';
+
+/// Top-level Isolate runner with zero lexical `this` capture to verify an AES-256
+/// portfolio password directly against the encrypted file bytes off the UI thread.
+Future<bool> _verifyEncryptedBytesPasswordInIsolate(
+  Uint8List fileBytes,
+  String password,
+) async {
+  try {
+    await Isolate.run(
+      () => PortfolioCrypto.decryptPortfolioBytes(
+        encryptedBytes: fileBytes,
+        password: password,
+      ),
+    );
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 class SettingsAndSyncScreen extends ConsumerStatefulWidget {
   static const bool isFossBuild = bool.fromEnvironment(
@@ -292,93 +312,158 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => _configureEncryption(useProtobuf: true),
-                      icon: Icon(
-                        activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
-                            ? Icons.check_circle_rounded
-                            : Icons.enhanced_encryption_rounded,
-                        size: 18,
+                Builder(builder: (_) {
+                  final canModifyFormat = activeEntry != null && pState.client != null;
+                  final isEncryptedProto =
+                      activeEntry?.format == PortfolioFileFormat.encryptedProtobuf;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: canModifyFormat
+                            ? () => _configureEncryption(useProtobuf: true)
+                            : null,
+                        icon: Icon(
+                          isEncryptedProto
+                              ? Icons.check_circle_rounded
+                              : Icons.enhanced_encryption_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          isEncryptedProto
+                              ? l10n.setAesProtobufActive
+                              : l10n.setEncryptAesProtobuf,
+                        ),
                       ),
-                      label: Text(
-                        activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
-                            ? l10n.setAesProtobufActive
-                            : l10n.setEncryptAesProtobuf,
+                      OutlinedButton.icon(
+                        onPressed: canModifyFormat
+                            ? () => _configureEncryption(useProtobuf: false)
+                            : null,
+                        icon: Icon(
+                          activeEntry?.format == PortfolioFileFormat.encryptedXml
+                              ? Icons.check_circle_rounded
+                              : Icons.lock_outline_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          activeEntry?.format == PortfolioFileFormat.encryptedXml
+                              ? l10n.setAesXmlActive
+                              : l10n.setEncryptAesXml,
+                        ),
                       ),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => _configureEncryption(useProtobuf: false),
-                      icon: Icon(
-                        activeEntry?.format == PortfolioFileFormat.encryptedXml
-                            ? Icons.check_circle_rounded
-                            : Icons.lock_outline_rounded,
-                        size: 18,
-                      ),
-                      label: Text(
-                        activeEntry?.format == PortfolioFileFormat.encryptedXml
-                            ? l10n.setAesXmlActive
-                            : l10n.setEncryptAesXml,
-                      ),
-                    ),
-                    if (activeEntry?.format.isEncrypted ?? false)
-                      TextButton(
-                        onPressed: () async {
-                          final bio = ref.read(biometricLockServiceProvider);
-                          final currentSettings = ref.read(appSettingsProvider);
-                          if (bio.isPlatformSupported &&
-                              (currentSettings.biometricLockEnabled ||
-                                  await bio.isBiometricAvailable())) {
-                            if (!mounted) return;
-                            final ok = await bio.authenticate(
-                              reason: l10n.setBiometricRemoveEncryptionReason,
-                              biometricOnly: currentSettings.biometricLockEnabled &&
-                                  currentSettings.biometricStrictOnly,
-                            );
-                            if (!mounted) return;
-                            if (!ok) {
-                              _snack(l10n.setVerificationCancelledEncryptionKept);
-                              return;
-                            }
-                          } else if (activeEntry != null) {
-                            final stored = await ref
-                                .read(secureVaultProvider)
-                                .readPortfolioPassword(activeEntry.id);
-                            if (!mounted) return;
-                            if (stored != null && stored.isNotEmpty) {
-                              final entered = await _askPasswordDialog(
-                                title: l10n.setConfirmCurrentAesPasswordTitle,
-                              );
-                              if (!mounted) return;
-                              if (entered == null || entered != stored) {
-                                _snack(l10n.setWrongPasswordEncryptionKept);
-                                return;
-                              }
-                            }
-                          }
-                          if (!mounted) return;
-                          final targetFormat =
-                              activeEntry?.format == PortfolioFileFormat.encryptedProtobuf
-                                  ? PortfolioFileFormat.protobuf
-                                  : PortfolioFileFormat.zip;
-                          try {
-                            await ref.read(portfolioFilesProvider).convertActivePortfolioFormat(
-                                  targetFormat: targetFormat,
-                                );
-                            if (!mounted) return;
-                            await _loadSnapshots();
-                            _snack(l10n.setConvertedToZipSnack);
-                          } catch (e) {
-                            _snack(l10n.setFormatConvertErrorSnack('$e'));
-                          }
-                        },
-                        child: Text(l10n.setDecryptToZipButton),
-                      ),
-                  ],
-                ),
+                      if (activeEntry?.format.isEncrypted ?? false)
+                        TextButton(
+                          onPressed: !canModifyFormat
+                              ? null
+                              : () async {
+                                  final targetEntry = activeEntry;
+                                  final bio = ref.read(biometricLockServiceProvider);
+                                  final currentSettings = ref.read(appSettingsProvider);
+                                  if (bio.isPlatformSupported &&
+                                      (currentSettings.biometricLockEnabled ||
+                                          await bio.isBiometricAvailable())) {
+                                    if (!mounted) return;
+                                    final ok = await bio.authenticate(
+                                      reason: l10n.setBiometricRemoveEncryptionReason,
+                                      biometricOnly: currentSettings.biometricLockEnabled &&
+                                          currentSettings.biometricStrictOnly,
+                                    );
+                                    if (!mounted) return;
+                                    if (!ok) {
+                                      _snack(l10n.setVerificationCancelledEncryptionKept);
+                                      return;
+                                    }
+                                  } else {
+                                    // Fail-closed: always require current AES password verification
+                                    // when biometric/device authentication is unavailable.
+                                    final entered = await _askPasswordDialog(
+                                      title: l10n.setConfirmCurrentAesPasswordTitle,
+                                    );
+                                    if (!mounted) return;
+                                    if (entered == null || entered.isEmpty) {
+                                      _snack(l10n.setVerificationCancelledEncryptionKept);
+                                      return;
+                                    }
+                                    String? stored;
+                                    try {
+                                      stored = await ref
+                                          .read(secureVaultProvider)
+                                          .readPortfolioPassword(targetEntry.id);
+                                    } catch (e) {
+                                      AppLogger.warn(
+                                        'SecureVault',
+                                        'Failed to read stored password during decrypt verification',
+                                        e,
+                                      );
+                                    }
+                                    if (!mounted) return;
+                                    final inMemory =
+                                        ref.read(portfolioProvider.notifier).activePassword;
+                                    final expected = (stored != null && stored.isNotEmpty)
+                                        ? stored
+                                        : ((inMemory != null && inMemory.isNotEmpty)
+                                            ? inMemory
+                                            : null);
+                                    bool verified = false;
+                                    if (expected != null) {
+                                      verified = entered == expected;
+                                    } else {
+                                      // Neither Keystore nor in-memory password available:
+                                      // verify directly against the encrypted file on disk off the UI thread.
+                                      try {
+                                        final fileBytes =
+                                            await File(targetEntry.localPath).readAsBytes();
+                                        verified = await _verifyEncryptedBytesPasswordInIsolate(
+                                          fileBytes,
+                                          entered,
+                                        );
+                                      } catch (_) {
+                                        verified = false;
+                                      }
+                                    }
+                                    if (!mounted) return;
+                                    if (!verified) {
+                                      _snack(l10n.setWrongPasswordEncryptionKept);
+                                      return;
+                                    }
+                                  }
+                                  if (!mounted) return;
+                                  final liveState = ref.read(portfolioProvider);
+                                  if (liveState.client == null ||
+                                      liveState.activeEntry?.id != targetEntry.id) {
+                                    return;
+                                  }
+                                  final targetFormat =
+                                      targetEntry.format == PortfolioFileFormat.encryptedProtobuf
+                                          ? PortfolioFileFormat.protobuf
+                                          : PortfolioFileFormat.zip;
+                                  try {
+                                    await ref
+                                        .read(portfolioFilesProvider)
+                                        .convertActivePortfolioFormat(
+                                          targetFormat: targetFormat,
+                                        );
+                                    if (!mounted) return;
+                                    _snack(
+                                      targetFormat == PortfolioFileFormat.protobuf
+                                          ? l10n.setConvertedToProtobufSnack
+                                          : l10n.setConvertedToZipSnack,
+                                    );
+                                    await _loadSnapshots();
+                                  } catch (e) {
+                                    _snack(l10n.setFormatConvertErrorSnack('$e'));
+                                  }
+                                },
+                          child: Text(
+                            isEncryptedProto
+                                ? l10n.setDecryptToProtobufButton
+                                : l10n.setDecryptToZipButton,
+                          ),
+                        ),
+                    ],
+                  );
+                }),
               ],
             ),
           ),

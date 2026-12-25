@@ -1,10 +1,65 @@
 part of '../portfolio_protobuf_codec.dart';
 
 class _ProtoWireHelpers {
+  static const int _maxEpochDay = 100000000;
+  static const int _maxTimestampSeconds = 8640000000000;
+  static const int _maxEpochMicros = 8640000000000000000;
+
   static Uint8List _encodeDecimalValue(double value) {
-    const scale = 8;
-    final scaledInt = BigInt.from((value * 100000000).round());
-    final digits = scaledInt.abs().toString().length;
+    if (!value.isFinite) return Uint8List(0);
+    if (value == 0.0) {
+      final w = _ProtoWriter()
+        ..writeVarintField(2, 1)
+        ..writeBytesField(3, Uint8List.fromList([0]));
+      return w.toBytes();
+    }
+
+    var str = value.toString();
+    final isNeg = str.startsWith('-');
+    if (isNeg) str = str.substring(1);
+
+    int exp = 0;
+    final eIdx = str.indexOf(RegExp(r'[eE]'));
+    if (eIdx >= 0) {
+      exp = int.parse(str.substring(eIdx + 1));
+      str = str.substring(0, eIdx);
+    }
+
+    String intPart;
+    String fracPart;
+    final dotIdx = str.indexOf('.');
+    if (dotIdx >= 0) {
+      intPart = str.substring(0, dotIdx);
+      fracPart = str.substring(dotIdx + 1);
+    } else {
+      intPart = str;
+      fracPart = '';
+    }
+
+    var rawDigits = '$intPart$fracPart';
+    var scale = fracPart.length - exp;
+
+    int start = 0;
+    while (start < rawDigits.length - 1 && rawDigits.codeUnitAt(start) == 0x30) {
+      start++;
+    }
+    rawDigits = rawDigits.substring(start);
+
+    if (scale < 0) {
+      // client.proto declares `uint32 scale = 1`: keep scale >= 0 by scaling unscaled up.
+      rawDigits = '$rawDigits${'0' * (-scale)}';
+      scale = 0;
+    } else if (scale > 0) {
+      var end = rawDigits.length;
+      while (scale > 0 && end > 1 && rawDigits.codeUnitAt(end - 1) == 0x30) {
+        end--;
+        scale--;
+      }
+      rawDigits = rawDigits.substring(0, end);
+    }
+
+    final scaledInt = BigInt.parse(isNeg ? '-$rawDigits' : rawDigits);
+    final digits = rawDigits.length;
     final rawBytes = _bigIntToBigEndianSigned(scaledInt);
     final w = _ProtoWriter()
       ..writeVarintField(1, scale)
@@ -29,7 +84,28 @@ class _ProtoWireHelpers {
     }
     if (rawVal == null || rawVal.isEmpty) return null;
     final unscaled = _bigEndianSignedToBigInt(rawVal);
-    return unscaled.toDouble() / math.pow(10, scale);
+    if (unscaled == BigInt.zero) return 0.0;
+
+    // Avoid Dart VM int64 overflow in math.pow(10, scale) for scale >= 19 (Java BigDecimal
+    // DECIMAL128 scale=34, scale>=64, etc.) and avoid intermediate double Infinity/Infinity
+    // NaN when unscaled > 1e308 by parsing exact decimal scientific notation directly.
+    final signedScale = scale.toSigned(32);
+    final isNeg = unscaled.isNegative;
+    final digits = unscaled.abs().toString();
+    final exp = (digits.length - 1) - signedScale;
+    if (exp < -325) return 0.0;
+    if (exp > 308) return null;
+
+    var end = digits.length;
+    while (end > 1 && digits.codeUnitAt(end - 1) == 0x30) {
+      end--;
+    }
+    if (end > 800) end = 800;
+    final sig = digits.substring(0, end);
+    final mantissa = sig.length == 1 ? sig : '${sig[0]}.${sig.substring(1)}';
+    final parsed = double.tryParse('${isNeg ? '-' : ''}${mantissa}e$exp');
+    if (parsed == null || !parsed.isFinite) return null;
+    return parsed;
   }
 
   static Uint8List _bigIntToBigEndianSigned(BigInt n) {
@@ -59,6 +135,9 @@ class _ProtoWireHelpers {
   }
 
   static BigInt _bigEndianSignedToBigInt(Uint8List bytes) {
+    if (bytes.isEmpty) {
+      throw const FormatException('Empty byte array cannot be decoded as signed BigInt.');
+    }
     final isNeg = (bytes[0] & 0x80) != 0;
     BigInt result = BigInt.zero;
     for (final b in bytes) {
@@ -70,62 +149,106 @@ class _ProtoWireHelpers {
     return result;
   }
 
+  static (int secs, int nanos) _splitUtcMicrosToTimestamp(int totalMicros) {
+    var secs = totalMicros ~/ 1000000;
+    var remMicros = totalMicros - secs * 1000000;
+    if (remMicros < 0) {
+      secs -= 1;
+      remMicros += 1000000;
+    }
+    return (secs, remMicros * 1000);
+  }
 
-  /// Encodes wall-clock LocalDateTime components as UTC epoch seconds
+  /// Encodes wall-clock LocalDateTime components as UTC epoch seconds + nanos
   /// (exact match with Portfolio Performance Desktop's `client.proto` PTransaction.date).
   static Uint8List _encodeLocalDateTime(DateTime dt) {
-    final secs = DateTime.utc(
+    final totalMicros = DateTime.utc(
       dt.year,
       dt.month,
       dt.day,
       dt.hour,
       dt.minute,
       dt.second,
-    ).millisecondsSinceEpoch ~/ 1000;
+      dt.millisecond,
+      dt.microsecond,
+    ).microsecondsSinceEpoch;
+    final (secs, nanos) = _splitUtcMicrosToTimestamp(totalMicros);
     final w = _ProtoWriter()..writeVarintField(1, secs);
+    if (nanos != 0) w.writeVarintField(2, nanos);
     return w.toBytes();
   }
 
-  /// Encodes a true UTC Instant (used for `updatedAt` in Portfolio Performance `client.proto`).
+  /// Encodes a true UTC Instant with sub-second nanos preserved
+  /// (used for `updatedAt` and `otherUpdatedAt` in Portfolio Performance `client.proto`).
   static Uint8List _encodeUtcInstant(DateTime dt) {
-    final secs = dt.toUtc().millisecondsSinceEpoch ~/ 1000;
+    final (secs, nanos) = _splitUtcMicrosToTimestamp(dt.toUtc().microsecondsSinceEpoch);
     final w = _ProtoWriter()..writeVarintField(1, secs);
+    if (nanos != 0) w.writeVarintField(2, nanos);
     return w.toBytes();
   }
 
-
-  static int _readTimestampSeconds(Uint8List bytes) {
+  static (int secs, int nanos) _readTimestampParts(Uint8List bytes) {
     final r = _ProtoReader(bytes);
     int secs = 0;
+    int nanos = 0;
     while (!r.isEof) {
       final (field, wire) = r.readTag();
       if (field == 1) {
         secs = r.readVarintField(wire, field);
+      } else if (field == 2) {
+        nanos = r.readVarintField(wire, field);
       } else {
         r.skipField(wire);
       }
     }
-    return secs;
+    if (secs < -_maxTimestampSeconds || secs > _maxTimestampSeconds) {
+      throw FormatException('Protobuf timestamp seconds out of valid range: $secs');
+    }
+    if (nanos < 0 || nanos >= 1000000000) {
+      throw FormatException('Protobuf timestamp nanos out of valid range: $nanos');
+    }
+    return (secs, nanos);
   }
 
-  /// Decodes UTC epoch seconds back into wall-clock LocalDateTime components
+  static DateTime _timestampPartsToUtcDateTime(int secs, int nanos) {
+    final totalMicros = secs * 1000000 + (nanos ~/ 1000);
+    if (totalMicros < -_maxEpochMicros || totalMicros > _maxEpochMicros) {
+      throw FormatException('Protobuf timestamp out of DateTime range: $secs.$nanos');
+    }
+    return DateTime.fromMicrosecondsSinceEpoch(totalMicros, isUtc: true);
+  }
+
+  /// Decodes UTC epoch seconds/nanos back into wall-clock LocalDateTime components
   /// without applying any local timezone offset shift (prevents -1 day bug west of UTC).
   static DateTime _decodeLocalDateTime(Uint8List bytes) {
-    final secs = _readTimestampSeconds(bytes);
-    final utc = DateTime.fromMillisecondsSinceEpoch(secs * 1000, isUtc: true);
-    return DateTime(utc.year, utc.month, utc.day, utc.hour, utc.minute, utc.second);
+    final (secs, nanos) = _readTimestampParts(bytes);
+    final utc = _timestampPartsToUtcDateTime(secs, nanos);
+    return DateTime(
+      utc.year,
+      utc.month,
+      utc.day,
+      utc.hour,
+      utc.minute,
+      utc.second,
+      utc.millisecond,
+      utc.microsecond,
+    );
   }
 
-  /// Decodes a true UTC Instant (used for `updatedAt` in Portfolio Performance `client.proto`).
+  /// Decodes a true UTC Instant with sub-second nanos preserved
+  /// (used for `updatedAt` and `otherUpdatedAt` in Portfolio Performance `client.proto`).
   static DateTime _decodeUtcInstant(Uint8List bytes) {
-    final secs = _readTimestampSeconds(bytes);
-    return DateTime.fromMillisecondsSinceEpoch(secs * 1000, isUtc: true);
+    final (secs, nanos) = _readTimestampParts(bytes);
+    return _timestampPartsToUtcDateTime(secs, nanos);
   }
 
   static int _toEpochDay(DateTime dt) =>
       DateTime.utc(dt.year, dt.month, dt.day).millisecondsSinceEpoch ~/ 86400000;
 
   static DateTime _fromEpochDay(int epochDay) {
+    if (epochDay < -_maxEpochDay || epochDay > _maxEpochDay) {
+      throw FormatException('Protobuf epochDay out of valid DateTime range: $epochDay');
+    }
     final utc = DateTime.fromMillisecondsSinceEpoch(epochDay * 86400000, isUtc: true);
     return DateTime(utc.year, utc.month, utc.day);
   }
@@ -134,8 +257,8 @@ class _ProtoWireHelpers {
 class _ProtoWriter {
   final _buf = BytesBuilder(copy: false);
 
-  void writeVarintField(int fieldNumber, int value) {
-    if (value == 0) return;
+  void writeVarintField(int fieldNumber, int value, {bool omitIfZero = true}) {
+    if (omitIfZero && value == 0) return;
     _writeVarint((fieldNumber << 3) | 0);
     _writeVarint(value);
   }
@@ -249,7 +372,7 @@ class _ProtoReader {
 
   Uint8List readBytes() {
     final len = readVarint();
-    if (len < 0 || _pos + len > _data.length) {
+    if (len < 0 || len > _data.length - _pos) {
       throw const FormatException('Truncated protobuf length-delimited field');
     }
     final slice = Uint8List.sublistView(_data, _pos, _pos + len);
@@ -264,18 +387,18 @@ class _ProtoReader {
       case 0:
         readVarint();
       case 1:
-        if (_pos + 8 > _data.length) {
+        if (8 > _data.length - _pos) {
           throw const FormatException('Truncated protobuf 64-bit fixed field');
         }
         _pos += 8;
       case 2:
         final len = readVarint();
-        if (len < 0 || _pos + len > _data.length) {
+        if (len < 0 || len > _data.length - _pos) {
           throw const FormatException('Truncated or invalid protobuf length-delimited field');
         }
         _pos += len;
       case 5:
-        if (_pos + 4 > _data.length) {
+        if (4 > _data.length - _pos) {
           throw const FormatException('Truncated protobuf 32-bit fixed field');
         }
         _pos += 4;

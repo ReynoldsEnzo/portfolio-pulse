@@ -120,12 +120,32 @@ class _AccountsTab extends ConsumerWidget {
       ),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    final acc = existing ?? Account(name: result.name);
-    acc.name = result.name;
-    acc.currencyCode = result.currency;
-    acc.note = result.note;
-    acc.updatedAt = DateTime.now();
-    await ref.read(portfolioCrudProvider).saveAccount(acc);
+    final updated = existing != null
+        ? Account(
+            uuid: existing.uuid,
+            name: result.name,
+            currencyCode:
+                existing.transactions.isNotEmpty ? existing.currencyCode : result.currency,
+            isRetired: existing.isRetired,
+            note: result.note,
+            updatedAt: DateTime.now(),
+            transactions: existing.transactions,
+            preservedChildrenXml: existing.preservedChildrenXml.toList(),
+            preservedProtobufFields: existing.preservedProtobufFields.toList(),
+          )
+        : Account(
+            name: result.name,
+            currencyCode: result.currency,
+            note: result.note,
+            updatedAt: DateTime.now(),
+          );
+    try {
+      await ref.read(portfolioCrudProvider).saveAccount(updated);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 }
 
@@ -179,12 +199,31 @@ class _PortfoliosTab extends ConsumerWidget {
       ),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    final p = existing ?? Portfolio(name: result.name);
-    p.name = result.name;
-    p.referenceAccountUuid = result.refAccUuid;
-    p.note = result.note;
-    p.updatedAt = DateTime.now();
-    await ref.read(portfolioCrudProvider).savePortfolio(p);
+    final updated = existing != null
+        ? Portfolio(
+            uuid: existing.uuid,
+            name: result.name,
+            referenceAccountUuid: result.refAccUuid,
+            isRetired: existing.isRetired,
+            note: result.note,
+            updatedAt: DateTime.now(),
+            transactions: existing.transactions,
+            preservedChildrenXml: existing.preservedChildrenXml.toList(),
+            preservedProtobufFields: existing.preservedProtobufFields.toList(),
+          )
+        : Portfolio(
+            name: result.name,
+            referenceAccountUuid: result.refAccUuid,
+            note: result.note,
+            updatedAt: DateTime.now(),
+          );
+    try {
+      await ref.read(portfolioCrudProvider).savePortfolio(updated);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 }
 
@@ -375,7 +414,13 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
       preservedChildrenXml: existing?.preservedChildrenXml.toList(),
       preservedProtobufFields: existing?.preservedProtobufFields.toList(),
     );
-    await ref.read(portfolioCrudProvider).saveInvestmentPlan(plan, replaceIndex: index);
+    try {
+      await ref.read(portfolioCrudProvider).saveInvestmentPlan(plan, replaceIndex: index);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 }
 
@@ -508,7 +553,13 @@ class _WatchlistsTab extends ConsumerWidget {
     final idx = liveClient.watchlists.indexWhere((w) => identical(w, wl));
     final targetIdx = idx >= 0 ? idx : fallbackIndex;
     if (targetIdx >= 0 && targetIdx < liveClient.watchlists.length) {
-      await ref.read(portfolioCrudProvider).deleteWatchlist(targetIdx);
+      try {
+        await ref.read(portfolioCrudProvider).deleteWatchlist(targetIdx);
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        }
+      }
     }
   }
 
@@ -518,9 +569,15 @@ class _WatchlistsTab extends ConsumerWidget {
       builder: (_) => _CreateWatchlistDialog(client: client),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    await ref
-        .read(portfolioCrudProvider)
-        .saveWatchlist(Watchlist(name: result.name, securityUuids: result.securityUuids));
+    try {
+      await ref
+          .read(portfolioCrudProvider)
+          .saveWatchlist(Watchlist(name: result.name, securityUuids: result.securityUuids));
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 }
 
@@ -558,6 +615,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final currencyLocked = widget.existing != null && widget.existing!.transactions.isNotEmpty;
     return AlertDialog(
       title: Text(widget.existing == null ? l10n.accNewCashAccountTitle : l10n.accEditAccountTitle),
       content: Column(
@@ -565,7 +623,11 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
         children: [
           TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
           const SizedBox(height: 10),
-          TextField(controller: _currCtrl, decoration: InputDecoration(labelText: l10n.commonCurrency)),
+          TextField(
+            controller: _currCtrl,
+            enabled: !currencyLocked,
+            decoration: InputDecoration(labelText: l10n.commonCurrency),
+          ),
           const SizedBox(height: 10),
           TextField(controller: _noteCtrl, decoration: InputDecoration(labelText: l10n.commonNote)),
         ],
@@ -575,9 +637,12 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
         FilledButton(
           onPressed: () => Navigator.pop(context, (
             name: _nameCtrl.text.trim(),
-            currency: _currCtrl.text.trim().isEmpty
-                ? widget.defaultCurrency
-                : _currCtrl.text.trim().toUpperCase(),
+            currency: currencyLocked
+                ? widget.existing!.currencyCode
+                : PortfolioClient.normalizeCurrencyCode(
+                    _currCtrl.text,
+                    fallback: widget.defaultCurrency,
+                  ),
             note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
           )),
           child: Text(l10n.save),

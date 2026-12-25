@@ -861,6 +861,8 @@
     }
   },
   "fireBeyondHorizon": "Hors horizon",
+  "fireInflationLabel": "Inflation annuelle",
+  "fireWithdrawalTaxLabel": "Fiscalité des retraits",
   "riskSharpeRatio": "Ratio de Sharpe",
   "riskFreeRateSubtitle": "Taux sans risque : 3 %",
   "riskSortinoRatio": "Ratio de Sortino",
@@ -1105,7 +1107,9 @@
   "setConfirmCurrentAesPasswordTitle": "Confirmer le mot de passe AES-256 actuel",
   "setWrongPasswordEncryptionKept": "Mot de passe incorrect : chiffrement conservé.",
   "setConvertedToZipSnack": "Fichier repassé en ZIP XML standard.",
+  "setConvertedToProtobufSnack": "Fichier repassé en Protobuf (PPPBV1) standard.",
   "setDecryptToZipButton": "Déchiffrer (ZIP standard)",
+  "setDecryptToProtobufButton": "Déchiffrer (Protobuf standard)",
   "setDriveConnectedAs": "Connecté : {email}",
   "@setDriveConnectedAs": {
     "placeholders": {

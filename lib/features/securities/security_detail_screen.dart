@@ -14,6 +14,21 @@ import '../transactions/transaction_editor_screen.dart';
 class SecurityDetailScreen extends ConsumerWidget {
   final String securityUuid;
 
+  /// Resolves the security-native execution unit price for a portfolio trade marker,
+  /// stripping fees/taxes and honoring broker `GROSS_VALUE` forex units when present.
+  /// Scales minor/major currency pairs accurately (e.g. £1.50 GBP -> 150.0 GBp)
+  /// without ever conflating `GBp` (pence) with `GBP` (pounds).
+  static double resolveMarkerUnitPriceForTest(
+    UnifiedTransaction tx,
+    String securityCurrency,
+    double fallbackMarketPrice,
+  ) =>
+      _SecurityPriceChartState._resolveMarkerUnitPrice(
+        tx,
+        securityCurrency,
+        fallbackMarketPrice,
+      );
+
   const SecurityDetailScreen({super.key, required this.securityUuid});
 
   @override
@@ -293,7 +308,13 @@ class SecurityDetailScreen extends ConsumerWidget {
       builder: (_) => _ManualPriceDialog(security: sec),
     );
     if (result != null && result.price > 0 && context.mounted) {
-      await ref.read(portfolioCrudProvider).upsertSecurityPrice(sec, result.date, result.price);
+      try {
+        await ref.read(portfolioCrudProvider).upsertSecurityPrice(sec, result.date, result.price);
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        }
+      }
     }
   }
 }
@@ -450,27 +471,35 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
   ) {
     final ptx = tx.portfolioTx;
     if (ptx == null || tx.shares <= 1e-8) return fallbackMarketPrice;
-    final secCurr = securityCurrency.toUpperCase();
+    final secUnit = PortfolioClient.resolveCurrencyUnit(securityCurrency);
+    if (secUnit.major.isEmpty) return fallbackMarketPrice;
 
     for (final u in ptx.units) {
       if (u.type != TransactionUnitType.grossValue) continue;
       if (u.forexCurrencyCode != null &&
-          u.forexCurrencyCode!.toUpperCase() == secCurr &&
           u.forexAmount != null &&
           u.forexAmount! > 1e-9) {
-        return u.forexAmount! / tx.shares;
+        final fxUnit = PortfolioClient.resolveCurrencyUnit(u.forexCurrencyCode!);
+        if (fxUnit.major == secUnit.major) {
+          return (u.forexAmount! / tx.shares) * (secUnit.divisor / fxUnit.divisor);
+        }
       }
-      if (u.currencyCode.toUpperCase() == secCurr && u.amount > 1e-9) {
-        return u.amount / tx.shares;
+      if (u.amount > 1e-9) {
+        final uUnit = PortfolioClient.resolveCurrencyUnit(u.currencyCode);
+        if (uUnit.major == secUnit.major) {
+          return (u.amount / tx.shares) * (secUnit.divisor / uUnit.divisor);
+        }
       }
     }
 
-    if (tx.currencyCode.toUpperCase() == secCurr) {
+    final txUnit = PortfolioClient.resolveCurrencyUnit(tx.currencyCode);
+    if (txUnit.major == secUnit.major) {
+      final scale = secUnit.divisor / txUnit.divisor;
       final gross = ptx.type.isPurchaseOrInbound
           ? (tx.amountNative - tx.fees - tx.taxes)
           : (tx.amountNative + tx.fees + tx.taxes);
-      if (gross > 1e-9) return gross / tx.shares;
-      if (tx.amountNative > 1e-9) return tx.amountNative / tx.shares;
+      if (gross > 1e-9) return (gross / tx.shares) * scale;
+      if (tx.amountNative > 1e-9) return (tx.amountNative / tx.shares) * scale;
     }
     return fallbackMarketPrice;
   }
@@ -516,7 +545,9 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
       if (txDay.isBefore(firstDay) || txDay.isAfter(lastDay)) continue;
       final x = _interpolateDateX(sampled, txDay);
       final nearestIdx = x.round().clamp(0, sampled.length - 1);
-      final unitPrice = _resolveMarkerUnitPrice(tx, widget.currency, sampled[nearestIdx].value);
+      final unitPrice = widget.discreet
+          ? sampled[nearestIdx].value
+          : _resolveMarkerUnitPrice(tx, widget.currency, sampled[nearestIdx].value);
       final pt = FlSpot(x, unitPrice);
       if (ptx.type.isPurchaseOrInbound) {
         buyEntries.add((spot: pt, tx: tx));
@@ -558,13 +589,15 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
 
     double minY = sampled.map((e) => e.value).reduce(min);
     double maxY = sampled.map((e) => e.value).reduce(max);
-    if (widget.pruPrice != null && widget.pruPrice! > 0) {
+    if (!widget.discreet && widget.pruPrice != null && widget.pruPrice! > 0) {
       minY = min(minY, widget.pruPrice!);
       maxY = max(maxY, widget.pruPrice!);
     }
-    for (final s in [...buySpots, ...sellSpots]) {
-      minY = min(minY, s.y);
-      maxY = max(maxY, s.y);
+    if (!widget.discreet) {
+      for (final s in [...buySpots, ...sellSpots]) {
+        minY = min(minY, s.y);
+        maxY = max(maxY, s.y);
+      }
     }
     final pad = max(0.5, (maxY - minY) * 0.12);
     final theme = Theme.of(context);
@@ -654,7 +687,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
               extraLinesData: ExtraLinesData(
                 verticalLines: splitLines,
                 horizontalLines: [
-                  if (widget.pruPrice != null && widget.pruPrice! > 0)
+                  if (!widget.discreet && widget.pruPrice != null && widget.pruPrice! > 0)
                     HorizontalLine(
                       y: widget.pruPrice!,
                       color: AppColors.warning,
@@ -724,7 +757,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                       final entry = buyEntries[s.spotIndex];
                       return LineTooltipItem(
                         '${localizedTxTypeLabel(l10n, entry.tx.typeLabelKey)} • ${AppFormatters.dateShort(entry.tx.date)}\n'
-                        '${AppFormatters.currency(entry.spot.y, currencyCode: widget.currency)}',
+                        '${AppFormatters.currency(entry.spot.y, currencyCode: widget.currency, discreet: widget.discreet)}',
                         const TextStyle(
                           color: AppColors.gain,
                           fontWeight: FontWeight.w700,
@@ -736,7 +769,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                       final entry = sellEntries[s.spotIndex];
                       return LineTooltipItem(
                         '${localizedTxTypeLabel(l10n, entry.tx.typeLabelKey)} • ${AppFormatters.dateShort(entry.tx.date)}\n'
-                        '${AppFormatters.currency(entry.spot.y, currencyCode: widget.currency)}',
+                        '${AppFormatters.currency(entry.spot.y, currencyCode: widget.currency, discreet: widget.discreet)}',
                         const TextStyle(
                           color: AppColors.loss,
                           fontWeight: FontWeight.w700,
@@ -845,19 +878,36 @@ Future<void> showSecurityEditorDialog(
 
   if (result == null || !context.mounted) return;
 
-  final sec = existing ?? Security(name: result.name);
-  sec.name = result.name;
-  sec.tickerSymbol = result.ticker;
-  sec.isin = result.isin;
-  sec.currencyCode = result.currency;
-  sec.feed = result.feed;
-  sec.note = result.note;
-  sec.updatedAt = DateTime.now();
+  final sec = existing != null
+      ? existing.copyWithMetadata(
+          name: result.name,
+          tickerSymbol: () => result.ticker,
+          isin: () => result.isin,
+          currencyCode: result.currency,
+          feed: () => result.feed,
+          note: () => result.note,
+          updatedAt: DateTime.now(),
+        )
+      : Security(
+          name: result.name,
+          tickerSymbol: result.ticker,
+          isin: result.isin,
+          currencyCode: result.currency,
+          feed: result.feed,
+          note: result.note,
+          updatedAt: DateTime.now(),
+        );
 
   if (existing == null && result.initPrice != null && result.initPrice! > 0) {
     sec.upsertPrice(DateTime.now(), result.initPrice!);
   }
-  await ref.read(portfolioCrudProvider).saveSecurity(sec);
+  try {
+    await ref.read(portfolioCrudProvider).saveSecurity(sec);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
 }
 
 class _SecurityEditorDialog extends StatefulWidget {
@@ -1003,7 +1053,7 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
               name: name,
               ticker: _tickerCtrl.text.trim().isEmpty ? null : _tickerCtrl.text.trim(),
               isin: _isinCtrl.text.trim().isEmpty ? null : _isinCtrl.text.trim().toUpperCase(),
-              currency: _currCtrl.text.trim().isEmpty ? 'EUR' : _currCtrl.text.trim().toUpperCase(),
+              currency: PortfolioClient.normalizeCurrencyCode(_currCtrl.text, fallback: 'EUR'),
               feed: _feed,
               note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
               initPrice: initPrice,

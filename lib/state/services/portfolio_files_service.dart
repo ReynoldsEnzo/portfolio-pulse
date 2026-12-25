@@ -161,7 +161,9 @@ class PortfolioFilesService {
   }) async {
     final client = _controller.currentState.client;
     final entry = _controller.currentState.activeEntry;
-    if (client == null || entry == null) return;
+    if (client == null || entry == null) {
+      throw StateError('Cannot convert portfolio format while portfolio is locked or unloaded.');
+    }
     final epoch = _controller.portfolioEpoch;
     final entryId = entry.id;
 
@@ -283,6 +285,15 @@ class PortfolioFilesService {
       await vault.savePortfolioPassword(updated.id, pwd);
     } else if (!decoded.format.isEncrypted) {
       nextActivePwd = null;
+      try {
+        await vault.deletePortfolioPassword(updated.id);
+      } catch (e) {
+        AppLogger.warn(
+          'SecureVault',
+          'Failed to clear stale password after decrypted snapshot restore',
+          e,
+        );
+      }
     }
 
     final entries = await storage.listEntries();

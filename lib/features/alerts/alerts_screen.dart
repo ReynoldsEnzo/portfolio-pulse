@@ -130,12 +130,17 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
   Future<void> addRule(PriceAlertRule rule, {PortfolioClient? client}) {
     return _enqueue(() async {
       if (!mounted) return;
-      final next = [...state, rule];
-      state = next;
+      final prev = state;
+      final next = [...prev, rule];
       await _save(next);
       if (!mounted) return;
+      state = next;
       if (client != null) {
-        await syncBackgroundSchedule(client, requestPermission: true);
+        try {
+          await syncBackgroundSchedule(client, requestPermission: true);
+        } catch (_) {
+          // Rule is persisted; background schedule sync is best-effort.
+        }
       }
     });
   }
@@ -143,11 +148,18 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
   Future<void> removeRule(String id, {PortfolioClient? client}) {
     return _enqueue(() async {
       if (!mounted) return;
-      final next = state.where((r) => r.id != id).toList();
-      state = next;
+      final prev = state;
+      final next = prev.where((r) => r.id != id).toList();
       await _save(next);
       if (!mounted) return;
-      if (client != null) await syncBackgroundSchedule(client);
+      state = next;
+      if (client != null) {
+        try {
+          await syncBackgroundSchedule(client);
+        } catch (_) {
+          // Removal is persisted; background schedule sync is best-effort.
+        }
+      }
     });
   }
 
@@ -555,7 +567,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    await ref.read(priceAlertsProvider.notifier).removeRule(rule.id, client: client);
+    try {
+      await ref.read(priceAlertsProvider.notifier).removeRule(rule.id, client: client);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   Future<void> _addAlertDialog(PortfolioClient client) async {
@@ -565,7 +583,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
       builder: (_) => _AddPriceAlertDialog(client: client),
     );
     if (rule == null || !mounted) return;
-    await ref.read(priceAlertsProvider.notifier).addRule(rule, client: client);
+    try {
+      await ref.read(priceAlertsProvider.notifier).addRule(rule, client: client);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 }
 

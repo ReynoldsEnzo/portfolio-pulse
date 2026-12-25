@@ -65,13 +65,16 @@ class PortfolioClient {
   final Map<String, List<(int, double)>> _fxSortedCache = {};
 
   /// Sets an exchange rate on [date] and immediately invalidates the sorted FX cache for [pair].
+  /// Non-positive or non-finite rates are rejected to prevent division-by-zero / NaN corruption.
   void setExchangeRate(String pair, DateTime date, double rate) {
+    if (!rate.isFinite || rate <= 0) return;
     final day = DateTime(date.year, date.month, date.day);
     _exchangeRates.putIfAbsent(pair, () => {})[day] = rate;
     _fxSortedCache.remove(pair);
   }
 
   /// Replaces or merges a full FX [rates] series for [pair] and invalidates its sorted cache.
+  /// Non-positive or non-finite rates are skipped.
   void setExchangeRateSeries(
     String pair,
     Map<DateTime, double> rates, {
@@ -79,6 +82,7 @@ class PortfolioClient {
   }) {
     final target = overwriteExisting ? <DateTime, double>{} : _exchangeRates.putIfAbsent(pair, () => {});
     for (final entry in rates.entries) {
+      if (!entry.value.isFinite || entry.value <= 0) continue;
       final day = DateTime(entry.key.year, entry.key.month, entry.key.day);
       if (overwriteExisting) {
         target[day] = entry.value;
@@ -155,13 +159,14 @@ class PortfolioClient {
             for (final entry in exchangeRates.entries)
               entry.key: {
                 for (final pt in entry.value.entries)
-                  DateTime(pt.key.year, pt.key.month, pt.key.day): pt.value,
+                  if (pt.value.isFinite && pt.value > 0)
+                    DateTime(pt.key.year, pt.key.month, pt.key.day): pt.value,
               },
         },
         xmlSectionOrder = xmlSectionOrder ?? [],
         preservedSections = preservedSections ?? {},
         preservedProtobufFields = preservedProtobufFields ?? [],
-        transientTransferFifoLots = transientTransferFifoLots ?? const {};
+        transientTransferFifoLots = transientTransferFifoLots ?? {};
 
   /// Returns format-specific desktop-only metadata categories that cannot be
   /// represented natively when converting between XML and Protobuf formats.
@@ -263,16 +268,20 @@ class PortfolioClient {
   }) =>
       getCrossFormatLossyFields(fromFormat: fromFormat, targetFormat: targetFormat).isNotEmpty;
 
-  static bool _hasProtoFieldsInCls(Classification cls) {
+  static bool _hasProtoFieldsInCls(Classification cls, [Set<Classification>? visited]) {
+    final seen = visited ?? Set<Classification>.identity();
+    if (!seen.add(cls)) return false;
     if (cls.preservedProtobufFields.isNotEmpty) return true;
     if (cls.assignments.any((a) => a.preservedProtobufFields.isNotEmpty)) return true;
-    return cls.children.any(_hasProtoFieldsInCls);
+    return cls.children.any((c) => _hasProtoFieldsInCls(c, seen));
   }
 
-  static bool _hasXmlFieldsInCls(Classification cls) {
+  static bool _hasXmlFieldsInCls(Classification cls, [Set<Classification>? visited]) {
+    final seen = visited ?? Set<Classification>.identity();
+    if (!seen.add(cls)) return false;
     if (cls.preservedChildrenXml.isNotEmpty) return true;
     if (cls.assignments.any((a) => a.preservedChildrenXml.isNotEmpty)) return true;
-    return cls.children.any(_hasXmlFieldsInCls);
+    return cls.children.any((c) => _hasXmlFieldsInCls(c, seen));
   }
 
   Security? findSecurityByUuid(String? uuid) {
@@ -321,6 +330,15 @@ class PortfolioClient {
     'EUX': ('EUR', 100.0),
     'EUx': ('EUR', 100.0),
   };
+
+  /// Normalizes a currency code without destroying case-sensitive minor-unit
+  /// codes (`GBp`, `GBx`, `ZAc`, `USc`, `EUc`, `ILa`, etc.).
+  static String normalizeCurrencyCode(String raw, {String fallback = ''}) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return fallback;
+    if (minorUnitCurrencies.containsKey(trimmed)) return trimmed;
+    return trimmed.toUpperCase();
+  }
 
   /// Resolves a currency code (potentially a minor-unit code such as `GBp`, `GBX`,
   /// `ZAc`, `ILA`, or `USc`) into its canonical uppercase major ISO code and the
@@ -384,9 +402,13 @@ class PortfolioClient {
     if (from == to) return (rate: unitScale, isFallback: false);
 
     // 1. Direct or inverse pair in stored exchangeRates
+    ({double rate, bool isFutureBackfill})? backfilledCandidate;
     final directOrInv = _lookupDirectOrInverse(from, to, date);
     if (directOrInv != null) {
-      return (rate: directOrInv * unitScale, isFallback: false);
+      if (!directOrInv.isFutureBackfill) {
+        return (rate: directOrInv.rate * unitScale, isFallback: false);
+      }
+      backfilledCandidate = directOrInv;
     }
 
     // 2. Cross-pair triangulation over stored exchangeRates
@@ -399,15 +421,36 @@ class PortfolioClient {
         if (leg1 == null) continue;
         final leg2 = _lookupDirectOrInverse(pivot, to, date);
         if (leg2 != null) {
-          return (rate: leg1 * leg2 * unitScale, isFallback: false);
+          final isBackfilled = leg1.isFutureBackfill || leg2.isFutureBackfill;
+          if (!isBackfilled) {
+            return (rate: leg1.rate * leg2.rate * unitScale, isFallback: false);
+          }
+          backfilledCandidate ??= (
+            rate: leg1.rate * leg2.rate,
+            isFutureBackfill: true,
+          );
         }
       }
 
       // General BFS triangulation (up to 4 hops) for any connected currency graph
-      final triangulated = _triangulateRate(from, to, date);
-      if (triangulated != null) {
-        return (rate: triangulated * unitScale, isFallback: false);
+      final triangulatedExact = _triangulateRate(from, to, date, allowFutureBackfill: false);
+      if (triangulatedExact != null) {
+        return (rate: triangulatedExact.rate * unitScale, isFallback: false);
       }
+      if (backfilledCandidate == null) {
+        final triangulatedBackfilled =
+            _triangulateRate(from, to, date, allowFutureBackfill: true);
+        if (triangulatedBackfilled != null) {
+          backfilledCandidate = triangulatedBackfilled;
+        }
+      }
+    }
+
+    // If a stored series exists but [date] predates all stored rates, return the
+    // earliest stored rate while explicitly flagging `isFallback: true` so the UI
+    // warns the user instead of silently presenting a future rate as historical truth.
+    if (backfilledCandidate != null) {
+      return (rate: backfilledCandidate.rate * unitScale, isFallback: true);
     }
 
     // 3. Offline static approximations when no live/cached rate series can reach the pair
@@ -461,35 +504,69 @@ class PortfolioClient {
     return (rate: 1.0 * unitScale, isFallback: true);
   }
 
-  double? _lookupDirectOrInverse(String from, String to, DateTime date) {
+  ({double rate, bool isFutureBackfill})? _lookupDirectOrInverse(
+    String from,
+    String to,
+    DateTime date,
+  ) {
     final directKey = '$from/$to';
     final direct = _lookupRate(directKey, _exchangeRates[directKey], date);
-    if (direct != null && direct > 0) return direct;
+    if (direct != null && direct.rate > 0 && !direct.isFutureBackfill) {
+      return direct;
+    }
 
     final inverseKey = '$to/$from';
     final inverse = _lookupRate(inverseKey, _exchangeRates[inverseKey], date);
-    if (inverse != null && inverse > 0) return 1.0 / inverse;
+    if (inverse != null && inverse.rate > 0 && !inverse.isFutureBackfill) {
+      return (rate: 1.0 / inverse.rate, isFutureBackfill: false);
+    }
+
+    if (direct != null && direct.rate > 0) return direct;
+    if (inverse != null && inverse.rate > 0) {
+      return (rate: 1.0 / inverse.rate, isFutureBackfill: inverse.isFutureBackfill);
+    }
 
     return null;
   }
 
-  double? _triangulateRate(String from, String to, DateTime date, {int maxHops = 4}) {
-    final adj = <String, List<({String neighbor, String pairKey, bool inverted})>>{};
+  ({double rate, bool isFutureBackfill})? _triangulateRate(
+    String from,
+    String to,
+    DateTime date, {
+    int maxHops = 4,
+    bool allowFutureBackfill = true,
+  }) {
+    final adj =
+        <String, List<({String neighbor, String pairKey, bool inverted, double majorScale})>>{};
     for (final entry in _exchangeRates.entries) {
       if (entry.value.isEmpty) continue;
       final sep = entry.key.indexOf('/');
       if (sep <= 0 || sep >= entry.key.length - 1) continue;
-      final a = entry.key.substring(0, sep).trim().toUpperCase();
-      final b = entry.key.substring(sep + 1).trim().toUpperCase();
+      final unitA = resolveCurrencyUnit(entry.key.substring(0, sep));
+      final unitB = resolveCurrencyUnit(entry.key.substring(sep + 1));
+      final a = unitA.major;
+      final b = unitB.major;
       if (a.isEmpty || b.isEmpty || a == b) continue;
-      adj.putIfAbsent(a, () => []).add((neighbor: b, pairKey: entry.key, inverted: false));
-      adj.putIfAbsent(b, () => []).add((neighbor: a, pairKey: entry.key, inverted: true));
+      // 1 unit of rawA = rawRate units of rawB  =>  1 aMajor = rawRate * (aDiv / bDiv) bMajor
+      final majorScale = unitA.divisor / unitB.divisor;
+      adj.putIfAbsent(a, () => []).add((
+        neighbor: b,
+        pairKey: entry.key,
+        inverted: false,
+        majorScale: majorScale,
+      ));
+      adj.putIfAbsent(b, () => []).add((
+        neighbor: a,
+        pairKey: entry.key,
+        inverted: true,
+        majorScale: majorScale,
+      ));
     }
     if (!adj.containsKey(from) || !adj.containsKey(to)) return null;
 
     final visited = <String>{from};
-    final queue = Queue<({String node, double rate, int depth})>()
-      ..add((node: from, rate: 1.0, depth: 0));
+    final queue = Queue<({String node, double rate, int depth, bool backfilled})>()
+      ..add((node: from, rate: 1.0, depth: 0, backfilled: false));
 
     while (queue.isNotEmpty) {
       final cur = queue.removeFirst();
@@ -498,23 +575,37 @@ class PortfolioClient {
       if (edges == null) continue;
       for (final edge in edges) {
         if (visited.contains(edge.neighbor)) continue;
-        final rawRate = _lookupRate(edge.pairKey, _exchangeRates[edge.pairKey], date);
-        if (rawRate == null || rawRate <= 0) continue;
-        final edgeFactor = edge.inverted ? (1.0 / rawRate) : rawRate;
+        final lookup = _lookupRate(edge.pairKey, _exchangeRates[edge.pairKey], date);
+        if (lookup == null || lookup.rate <= 0) continue;
+        if (!allowFutureBackfill && lookup.isFutureBackfill) continue;
+        final majorRate = lookup.rate * edge.majorScale;
+        final edgeFactor = edge.inverted ? (1.0 / majorRate) : majorRate;
         final nextRate = cur.rate * edgeFactor;
-        if (edge.neighbor == to) return nextRate;
+        final nextBackfilled = cur.backfilled || lookup.isFutureBackfill;
+        if (edge.neighbor == to) {
+          return (rate: nextRate, isFutureBackfill: nextBackfilled);
+        }
         visited.add(edge.neighbor);
-        queue.add((node: edge.neighbor, rate: nextRate, depth: cur.depth + 1));
+        queue.add((
+          node: edge.neighbor,
+          rate: nextRate,
+          depth: cur.depth + 1,
+          backfilled: nextBackfilled,
+        ));
       }
     }
     return null;
   }
 
-  double? _lookupRate(String key, Map<DateTime, double>? series, DateTime date) {
+  ({double rate, bool isFutureBackfill})? _lookupRate(
+    String key,
+    Map<DateTime, double>? series,
+    DateTime date,
+  ) {
     if (series == null || series.isEmpty) return null;
     final target = DateTime(date.year, date.month, date.day);
     final exact = series[target];
-    if (exact != null) return exact;
+    if (exact != null) return (rate: exact, isFutureBackfill: false);
 
     final sorted = _fxSortedCache.putIfAbsent(key, () {
       return [
@@ -536,7 +627,10 @@ class PortfolioClient {
         hi = mid - 1;
       }
     }
-    return bestIdx >= 0 ? sorted[bestIdx].$2 : sorted.first.$2;
+    if (bestIdx >= 0) {
+      return (rate: sorted[bestIdx].$2, isFutureBackfill: false);
+    }
+    return (rate: sorted.first.$2, isFutureBackfill: true);
   }
 
   static int _dayKeyOf(DateTime d) => d.year * 10000 + d.month * 100 + d.day;

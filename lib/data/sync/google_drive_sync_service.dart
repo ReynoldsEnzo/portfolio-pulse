@@ -28,12 +28,14 @@ class SyncResult {
   final String message;
   final DriveFileSummary? remoteInfo;
   final Uint8List? downloadedBytes;
+  final bool requiresPassword;
 
   SyncResult({
     required this.status,
     required this.message,
     this.remoteInfo,
     this.downloadedBytes,
+    this.requiresPassword = false,
   });
 }
 

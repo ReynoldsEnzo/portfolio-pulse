@@ -9,6 +9,7 @@ class SecurityEvent {
   final DateTime date;
   final String? details;
   final String? source;
+  final String xmlTagName; // e.g. 'event' or 'dividendEvent'
   final String? xmlClass;
   final List<String> preservedChildrenXml;
   final List<Uint8List> preservedProtobufFields;
@@ -18,6 +19,7 @@ class SecurityEvent {
     required this.date,
     this.details,
     this.source,
+    this.xmlTagName = 'event',
     this.xmlClass,
     List<String>? preservedChildrenXml,
     List<Uint8List>? preservedProtobufFields,
@@ -102,6 +104,7 @@ class Security {
   // `.portfolio` file with `includeCachedQuotes: false` never pollutes it.
   final Set<int> _cachedPriceDayKeys = {};
   final Map<int, SecurityPrice> _persistedPriceBackups = {};
+  bool _hasSplitAdjustedCachedPrices = false;
   LatestSecurityPrice? _persistedLatest;
   bool _hasCachedLatest = false;
   DateTime? _persistedUpdatedAt;
@@ -111,12 +114,25 @@ class Security {
   static int _dayKey(DateTime d) => d.year * 10000 + d.month * 100 + d.day;
 
   bool get hasCachedQuotes => _cachedPriceDayKeys.isNotEmpty || _hasCachedLatest;
+  bool get hasSplitAdjustedCachedPrices => _hasSplitAdjustedCachedPrices;
 
   void _backupUpdatedAtIfNeeded() {
     if (!_hasPersistedUpdatedAtBackup) {
       _persistedUpdatedAt = updatedAt;
       _hasPersistedUpdatedAtBackup = true;
     }
+  }
+
+  /// Sorts [raw] ascending by calendar day and deduplicates same-day entries
+  /// (keeping the last entry per calendar day, matching upper-bound binary search).
+  static List<SecurityPrice> sortAndDeduplicatePrices(List<SecurityPrice>? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    final byDayKey = <int, SecurityPrice>{};
+    for (final p in raw) {
+      byDayKey[_dayKey(p.date)] = p;
+    }
+    final sortedKeys = byDayKey.keys.toList()..sort();
+    return [for (final k in sortedKeys) byDayKey[k]!];
   }
 
   Security({
@@ -140,10 +156,60 @@ class Security {
     List<String>? preservedChildrenXml,
     List<Uint8List>? preservedProtobufFields,
   })  : uuid = uuid ?? _uuid.v4(),
-        prices = prices ?? [],
+        prices = sortAndDeduplicatePrices(prices),
         events = events ?? [],
         preservedChildrenXml = preservedChildrenXml ?? [],
         preservedProtobufFields = preservedProtobufFields ?? [];
+
+  /// Returns a new [Security] instance with updated metadata while preserving
+  /// all prices, events, desktop metadata, and sidecar quote cache provenance,
+  /// avoiding in-place UI mutations that would defeat CRUD rollback on save failure.
+  Security copyWithMetadata({
+    String? name,
+    String? currencyCode,
+    String? Function()? tickerSymbol,
+    String? Function()? isin,
+    String? Function()? wkn,
+    String? Function()? note,
+    String? Function()? feed,
+    String? Function()? feedUrl,
+    String? Function()? latestFeed,
+    String? Function()? latestFeedUrl,
+    String? Function()? onlineId,
+    bool? isRetired,
+    DateTime? updatedAt,
+  }) {
+    final copy = Security(
+      uuid: uuid,
+      onlineId: onlineId != null ? onlineId() : this.onlineId,
+      name: name ?? this.name,
+      currencyCode: currencyCode ?? this.currencyCode,
+      isin: isin != null ? isin() : this.isin,
+      wkn: wkn != null ? wkn() : this.wkn,
+      tickerSymbol: tickerSymbol != null ? tickerSymbol() : this.tickerSymbol,
+      note: note != null ? note() : this.note,
+      feed: feed != null ? feed() : this.feed,
+      feedUrl: feedUrl != null ? feedUrl() : this.feedUrl,
+      latestFeed: latestFeed != null ? latestFeed() : this.latestFeed,
+      latestFeedUrl: latestFeedUrl != null ? latestFeedUrl() : this.latestFeedUrl,
+      isRetired: isRetired ?? this.isRetired,
+      prices: List<SecurityPrice>.of(prices),
+      latest: latest,
+      updatedAt: updatedAt ?? this.updatedAt,
+      events: List<SecurityEvent>.of(events),
+      preservedChildrenXml: List<String>.of(preservedChildrenXml),
+      preservedProtobufFields: List<Uint8List>.of(preservedProtobufFields),
+    );
+    copy._cachedPriceDayKeys.addAll(_cachedPriceDayKeys);
+    copy._persistedPriceBackups.addAll(_persistedPriceBackups);
+    copy._hasSplitAdjustedCachedPrices = _hasSplitAdjustedCachedPrices;
+    copy._persistedLatest = _persistedLatest;
+    copy._hasCachedLatest = _hasCachedLatest;
+    copy._persistedUpdatedAt = _persistedUpdatedAt;
+    copy._hasPersistedUpdatedAtBackup = _hasPersistedUpdatedAtBackup;
+    copy._cachedLatestFetchedAt = _cachedLatestFetchedAt;
+    return copy;
+  }
 
   /// Returns the quote price on or immediately before [date] in O(log P) via binary search,
   /// or `null` if [date] predates all available quotes (never backfills future prices).
@@ -208,29 +274,31 @@ class Security {
     return prices.isNotEmpty ? prices.last.date : null;
   }
 
-  /// Adds or replaces a persisted price on the given date, keeping prices sorted ascending.
+  /// Adds or replaces a persisted price on the given date, keeping prices sorted ascending
+  /// and deduplicated by calendar day.
   void upsertPrice(DateTime date, double price) {
+    if (!price.isFinite || price <= 0) {
+      throw ArgumentError.value(price, 'price', 'Price must be a finite positive number');
+    }
     final day = DateTime(date.year, date.month, date.day);
     final k = _dayKey(day);
     final newPrice = SecurityPrice.fromDouble(date: day, price: price);
-    final idx = prices.indexWhere(
-      (p) => p.date.year == day.year && p.date.month == day.month && p.date.day == day.day,
-    );
-    if (idx >= 0) {
-      prices[idx] = newPrice;
-    } else {
-      prices.add(newPrice);
-      prices.sort((a, b) => a.date.compareTo(b.date));
-    }
+    prices.removeWhere((p) => _dayKey(p.date) == k);
+    prices.add(newPrice);
+    prices.sort((a, b) => _dayKey(a.date).compareTo(_dayKey(b.date)));
     _cachedPriceDayKeys.remove(k);
     _persistedPriceBackups.remove(k);
-    if (latest == null || !day.isBefore(latest!.date)) {
+    if (latest == null || k >= _dayKey(latest!.date)) {
       final prev = latest;
+      final sameLatestDay = prev != null && _dayKey(prev.date) == k;
       latest = LatestSecurityPrice(
         date: day,
         valueRaw: newPrice.valueRaw,
-        preservedChildrenXml: prev?.preservedChildrenXml,
-        preservedProtobufFields: prev?.preservedProtobufFields,
+        highRaw: sameLatestDay ? prev.highRaw : -1,
+        lowRaw: sameLatestDay ? prev.lowRaw : -1,
+        volume: sameLatestDay ? prev.volume : -1,
+        preservedChildrenXml: prev?.preservedChildrenXml.toList(),
+        preservedProtobufFields: prev?.preservedProtobufFields.toList(),
       );
       _hasCachedLatest = false;
       _persistedLatest = null;
@@ -249,7 +317,7 @@ class Security {
     };
     SecurityPrice? newest;
     for (final entry in batch.entries) {
-      if (entry.value <= 0) continue;
+      if (!entry.value.isFinite || entry.value <= 0) continue;
       final day = DateTime(entry.key.year, entry.key.month, entry.key.day);
       final k = _dayKey(day);
       final sp = SecurityPrice.fromDouble(date: day, price: entry.value);
@@ -264,13 +332,17 @@ class Security {
     prices
       ..clear()
       ..addAll([for (final k in sortedKeys) byDayKey[k]!]);
-    if (newest != null && (latest == null || !newest.date.isBefore(latest!.date))) {
+    if (newest != null && (latest == null || _dayKey(newest.date) >= _dayKey(latest!.date))) {
       final prev = latest;
+      final sameLatestDay = prev != null && _dayKey(prev.date) == _dayKey(newest.date);
       latest = LatestSecurityPrice(
         date: newest.date,
         valueRaw: newest.valueRaw,
-        preservedChildrenXml: prev?.preservedChildrenXml,
-        preservedProtobufFields: prev?.preservedProtobufFields,
+        highRaw: sameLatestDay ? prev.highRaw : -1,
+        lowRaw: sameLatestDay ? prev.lowRaw : -1,
+        volume: sameLatestDay ? prev.volume : -1,
+        preservedChildrenXml: prev?.preservedChildrenXml.toList(),
+        preservedProtobufFields: prev?.preservedProtobufFields.toList(),
       );
       _hasCachedLatest = false;
       _persistedLatest = null;
@@ -288,6 +360,7 @@ class Security {
     Map<DateTime, double> batch, {
     bool overwriteExisting = true,
     bool updateLatestFromNewest = false,
+    bool isSplitAdjusted = false,
   }) {
     if (batch.isEmpty) return false;
     final byDayKey = <int, SecurityPrice>{
@@ -296,7 +369,7 @@ class Security {
     bool changed = false;
     SecurityPrice? newest;
     for (final entry in batch.entries) {
-      if (entry.value <= 0) continue;
+      if (!entry.value.isFinite || entry.value <= 0) continue;
       final day = DateTime(entry.key.year, entry.key.month, entry.key.day);
       final k = _dayKey(day);
       final existing = byDayKey[k];
@@ -305,13 +378,21 @@ class Security {
       if (newest == null || !sp.date.isBefore(newest.date)) {
         newest = sp;
       }
-      if (existing != null && existing.valueRaw == sp.valueRaw) continue;
+      if (existing != null && existing.valueRaw == sp.valueRaw) {
+        if (isSplitAdjusted) {
+          _cachedPriceDayKeys.add(k);
+        }
+        continue;
+      }
       if (existing != null && !_cachedPriceDayKeys.contains(k)) {
         _persistedPriceBackups.putIfAbsent(k, () => existing);
       }
       _cachedPriceDayKeys.add(k);
       byDayKey[k] = sp;
       changed = true;
+    }
+    if (isSplitAdjusted && _cachedPriceDayKeys.isNotEmpty) {
+      _hasSplitAdjustedCachedPrices = true;
     }
     if (changed) {
       final sortedKeys = byDayKey.keys.toList()..sort();
@@ -324,7 +405,9 @@ class Security {
     if (updateLatestFromNewest &&
         newest != null &&
         (latest == null || newest.date.isAfter(latest!.date))) {
-      applyCachedLatestPrice(newest.date, newest.value);
+      if (applyCachedLatestPrice(newest.date, newest.value)) {
+        changed = true;
+      }
     }
     return changed;
   }
@@ -340,11 +423,11 @@ class Security {
     DateTime? fetchedAt,
     bool allowSameDayOverwrite = true,
   }) {
-    if (price <= 0) return false;
+    if (!price.isFinite || price <= 0) return false;
     final day = DateTime(date.year, date.month, date.day);
+    final newKey = _dayKey(day);
     if (latest != null) {
       final curKey = _dayKey(latest!.date);
-      final newKey = _dayKey(day);
       if (newKey < curKey) return false;
       if (newKey == curKey && !allowSameDayOverwrite) return false;
     }
@@ -354,14 +437,24 @@ class Security {
     }
     _backupUpdatedAtIfNeeded();
     final prev = latest;
+    final sameLatestDay = prev != null && _dayKey(prev.date) == newKey;
+    final nextHighRaw = (high != null && high.isFinite && high > 0)
+        ? PpScale.doubleToPrice(high)
+        : (sameLatestDay ? prev.highRaw : -1);
+    final nextLowRaw = (low != null && low.isFinite && low > 0)
+        ? PpScale.doubleToPrice(low)
+        : (sameLatestDay ? prev.lowRaw : -1);
+    final nextVolume = (volume != null && volume >= 0)
+        ? volume
+        : (sameLatestDay ? prev.volume : -1);
     latest = LatestSecurityPrice(
       date: day,
       valueRaw: PpScale.doubleToPrice(price),
-      highRaw: (high != null && high > 0) ? PpScale.doubleToPrice(high) : -1,
-      lowRaw: (low != null && low > 0) ? PpScale.doubleToPrice(low) : -1,
-      volume: (volume != null && volume >= 0) ? volume : -1,
-      preservedChildrenXml: prev?.preservedChildrenXml,
-      preservedProtobufFields: prev?.preservedProtobufFields,
+      highRaw: nextHighRaw,
+      lowRaw: nextLowRaw,
+      volume: nextVolume,
+      preservedChildrenXml: prev?.preservedChildrenXml.toList(),
+      preservedProtobufFields: prev?.preservedProtobufFields.toList(),
     );
     _cachedLatestFetchedAt = fetchedAt ?? DateTime.now().toUtc();
     updatedAt = DateTime.now();
@@ -372,6 +465,7 @@ class Security {
   void markAllPricesPersisted() {
     _cachedPriceDayKeys.clear();
     _persistedPriceBackups.clear();
+    _hasSplitAdjustedCachedPrices = false;
     _persistedLatest = null;
     _hasCachedLatest = false;
     _persistedUpdatedAt = null;
@@ -387,6 +481,7 @@ class Security {
     final prevUpdatedAt = updatedAt;
     final prevCachedKeys = Set<int>.of(_cachedPriceDayKeys);
     final prevBackups = Map<int, SecurityPrice>.of(_persistedPriceBackups);
+    final prevHasSplitAdjustedCached = _hasSplitAdjustedCachedPrices;
     final prevPersistedLatest = _persistedLatest;
     final prevHasCachedLatest = _hasCachedLatest;
     final prevPersistedUpdatedAt = _persistedUpdatedAt;
@@ -404,6 +499,7 @@ class Security {
       _persistedPriceBackups
         ..clear()
         ..addAll(prevBackups);
+      _hasSplitAdjustedCachedPrices = prevHasSplitAdjustedCached;
       _persistedLatest = prevPersistedLatest;
       _hasCachedLatest = prevHasCachedLatest;
       _persistedUpdatedAt = prevPersistedUpdatedAt;
@@ -473,6 +569,7 @@ class Security {
     if (cachedPrices.isEmpty && cachedLatestJson == null) return null;
     return {
       if (cachedPrices.isNotEmpty) 'prices': cachedPrices,
+      if (_hasSplitAdjustedCachedPrices && cachedPrices.isNotEmpty) 'splitAdjusted': true,
       'latest': ?cachedLatestJson,
     };
   }

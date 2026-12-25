@@ -76,50 +76,120 @@ class _RiskMetricsEngine {
     }
 
     // 1. Damped Newton-Raphson in dimensionless u-space starting from u = 0 (r = 0%)
-    double u = 0.0;
-    for (int iter = 0; iter < 80; iter++) {
-      final f = npv(u);
-      if (!f.isFinite) break;
-      if (f.abs() < 1e-12) return toRate(u);
-      final df = dNpv(u);
-      if (!df.isFinite || df.abs() < 1e-15) break;
-      final step = (f / df).clamp(-5.0, 5.0);
-      final next = u - step;
-      if (!next.isFinite || next.abs() > uLimit) break;
-      if ((next - u).abs() < 1e-12 && npv(next).abs() < 1e-9) {
-        return toRate(next);
+    double? tryNewton(double startU) {
+      double u = startU;
+      for (int iter = 0; iter < 80; iter++) {
+        final f = npv(u);
+        if (!f.isFinite) return null;
+        if (f.abs() < 1e-12) return u;
+        final df = dNpv(u);
+        if (!df.isFinite || df.abs() < 1e-15) return null;
+        final step = (f / df).clamp(-5.0, 5.0);
+        final next = u - step;
+        if (!next.isFinite || next.abs() > uLimit) return null;
+        if ((next - u).abs() < 1e-12 && npv(next).abs() < 1e-9) {
+          return next;
+        }
+        u = next;
       }
-      u = next;
+      return npv(u).abs() < 1e-9 ? u : null;
     }
 
-    // 2. Dynamic bracket expansion in u-space + bisection fallback
-    double low = -1.0;
-    double high = 1.0;
-    double fLow = npv(low);
-    double fHigh = npv(high);
-    while (fLow * fHigh > 0 && (low > -uLimit || high < uLimit)) {
-      low = max(-uLimit, low * 2.0);
-      high = min(uLimit, high * 2.0);
-      fLow = npv(low);
-      fHigh = npv(high);
-      if (!fLow.isFinite || !fHigh.isFinite) return 0.0;
-    }
-    if (fLow * fHigh > 0) return 0.0;
+    final newtonRoot = tryNewton(0.0);
+    if (newtonRoot != null) return toRate(newtonRoot);
 
-    for (int i = 0; i < 120; i++) {
-      final mid = (low + high) * 0.5;
-      final fMid = npv(mid);
-      if (fMid.abs() < 1e-12 || (high - low) < 1e-12 * max(1.0, mid.abs())) {
-        return toRate(mid);
+    double? bisect(double low, double high, double fLow, double fHigh) {
+      if (fLow.abs() < 1e-12) return low;
+      if (fHigh.abs() < 1e-12) return high;
+      if (!fLow.isFinite || !fHigh.isFinite || fLow * fHigh > 0) return null;
+      double lo = low;
+      double hi = high;
+      double fl = fLow;
+      for (int i = 0; i < 120; i++) {
+        final mid = (lo + hi) * 0.5;
+        final fMid = npv(mid);
+        if (!fMid.isFinite) return null;
+        if (fMid.abs() < 1e-12 || (hi - lo) < 1e-12 * max(1.0, mid.abs())) {
+          return mid;
+        }
+        if (fl * fMid <= 0) {
+          hi = mid;
+        } else {
+          lo = mid;
+          fl = fMid;
+        }
       }
-      if (fLow * fMid <= 0) {
-        high = mid;
-      } else {
-        low = mid;
-        fLow = fMid;
+      return (lo + hi) * 0.5;
+    }
+
+    // 2. Partitioned multi-bracket scan across [-uLimit, +uLimit] anchored at u = 0.
+    // Handles non-monotonic cash flows (e.g. sign changes where dNpv(0) == 0 and both
+    // tails have the same sign, which symmetric [-k, +k] expansion misses).
+    const positiveGrid = <double>[
+      0.01,
+      0.02,
+      0.05,
+      0.1,
+      0.2,
+      0.35,
+      0.5,
+      0.75,
+      1.0,
+      1.5,
+      2.0,
+      3.0,
+      4.5,
+      6.0,
+      9.0,
+      12.0,
+      18.0,
+      25.0,
+      40.0,
+      60.0,
+      90.0,
+      130.0,
+      180.0,
+      240.0,
+      uLimit,
+    ];
+    final probePoints = <double>[
+      for (int i = positiveGrid.length - 1; i >= 0; i--) -positiveGrid[i],
+      0.0,
+      ...positiveGrid,
+    ];
+
+    double? bestRoot;
+    void considerRoot(double candidate) {
+      if (!candidate.isFinite || candidate.abs() > uLimit) return;
+      if (npv(candidate).abs() > 1e-6) return;
+      if (bestRoot == null || candidate.abs() < bestRoot!.abs()) {
+        bestRoot = candidate;
       }
     }
-    return toRate((low + high) * 0.5);
+
+    double prevU = probePoints.first;
+    double prevF = npv(prevU);
+    if (prevF.isFinite && prevF.abs() < 1e-12) considerRoot(prevU);
+    for (int i = 1; i < probePoints.length; i++) {
+      final curU = probePoints[i];
+      final curF = npv(curU);
+      if (curF.isFinite && curF.abs() < 1e-12) {
+        considerRoot(curU);
+      } else if (prevF.isFinite && curF.isFinite && prevF * curF < 0) {
+        final root = bisect(prevU, curU, prevF, curF);
+        if (root != null) considerRoot(root);
+      }
+      prevU = curU;
+      prevF = curF;
+    }
+    if (bestRoot != null) return toRate(bestRoot!);
+
+    // 3. Secondary shifted Newton fallback (catches tangent / tightly-spaced roots)
+    for (final seed in const [-2.0, -0.5, 0.5, 2.0, -8.0, 8.0]) {
+      final root = tryNewton(seed);
+      if (root != null) considerRoot(root);
+    }
+    return bestRoot != null ? toRate(bestRoot!) : 0.0;
   }
 
   static double _computeAnnualizedVolatility(

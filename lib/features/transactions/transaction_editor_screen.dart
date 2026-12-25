@@ -61,6 +61,8 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   final _taxesCtrl = TextEditingController(text: '0');
   final _noteCtrl = TextEditingController();
 
+  UnifiedTransaction? _canonicalExisting;
+
   ({String securityUuid, String txCurrency, String secCurrency, DateTime date, double secToTxRate})?
       _preservedFx;
 
@@ -81,7 +83,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       final acc = client.findAccountByUuid(_accountUuid);
       return acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
     }
-    final existingPortTx = widget.existing?.portfolioTx;
+    final existingPortTx = _canonicalExisting?.portfolioTx;
     if (existingPortTx != null && existingPortTx.securityUuid == _securityUuid) {
       return existingPortTx.currencyCode;
     }
@@ -140,7 +142,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       }
     }
 
-    final ex = widget.existing;
+    final rawExisting = widget.existing;
+    final ex = (rawExisting != null && client != null)
+        ? (PortfolioAnalyticsEngine.resolveCanonicalTransaction(client, rawExisting) ?? rawExisting)
+        : rawExisting;
+    _canonicalExisting = ex;
     if (ex != null) {
       _date = ex.date;
       _securityUuid = ex.security?.uuid ?? _securityUuid;
@@ -203,11 +209,59 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         ParsedBrokerMode.dividend => TransactionEditorMode.dividend,
       };
       _date = p.date;
+
+      // Prefer a cash account matching the broker PDF currency (non-retired first) so
+      // foreign-currency PDF amounts are never silently booked in the wrong account currency.
+      Account? selectedAcc;
+      if (client != null && client.accounts.isNotEmpty) {
+        selectedAcc = client.accounts
+                .where(
+                  (a) =>
+                      !a.isRetired &&
+                      PortfolioClient.isSameCurrencyUnit(a.currencyCode, p.currencyCode),
+                )
+                .firstOrNull ??
+            client.accounts
+                .where((a) => PortfolioClient.isSameCurrencyUnit(a.currencyCode, p.currencyCode))
+                .firstOrNull ??
+            client.findAccountByUuid(_accountUuid) ??
+            client.accounts.first;
+        _accountUuid = selectedAcc.uuid;
+        if (_targetAccountUuid == _accountUuid) {
+          _targetAccountUuid =
+              client.accounts.where((a) => a.uuid != _accountUuid).firstOrNull?.uuid;
+        }
+        // Also prefer a portfolio linked to the matched currency account when available.
+        final matchingPort = client.portfolios
+            .where((pt) => !pt.isRetired && pt.referenceAccountUuid == selectedAcc!.uuid)
+            .firstOrNull;
+        if (matchingPort != null) {
+          _portfolioUuid = matchingPort.uuid;
+        }
+      }
+
+      double convertPdfAmt(double amt, String targetCurrency) {
+        if (client == null ||
+            amt == 0.0 ||
+            PortfolioClient.isSameCurrencyUnit(p.currencyCode, targetCurrency)) {
+          return amt;
+        }
+        return client.convertCurrency(amt, p.currencyCode, targetCurrency, p.date);
+      }
+
+      final targetTxCurr = selectedAcc?.currencyCode ?? p.currencyCode;
+      final selectedSec = client != null ? _selectedSecurity(client) : widget.pendingNewSecurity;
+      final unitPriceCurr = selectedSec?.currencyCode ?? p.currencyCode;
+
       if (p.shares > 0) _sharesCtrl.text = p.shares.toString();
-      if (p.unitPrice > 0) _priceCtrl.text = AppFormatters.editablePrice(p.unitPrice);
-      if (p.totalAmount > 0) _amountCtrl.text = p.totalAmount.toStringAsFixed(2);
-      _feesCtrl.text = p.fees.toStringAsFixed(2);
-      _taxesCtrl.text = p.taxes.toStringAsFixed(2);
+      if (p.unitPrice > 0) {
+        _priceCtrl.text = AppFormatters.editablePrice(convertPdfAmt(p.unitPrice, unitPriceCurr));
+      }
+      if (p.totalAmount > 0) {
+        _amountCtrl.text = convertPdfAmt(p.totalAmount, targetTxCurr).toStringAsFixed(2);
+      }
+      _feesCtrl.text = convertPdfAmt(p.fees, targetTxCurr).toStringAsFixed(2);
+      _taxesCtrl.text = convertPdfAmt(p.taxes, targetTxCurr).toStringAsFixed(2);
       _noteCtrl.text = currentAppL10n.txPdfImportNote(p.brokerName);
     } else if (_securityUuid != null && client != null) {
       final sec = client.findSecurityByUuid(_securityUuid);
@@ -218,12 +272,13 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   }
 
   bool get _isUnsupportedPairedTransfer {
-    final pType = widget.existing?.portfolioTx?.type;
+    final ex = _canonicalExisting;
+    final pType = ex?.portfolioTx?.type;
     if (pType == PortfolioTransactionType.transferIn ||
         pType == PortfolioTransactionType.transferOut) {
       return true;
     }
-    if (widget.existing?.accountTx?.type == AccountTransactionType.transferIn) {
+    if (ex?.accountTx?.type == AccountTransactionType.transferIn) {
       return true;
     }
     return false;
@@ -728,6 +783,13 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         _securityUuid == pendingSec.uuid &&
         client.findSecurityByUuid(pendingSec.uuid) == null;
 
+    final rawExisting = widget.existing;
+    final ex = rawExisting != null
+        ? (PortfolioAnalyticsEngine.resolveCanonicalTransaction(client, rawExisting) ??
+            _canonicalExisting ??
+            rawExisting)
+        : null;
+
     if (_isSecurityTrade) {
       final shares = _parseNum(_sharesCtrl.text);
       final price = _priceCtrl.text.trim().isEmpty ? null : _parseNum(_priceCtrl.text);
@@ -761,7 +823,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           if (grossInSecCurrency > 1e-9) {
             final grossAmtRaw = PpScale.doubleToAmount(grossInTxCurrency);
             final forexAmtRaw = PpScale.doubleToAmount(grossInSecCurrency);
-            final existingPtx = widget.existing?.portfolioTx;
+            final existingPtx = ex?.portfolioTx;
             final matchingOld = existingPtx != null && existingPtx.securityUuid == sec.uuid
                 ? _findMatchingGrossUnit(existingPtx, txCurr, sec.currencyCode)
                 : null;
@@ -799,11 +861,10 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           taxes: parsedTaxes,
           note: note,
           grossValueUnit: grossValueUnit,
-          existingTx: widget.existing?.portfolioTx,
-          originalPortfolio: widget.existing?.portfolio,
-          originalAccount: widget.existing?.account,
-          originalAccountTx:
-              widget.existing?.portfolioTx == null ? widget.existing?.accountTx : null,
+          existingTx: ex?.portfolioTx,
+          originalPortfolio: ex?.portfolio,
+          originalAccount: ex?.account,
+          originalAccountTx: ex?.portfolioTx == null ? ex?.accountTx : null,
           pendingNewSecurity: usePendingSec ? pendingSec : null,
         );
         if (mounted) Navigator.of(context).pop(true);
@@ -825,13 +886,24 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         return;
       }
 
-      // Never attach hidden _sharesCtrl from trade mode to dividends or other account
-      // transactions; preserve existing dividend shares only when editing an existing dividend.
-      final preservedDividendShares = (_mode == TransactionEditorMode.dividend &&
-              widget.existing?.accountTx?.type == AccountTransactionType.dividends &&
-              widget.existing?.accountTx?.securityUuid == _securityUuid)
-          ? widget.existing!.accountTx!.shares
-          : 0.0;
+      // Never attach hidden _sharesCtrl from trade mode to non-dividend account transactions;
+      // preserve existing dividend shares on edit AND PDF-extracted dividend shares on import.
+      final double preservedDividendShares;
+      if (_mode == TransactionEditorMode.dividend) {
+        if (ex?.accountTx?.type == AccountTransactionType.dividends &&
+            ex?.accountTx?.securityUuid == _securityUuid) {
+          preservedDividendShares = ex!.accountTx!.shares;
+        } else if (ex == null &&
+            widget.prefilledFromPdf != null &&
+            widget.prefilledFromPdf!.mode == ParsedBrokerMode.dividend &&
+            widget.prefilledFromPdf!.shares > 0) {
+          preservedDividendShares = widget.prefilledFromPdf!.shares;
+        } else {
+          preservedDividendShares = 0.0;
+        }
+      } else {
+        preservedDividendShares = 0.0;
+      }
 
       setState(() => _isSaving = true);
       try {
@@ -862,10 +934,10 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           transferTargetAccount: _mode == TransactionEditorMode.accountTransfer
               ? client.findAccountByUuid(_targetAccountUuid)
               : null,
-          existingTx: widget.existing?.accountTx,
-          originalAccount: widget.existing?.account,
-          originalPortfolio: widget.existing?.portfolio,
-          originalPortfolioTx: widget.existing?.portfolioTx,
+          existingTx: ex?.accountTx,
+          originalAccount: ex?.account,
+          originalPortfolio: ex?.portfolio,
+          originalPortfolioTx: ex?.portfolioTx,
           pendingNewSecurity: usePendingSec ? pendingSec : null,
         );
         if (mounted) Navigator.of(context).pop(true);
@@ -883,8 +955,14 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
 
   Future<void> _confirmDelete() async {
     if (_isSaving) return;
-    final ex = widget.existing;
-    if (ex == null) return;
+    final rawEx = widget.existing;
+    if (rawEx == null) return;
+    final client = ref.read(portfolioProvider).client;
+    final ex = client != null
+        ? (PortfolioAnalyticsEngine.resolveCanonicalTransaction(client, rawEx) ??
+            _canonicalExisting ??
+            rawEx)
+        : (_canonicalExisting ?? rawEx);
     final l10n = context.l10n;
     final ok = await showDialog<bool>(
       context: context,

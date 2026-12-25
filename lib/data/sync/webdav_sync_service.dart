@@ -118,6 +118,8 @@ class WebDavSyncService {
   }
 
   /// RFC 9110 §8.8.3.2 weak ETag comparison (strips optional `W/` prefix and compares opaque-tag).
+  static bool etagsMatchWeak(String a, String b) => _etagsMatchWeak(a, b);
+
   static bool _etagsMatchWeak(String a, String b) {
     String opaque(String raw) {
       final t = raw.trim();
@@ -236,7 +238,18 @@ class WebDavSyncService {
       maxBytes: maxDownloadBytes,
       tooLargeMessage: 'Fichier WebDAV trop volumineux (> 100 Mo).',
     );
-    return (downloadedBytes, streamed.headers['etag']);
+    final rawGetEtag = streamed.headers['etag']?.trim();
+    if (rawGetEtag != null && rawGetEtag.isNotEmpty) {
+      return (downloadedBytes, rawGetEtag);
+    }
+    // Some WebDAV servers omit ETag on GET (e.g., compressed/chunked responses) but return it on HEAD.
+    final headEtag = await fetchEtag(
+      baseUrl: baseUrl,
+      fileHrefOrName: fileHrefOrName,
+      username: username,
+      password: password,
+    );
+    return (downloadedBytes, headEtag);
   }
 
   /// Uploads a `.portfolio` file via HTTP PUT (with redirects strictly disabled).
@@ -334,6 +347,43 @@ class WebDavSyncService {
       fileHrefOrName: fileName,
       username: username,
       password: password,
+    );
+  }
+
+  /// Probes whether [fileHrefOrName] exists on the WebDAV server and returns its
+  /// current ETag (if any) via HTTP HEAD (redirects disabled).
+  ///
+  /// Returns `(exists: false, etag: null, statusCode: 404/410)` when absent, and
+  /// throws on redirects, server errors (5xx/401/403), or network/timeout failures.
+  Future<({bool exists, String? etag, int statusCode})> probeRemoteFile({
+    required String baseUrl,
+    required String fileHrefOrName,
+    required String username,
+    required String password,
+  }) async {
+    _validateHttpsUrl(baseUrl);
+    final targetUri = _resolveFileUri(baseUrl, fileHrefOrName);
+    final req = http.Request('HEAD', targetUri)
+      ..followRedirects = false
+      ..headers.addAll(_authHeaders(username, password));
+    final streamed = await _http.send(req).timeout(const Duration(seconds: 10));
+    await _drainSafely(streamed.stream);
+    if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      throw const FormatException(
+        'Sécurité WebDAV : redirection HTTP bloquée lors de la vérification HEAD.',
+      );
+    }
+    if (streamed.statusCode == 404 || streamed.statusCode == 410) {
+      return (exists: false, etag: null, statusCode: streamed.statusCode);
+    }
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw Exception('Erreur vérification WebDAV HEAD (${streamed.statusCode})');
+    }
+    final etag = streamed.headers['etag']?.trim();
+    return (
+      exists: true,
+      etag: (etag != null && etag.isNotEmpty) ? etag : null,
+      statusCode: streamed.statusCode,
     );
   }
 

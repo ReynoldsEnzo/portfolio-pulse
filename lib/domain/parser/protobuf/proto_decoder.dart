@@ -57,7 +57,7 @@ class _ProtoDecoder {
           preserved.add(r.captureUnknownField(fieldStart, wire));
       }
     }
-    prices.sort((a, b) => a.date.compareTo(b.date));
+    final dedupedPrices = Security.sortAndDeduplicatePrices(prices);
     return Security(
       uuid: uuid,
       onlineId: onlineId,
@@ -71,7 +71,7 @@ class _ProtoDecoder {
       feedUrl: feedUrl,
       latestFeed: lFeed,
       latestFeedUrl: lFeedUrl,
-      prices: prices,
+      prices: dedupedPrices,
       latest: latest,
       isRetired: isRetired,
       updatedAt: updatedAt,
@@ -108,6 +108,7 @@ class _ProtoDecoder {
       date: _ProtoWireHelpers._fromEpochDay(epochDay),
       details: details,
       source: source,
+      xmlTagName: type == 'DIVIDEND_PAYMENT' ? 'dividendEvent' : 'event',
       preservedProtobufFields: preserved,
     );
   }

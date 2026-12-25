@@ -299,13 +299,19 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
       builder: (_) => const _CreateTaxonomyDialog(),
     );
     if (name == null || name.isEmpty || !context.mounted) return;
-    await ref.read(portfolioCrudProvider).saveTaxonomy(
-          Taxonomy(
-            name: name,
-            dimensions: [name],
-            root: Classification(name: name, weight: 10000),
-          ),
-        );
+    try {
+      await ref.read(portfolioCrudProvider).saveTaxonomy(
+            Taxonomy(
+              name: name,
+              dimensions: [name],
+              root: Classification(name: name, weight: 10000),
+            ),
+          );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   Future<void> _showAddCategoryDialog(BuildContext context, WidgetRef ref, Taxonomy tax) async {
@@ -314,14 +320,18 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
       builder: (_) => const _AddCategoryDialog(),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    tax.root.children.add(
-      Classification(
-        name: result.name,
-        weight: (result.targetPct * 100).round().clamp(0, 10000),
-        rank: tax.root.children.length,
-      ),
+    final child = Classification(
+      name: result.name,
+      weight: (result.targetPct * 100).round().clamp(0, 10000),
+      rank: tax.root.children.length,
     );
-    await ref.read(portfolioCrudProvider).saveTaxonomy(tax);
+    try {
+      await ref.read(portfolioCrudProvider).addClassification(tax.root, child);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   Future<void> _showEditCategorySheet(
@@ -520,10 +530,17 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
                             setState(() => _targetError = l10n.txInvalidAmountError);
                             return;
                           }
-                          await ref
-                              .read(portfolioCrudProvider)
-                              .updateClassificationTargetWeight(cls, (pct * 100).round());
-                          if (context.mounted) Navigator.pop(context);
+                          try {
+                            await ref
+                                .read(portfolioCrudProvider)
+                                .updateClassificationTargetWeight(cls, (pct * 100).round());
+                            if (context.mounted) Navigator.pop(context);
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context)
+                                  .showSnackBar(SnackBar(content: Text('$e')));
+                            }
+                          }
                         },
                         child: Text(l10n.taxoApplyPercentButton),
                       ),
@@ -543,11 +560,17 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
                   value: assigned,
                   title: Text(s.name),
                   onChanged: (_) async {
-                    await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
-                          cls,
-                          InvestmentVehicleType.security,
-                          s.uuid,
-                        );
+                    try {
+                      await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
+                            cls,
+                            InvestmentVehicleType.security,
+                            s.uuid,
+                          );
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                      }
+                    }
                     if (mounted) setState(() {});
                   },
                 );
@@ -568,11 +591,17 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
                   value: assigned,
                   title: Text(a.name),
                   onChanged: (_) async {
-                    await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
-                          cls,
-                          InvestmentVehicleType.account,
-                          a.uuid,
-                        );
+                    try {
+                      await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
+                            cls,
+                            InvestmentVehicleType.account,
+                            a.uuid,
+                          );
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                      }
+                    }
                     if (mounted) setState(() {});
                   },
                 );

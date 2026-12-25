@@ -277,6 +277,40 @@ class PortfolioPulseBackgroundWorkerTest {
     }
 
     @Test
+    fun coinGeckoMinorUnitCurrencies_requestMajorAndScaleToMinorUnits() {
+        assertEquals("gbp", PortfolioPulseBackgroundWorker.resolveCoinGeckoRequestCurrency("GBp"))
+        assertEquals("gbp", PortfolioPulseBackgroundWorker.resolveCoinGeckoRequestCurrency("GBX"))
+        assertEquals("usd", PortfolioPulseBackgroundWorker.resolveCoinGeckoRequestCurrency("USc"))
+        assertEquals("eur", PortfolioPulseBackgroundWorker.resolveCoinGeckoRequestCurrency("EUc"))
+        assertEquals("zar", PortfolioPulseBackgroundWorker.resolveCoinGeckoRequestCurrency("ZAc"))
+        assertEquals("gbp", PortfolioPulseBackgroundWorker.resolveCoinGeckoRequestCurrency("GBP"))
+
+        // CoinGecko returns £50,000 GBP -> must scale to 5,000,000 GBp pence before comparing target!
+        val scaledGbpPence = PortfolioPulseBackgroundWorker.scaleCoinGeckoPrice(50_000.0, "GBp")!!
+        assertEquals(5_000_000.0, scaledGbpPence, 1e-6)
+        assertTrue(
+            PortfolioPulseBackgroundWorker.shouldTriggerAlert(
+                price = scaledGbpPence,
+                targetPrice = 4_900_000.0,
+                triggerAbove = true
+            )
+        )
+        assertFalse(
+            PortfolioPulseBackgroundWorker.shouldTriggerAlert(
+                price = scaledGbpPence,
+                targetPrice = 5_100_000.0,
+                triggerAbove = true
+            )
+        )
+
+        assertEquals(6_000_000.0, PortfolioPulseBackgroundWorker.scaleCoinGeckoPrice(60_000.0, "USc")!!, 1e-6)
+        assertEquals(5_500_000.0, PortfolioPulseBackgroundWorker.scaleCoinGeckoPrice(55_000.0, "EUc")!!, 1e-6)
+        assertEquals(50_000.0, PortfolioPulseBackgroundWorker.scaleCoinGeckoPrice(50_000.0, "GBP")!!, 1e-6)
+        assertNull(PortfolioPulseBackgroundWorker.scaleCoinGeckoPrice(null, "GBp"))
+        assertNull(PortfolioPulseBackgroundWorker.scaleCoinGeckoPrice(Double.NaN, "GBp"))
+    }
+
+    @Test
     fun shouldTriggerAlert_checksThresholdsAndBounds() {
         assertTrue(PortfolioPulseBackgroundWorker.shouldTriggerAlert(100.0, 100.0, triggerAbove = true))
         assertTrue(PortfolioPulseBackgroundWorker.shouldTriggerAlert(105.0, 100.0, triggerAbove = true))

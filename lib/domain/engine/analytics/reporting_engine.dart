@@ -56,7 +56,21 @@ class _ReportingEngine {
           hi = mid - 1;
         }
       }
-      return best >= 0 ? tl[best].$2 : 0.0;
+      if (best < 0) return 0.0;
+      if (tl[best].$2 > 1e-8) return tl[best].$2;
+      // Position sold between ex-date and pay-date -> look back to the most recent
+      // positive holding that ended within 90 days of pay-date so we scale by ex-date
+      // shares rather than projecting an unscaled payout onto a small rebought lot.
+      final targetDay = PortfolioAnalyticsEngine._dayOnly(date);
+      for (int i = best - 1; i >= 0; i--) {
+        final endedKey = tl[i + 1].$1;
+        final endedDay = DateTime(endedKey ~/ 10000, (endedKey ~/ 100) % 100, endedKey % 100);
+        if (PortfolioAnalyticsEngine._calendarDaysBetween(endedDay, targetDay) > 90) {
+          break;
+        }
+        if (tl[i].$2 > 1e-8) return tl[i].$2;
+      }
+      return 0.0;
     }
 
     double totalAll = 0.0;
@@ -94,7 +108,7 @@ class _ReportingEngine {
               final pastShares = tx.shares > 1e-8 ? tx.shares : sharesOnDate(tx.securityUuid!, txDay);
               final scaledAmt = (pastShares > 1e-8 && (curShares / pastShares).isFinite)
                   ? baseAmt * (curShares / pastShares)
-                  : baseAmt;
+                  : 0.0;
               ttmHeldSecDividends += scaledAmt;
             }
           }
@@ -279,6 +293,185 @@ class _ReportingEngine {
 
     result.sort((a, b) => b.date.compareTo(a.date));
     return result;
+  }
+
+  /// Builds a scope-filtered unified transaction feed directly from the canonical
+  /// unfiltered [client] so every returned [UnifiedTransaction] references live
+  /// [Portfolio], [Account], [PortfolioTransaction], and [AccountTransaction]
+  /// objects (never detached clones, rewritten trade/transfer types, or synthetic
+  /// `__envelope_div_*` accounts with fractionally scaled dividends).
+  static List<UnifiedTransaction> buildScopedUnifiedTransactions(
+    PortfolioClient client, {
+    String? portfolioUuid,
+    String? accountUuid,
+  }) {
+    final all = buildUnifiedTransactions(client);
+    if (portfolioUuid == null && accountUuid == null) return all;
+
+    if (accountUuid != null) {
+      if (client.findAccountByUuid(accountUuid) == null) return all;
+      return all.where((tx) => tx.account?.uuid == accountUuid).toList();
+    }
+
+    final port = client.findPortfolioByUuid(portfolioUuid);
+    if (port == null) return all;
+
+    // Include exclusive reference account (refCount == 1) transactions directly.
+    String? exclusiveRefAccUuid;
+    if (port.referenceAccountUuid != null) {
+      final refCount = client.portfolios
+          .where((p) => p.referenceAccountUuid == port.referenceAccountUuid)
+          .length;
+      if (refCount == 1) {
+        exclusiveRefAccUuid = port.referenceAccountUuid;
+      }
+    }
+    final includedAccUuids = <String>{?exclusiveRefAccUuid};
+
+    // Reuse the exact envelope ownership & holding-date attribution engine so
+    // shared-account dividends/taxes/fees never leak into unrelated portfolios.
+    final attributedExcluded = _EnvelopeFilterEngine._computeExcludedSecurityIncomeEntries(
+      client,
+      port,
+      includedAccUuids,
+    );
+    final attributedExcludedKeys = <(String accUuid, String txUuid)>{
+      for (final item in attributedExcluded) (item.account.uuid, item.tx.uuid),
+    };
+
+    return all.where((tx) {
+      if (tx.portfolio?.uuid == port.uuid) return true;
+      final accUuid = tx.account?.uuid;
+      if (exclusiveRefAccUuid != null && accUuid == exclusiveRefAccUuid) return true;
+
+      final aTx = tx.accountTx;
+      if (tx.portfolioTx == null &&
+          aTx != null &&
+          accUuid != null &&
+          attributedExcludedKeys.contains((accUuid, aTx.uuid))) {
+        return true;
+      }
+      return false;
+    }).toList();
+  }
+
+  /// Resolves [tx] (which may originate from a detached scoped/filtered view or a
+  /// synthetic `__envelope_div_*` account) back to its canonical live [UnifiedTransaction]
+  /// in [client], or `null` if the transaction does not exist in [client].
+  static UnifiedTransaction? resolveCanonicalTransaction(
+    PortfolioClient client,
+    UnifiedTransaction tx,
+  ) {
+    final targetPortfolioTxUuid = tx.portfolioTx?.uuid;
+    final targetAccountTxUuid = tx.accountTx?.uuid;
+    final targetId = tx.id;
+
+    // 1. Direct match against canonical portfolio transactions.
+    if (targetPortfolioTxUuid != null || targetId.isNotEmpty) {
+      for (final port in client.portfolios) {
+        for (final pTx in port.transactions) {
+          if (pTx.uuid == targetPortfolioTxUuid || pTx.uuid == targetId) {
+            return _buildCanonicalPortfolioUnified(client, port, pTx);
+          }
+        }
+      }
+    }
+
+    // 2. Match against canonical account transactions (including unwrapping cash legs of buySell).
+    final accLookupUuid = targetAccountTxUuid ?? targetId;
+    if (accLookupUuid.isNotEmpty) {
+      for (final acc in client.accounts) {
+        for (final aTx in acc.transactions) {
+          if (aTx.uuid != accLookupUuid) continue;
+          if (aTx.crossEntry?.type == CrossEntryType.buySell &&
+              aTx.crossEntry?.portfolioUuid != null &&
+              aTx.crossEntry?.portfolioTransactionUuid != null) {
+            final linkedPort = client.findPortfolioByUuid(aTx.crossEntry!.portfolioUuid);
+            final linkedPTx = linkedPort?.transactions
+                .where((t) => t.uuid == aTx.crossEntry!.portfolioTransactionUuid)
+                .firstOrNull;
+            if (linkedPort != null && linkedPTx != null) {
+              return _buildCanonicalPortfolioUnified(client, linkedPort, linkedPTx);
+            }
+          }
+          final sec = client.findSecurityByUuid(aTx.securityUuid);
+          final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
+            client,
+            aTx.amount,
+            aTx.currencyCode,
+            aTx.date,
+            aTx.units,
+          );
+          return UnifiedTransaction(
+            id: aTx.uuid,
+            date: aTx.date,
+            title: sec != null ? sec.name : acc.name,
+            typeLabelKey: aTx.type.xmlName,
+            amountNative: aTx.amount,
+            currencyCode: aTx.currencyCode,
+            amountBase: baseAmt,
+            shares: aTx.shares,
+            fees: aTx.fees,
+            taxes: aTx.taxes,
+            note: aTx.note,
+            security: sec,
+            account: acc,
+            accountTx: aTx,
+            isPositiveCashflow: aTx.type.isCredit,
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
+  static UnifiedTransaction _buildCanonicalPortfolioUnified(
+    PortfolioClient client,
+    Portfolio port,
+    PortfolioTransaction tx,
+  ) {
+    Account? linkedAcc;
+    AccountTransaction? linkedAccTx;
+    if (tx.crossEntry?.type == CrossEntryType.buySell &&
+        tx.crossEntry?.accountTransactionUuid != null) {
+      linkedAcc = client.findAccountByUuid(tx.crossEntry!.accountUuid);
+      if (linkedAcc != null) {
+        for (final atx in linkedAcc.transactions) {
+          if (atx.uuid == tx.crossEntry!.accountTransactionUuid) {
+            linkedAccTx = atx;
+            break;
+          }
+        }
+      }
+    }
+    final sec = client.findSecurityByUuid(tx.securityUuid);
+    final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
+      client,
+      tx.amount,
+      tx.currencyCode,
+      tx.date,
+      tx.units,
+    );
+    return UnifiedTransaction(
+      id: tx.uuid,
+      date: tx.date,
+      title: sec?.name ?? 'Titre inconnu',
+      typeLabelKey: tx.type.xmlName,
+      amountNative: tx.amount,
+      currencyCode: tx.currencyCode,
+      amountBase: baseAmt,
+      shares: tx.shares,
+      fees: tx.fees,
+      taxes: tx.taxes,
+      note: tx.note,
+      security: sec,
+      account: linkedAcc,
+      portfolio: port,
+      portfolioTx: tx,
+      accountTx: linkedAccTx,
+      isPositiveCashflow: !tx.type.isPurchaseOrInbound,
+    );
   }
 
 }

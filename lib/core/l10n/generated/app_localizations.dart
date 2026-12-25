@@ -2377,6 +2377,18 @@ abstract class AppLocalizations {
   /// **'Hors horizon'**
   String get fireBeyondHorizon;
 
+  /// No description provided for @fireInflationLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Inflation annuelle'**
+  String get fireInflationLabel;
+
+  /// No description provided for @fireWithdrawalTaxLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Fiscalité des retraits'**
+  String get fireWithdrawalTaxLabel;
+
   /// No description provided for @riskSharpeRatio.
   ///
   /// In fr, this message translates to:
@@ -2815,11 +2827,23 @@ abstract class AppLocalizations {
   /// **'Fichier repassé en ZIP XML standard.'**
   String get setConvertedToZipSnack;
 
+  /// No description provided for @setConvertedToProtobufSnack.
+  ///
+  /// In fr, this message translates to:
+  /// **'Fichier repassé en Protobuf (PPPBV1) standard.'**
+  String get setConvertedToProtobufSnack;
+
   /// No description provided for @setDecryptToZipButton.
   ///
   /// In fr, this message translates to:
   /// **'Déchiffrer (ZIP standard)'**
   String get setDecryptToZipButton;
+
+  /// No description provided for @setDecryptToProtobufButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'Déchiffrer (Protobuf standard)'**
+  String get setDecryptToProtobufButton;
 
   /// No description provided for @setDriveConnectedAs.
   ///

@@ -89,11 +89,29 @@ class _ProtoEncoder {
     return w.toBytes();
   }
 
+  static bool _bytesEqual(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _sameUnit(TransactionUnit a, TransactionUnit b) {
+    return a.type == b.type &&
+        a.currencyCode == b.currencyCode &&
+        a.amountRaw == b.amountRaw &&
+        a.forexCurrencyCode == b.forexCurrencyCode &&
+        a.forexAmountRaw == b.forexAmountRaw &&
+        a.exchangeRate == b.exchangeRate;
+  }
+
   static Uint8List _encodePortfolioTransaction(
     Portfolio port,
     PortfolioTransaction tx,
-    AccountTransaction? pairedAccTx,
-  ) {
+    AccountTransaction? pairedAccTx, {
+    PortfolioTransaction? pairedTransferIn,
+  }) {
     final w = _ProtoWriter();
     w.writeStringField(1, tx.uuid);
     final protoType = switch (tx.type) {
@@ -104,31 +122,76 @@ class _ProtoEncoder {
       PortfolioTransactionType.transferIn || PortfolioTransactionType.transferOut => 4,
     };
     w.writeVarintField(2, protoType);
-    if (tx.crossEntry?.accountUuid != null) w.writeStringField(3, tx.crossEntry!.accountUuid!);
-    w.writeStringField(4, port.uuid);
-    if (tx.crossEntry?.type == CrossEntryType.portfolioTransfer) {
-      if (tx.crossEntry!.portfolioToUuid != null) {
-        w.writeStringField(6, tx.crossEntry!.portfolioToUuid!);
+    if (tx.type == PortfolioTransactionType.transferIn) {
+      // Unpaired/orphaned transferIn: omit source `portfolio` (field 4) and encode
+      // destination in `otherPortfolio` (field 6) + `otherUuid` (field 7) so decoding
+      // restores it as `transferIn` instead of inverting it to `transferOut`.
+      w.writeStringField(6, port.uuid);
+      w.writeStringField(7, tx.uuid);
+    } else {
+      if (tx.crossEntry?.accountUuid != null) w.writeStringField(3, tx.crossEntry!.accountUuid!);
+      w.writeStringField(4, port.uuid);
+      if (tx.type == PortfolioTransactionType.transferOut &&
+          pairedTransferIn != null &&
+          tx.crossEntry?.type == CrossEntryType.portfolioTransfer) {
+        if (tx.crossEntry!.portfolioToUuid != null) {
+          w.writeStringField(6, tx.crossEntry!.portfolioToUuid!);
+        }
+        if (tx.crossEntry!.portfolioToTxUuid != null) {
+          w.writeStringField(7, tx.crossEntry!.portfolioToTxUuid!);
+        }
+        if (pairedTransferIn.updatedAt != null) {
+          w.writeBytesField(8, _ProtoWireHelpers._encodeUtcInstant(pairedTransferIn.updatedAt!));
+        }
+      } else if (pairedAccTx != null) {
+        w.writeStringField(7, pairedAccTx.uuid);
+        if (pairedAccTx.updatedAt != null) {
+          w.writeBytesField(8, _ProtoWireHelpers._encodeUtcInstant(pairedAccTx.updatedAt!));
+        }
       }
-      if (tx.crossEntry!.portfolioToTxUuid != null) {
-        w.writeStringField(7, tx.crossEntry!.portfolioToTxUuid!);
-      }
-    } else if (pairedAccTx != null) {
-      w.writeStringField(7, pairedAccTx.uuid);
     }
     w.writeBytesField(9, _ProtoWireHelpers._encodeLocalDateTime(tx.date));
     w.writeStringField(10, tx.currencyCode);
     w.writeVarintField(11, tx.amountRaw);
     w.writeVarintField(12, tx.sharesRaw);
-    if (tx.note != null && tx.note!.isNotEmpty) w.writeStringField(13, tx.note!);
+    final effectiveNote = (tx.note != null && tx.note!.isNotEmpty)
+        ? tx.note!
+        : (pairedAccTx?.note != null && pairedAccTx!.note!.isNotEmpty)
+            ? pairedAccTx.note!
+            : (pairedTransferIn?.note != null && pairedTransferIn!.note!.isNotEmpty)
+                ? pairedTransferIn.note!
+                : null;
+    if (effectiveNote != null) w.writeStringField(13, effectiveNote);
     w.writeStringField(14, tx.securityUuid);
     for (final u in tx.units) {
       w.writeBytesField(15, _encodeUnit(u));
     }
+    if (pairedAccTx != null && pairedAccTx.units.isNotEmpty) {
+      for (final u in pairedAccTx.units) {
+        if (!tx.units.any((existing) => _sameUnit(existing, u))) {
+          w.writeBytesField(15, _encodeUnit(u));
+        }
+      }
+    }
     if (tx.updatedAt != null) w.writeBytesField(16, _ProtoWireHelpers._encodeUtcInstant(tx.updatedAt!));
-    if (tx.source != null && tx.source!.isNotEmpty) w.writeStringField(17, tx.source!);
+    final effectiveSource = (tx.source != null && tx.source!.isNotEmpty)
+        ? tx.source!
+        : (pairedAccTx?.source != null && pairedAccTx!.source!.isNotEmpty)
+            ? pairedAccTx.source!
+            : (pairedTransferIn?.source != null && pairedTransferIn!.source!.isNotEmpty)
+                ? pairedTransferIn.source!
+                : null;
+    if (effectiveSource != null) w.writeStringField(17, effectiveSource);
     for (final raw in tx.preservedProtobufFields) {
       w.writeRawBytes(raw);
+    }
+    final extraPreserved = pairedAccTx?.preservedProtobufFields ??
+        pairedTransferIn?.preservedProtobufFields ??
+        const <Uint8List>[];
+    for (final raw in extraPreserved) {
+      if (!tx.preservedProtobufFields.any((existing) => _bytesEqual(existing, raw))) {
+        w.writeRawBytes(raw);
+      }
     }
     return w.toBytes();
   }
@@ -155,16 +218,38 @@ class _ProtoEncoder {
       AccountTransactionType.sell => 1,
     };
     w.writeVarintField(2, protoType);
-    w.writeStringField(3, acc.uuid);
-    if (tx.crossEntry?.accountToUuid != null) w.writeStringField(5, tx.crossEntry!.accountToUuid!);
-    if (tx.crossEntry?.accountToTxUuid != null) {
-      w.writeStringField(7, tx.crossEntry!.accountToTxUuid!);
+    if (tx.type == AccountTransactionType.transferIn) {
+      // Unpaired/orphaned transferIn: omit source `account` (field 3) and encode
+      // destination in `otherAccount` (field 5) + `otherUuid` (field 7) so decoding
+      // restores it as `transferIn` instead of inverting it to `transferOut`.
+      w.writeStringField(5, acc.uuid);
+      w.writeStringField(7, tx.uuid);
+    } else {
+      w.writeStringField(3, acc.uuid);
+      if (tx.type == AccountTransactionType.transferOut &&
+          pairedTransferIn != null &&
+          tx.crossEntry?.type == CrossEntryType.accountTransfer) {
+        if (tx.crossEntry!.accountToUuid != null) {
+          w.writeStringField(5, tx.crossEntry!.accountToUuid!);
+        }
+        if (tx.crossEntry!.accountToTxUuid != null) {
+          w.writeStringField(7, tx.crossEntry!.accountToTxUuid!);
+        }
+        if (pairedTransferIn.updatedAt != null) {
+          w.writeBytesField(8, _ProtoWireHelpers._encodeUtcInstant(pairedTransferIn.updatedAt!));
+        }
+      }
     }
     w.writeBytesField(9, _ProtoWireHelpers._encodeLocalDateTime(tx.date));
     w.writeStringField(10, tx.currencyCode);
     w.writeVarintField(11, tx.amountRaw);
     if (tx.sharesRaw != 0) w.writeVarintField(12, tx.sharesRaw);
-    if (tx.note != null && tx.note!.isNotEmpty) w.writeStringField(13, tx.note!);
+    final effectiveNote = (tx.note != null && tx.note!.isNotEmpty)
+        ? tx.note!
+        : (pairedTransferIn?.note != null && pairedTransferIn!.note!.isNotEmpty)
+            ? pairedTransferIn.note!
+            : null;
+    if (effectiveNote != null) w.writeStringField(13, effectiveNote);
     if (tx.securityUuid != null) w.writeStringField(14, tx.securityUuid!);
 
     // Preserve multi-currency cash transfer destination amount as a GROSS_VALUE forex unit
@@ -210,9 +295,21 @@ class _ProtoEncoder {
       w.writeBytesField(15, _encodeUnit(forexUnit));
     }
     if (tx.updatedAt != null) w.writeBytesField(16, _ProtoWireHelpers._encodeUtcInstant(tx.updatedAt!));
-    if (tx.source != null && tx.source!.isNotEmpty) w.writeStringField(17, tx.source!);
+    final effectiveSource = (tx.source != null && tx.source!.isNotEmpty)
+        ? tx.source!
+        : (pairedTransferIn?.source != null && pairedTransferIn!.source!.isNotEmpty)
+            ? pairedTransferIn.source!
+            : null;
+    if (effectiveSource != null) w.writeStringField(17, effectiveSource);
     for (final raw in tx.preservedProtobufFields) {
       w.writeRawBytes(raw);
+    }
+    if (pairedTransferIn != null) {
+      for (final raw in pairedTransferIn.preservedProtobufFields) {
+        if (!tx.preservedProtobufFields.any((existing) => _bytesEqual(existing, raw))) {
+          w.writeRawBytes(raw);
+        }
+      }
     }
     return w.toBytes();
   }
@@ -227,9 +324,11 @@ class _ProtoEncoder {
     w.writeVarintField(1, t);
     w.writeVarintField(2, u.amountRaw);
     w.writeStringField(3, u.currencyCode);
-    if (u.forexAmountRaw != null) w.writeVarintField(4, u.forexAmountRaw!);
+    if (u.forexAmountRaw != null) {
+      w.writeVarintField(4, u.forexAmountRaw!, omitIfZero: false);
+    }
     if (u.forexCurrencyCode != null) w.writeStringField(5, u.forexCurrencyCode!);
-    if (u.exchangeRate != null && u.exchangeRate! > 0) {
+    if (u.exchangeRate != null && u.exchangeRate!.isFinite && u.exchangeRate! > 0) {
       w.writeBytesField(6, _ProtoWireHelpers._encodeDecimalValue(u.exchangeRate!));
     }
     for (final raw in u.preservedProtobufFields) {

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import '../models/portfolio_models.dart';
 
@@ -60,13 +59,35 @@ class PortfolioProtobufCodec {
     }
     // 5: unified transactions (deduplicating buySell / portfolioTransfer / accountTransfer as in client.proto!)
     final emittedAccountTx = <String>{};
+    // Only skip a transferIn when its paired transferOut is actually present in `client`
+    // and will emit it — never silently drop orphaned or subset-exported transferIns.
+    final emittedPortfolioTransferInUuids = <String>{};
+    for (final port in client.portfolios) {
+      for (final tx in port.transactions) {
+        if (tx.type == PortfolioTransactionType.transferOut &&
+            tx.crossEntry?.type == CrossEntryType.portfolioTransfer &&
+            tx.crossEntry?.portfolioToUuid != null &&
+            tx.crossEntry?.portfolioToTxUuid != null) {
+          final targetPort = client.findPortfolioByUuid(tx.crossEntry!.portfolioToUuid);
+          if (targetPort != null &&
+              targetPort.transactions.any(
+                (t) =>
+                    t.uuid == tx.crossEntry!.portfolioToTxUuid &&
+                    t.type == PortfolioTransactionType.transferIn,
+              )) {
+            emittedPortfolioTransferInUuids.add(tx.crossEntry!.portfolioToTxUuid!);
+          }
+        }
+      }
+    }
     for (final port in client.portfolios) {
       for (final tx in port.transactions) {
         if (tx.type == PortfolioTransactionType.transferIn &&
-            tx.crossEntry?.type == CrossEntryType.portfolioTransfer) {
-          continue; // emitted together with transferOut
+            emittedPortfolioTransferInUuids.contains(tx.uuid)) {
+          continue; // emitted together with paired transferOut
         }
         AccountTransaction? paired;
+        PortfolioTransaction? pairedTransferIn;
         if (tx.crossEntry?.type == CrossEntryType.buySell &&
             tx.crossEntry?.accountTransactionUuid != null) {
           emittedAccountTx.add(tx.crossEntry!.accountTransactionUuid!);
@@ -74,27 +95,65 @@ class PortfolioProtobufCodec {
           paired = acc?.transactions
               .where((t) => t.uuid == tx.crossEntry!.accountTransactionUuid)
               .firstOrNull;
+        } else if (tx.type == PortfolioTransactionType.transferOut &&
+            tx.crossEntry?.type == CrossEntryType.portfolioTransfer &&
+            tx.crossEntry?.portfolioToUuid != null &&
+            tx.crossEntry?.portfolioToTxUuid != null &&
+            emittedPortfolioTransferInUuids.contains(tx.crossEntry!.portfolioToTxUuid!)) {
+          final targetPort = client.findPortfolioByUuid(tx.crossEntry!.portfolioToUuid);
+          pairedTransferIn = targetPort?.transactions
+              .where((t) => t.uuid == tx.crossEntry!.portfolioToTxUuid)
+              .firstOrNull;
         }
-        w.writeBytesField(5, _ProtoEncoder._encodePortfolioTransaction(port, tx, paired));
+        w.writeBytesField(
+          5,
+          _ProtoEncoder._encodePortfolioTransaction(
+            port,
+            tx,
+            paired,
+            pairedTransferIn: pairedTransferIn,
+          ),
+        );
+      }
+    }
+
+    final emittedAccountTransferInUuids = <String>{};
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (emittedAccountTx.contains(tx.uuid)) continue;
+        if (tx.type == AccountTransactionType.transferOut &&
+            tx.crossEntry?.type == CrossEntryType.accountTransfer &&
+            tx.crossEntry?.accountToUuid != null &&
+            tx.crossEntry?.accountToTxUuid != null) {
+          final toAcc = client.findAccountByUuid(tx.crossEntry!.accountToUuid);
+          if (toAcc != null &&
+              toAcc.transactions.any(
+                (t) =>
+                    t.uuid == tx.crossEntry!.accountToTxUuid &&
+                    t.type == AccountTransactionType.transferIn,
+              )) {
+            emittedAccountTransferInUuids.add(tx.crossEntry!.accountToTxUuid!);
+          }
+        }
       }
     }
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
         if (emittedAccountTx.contains(tx.uuid)) continue;
         if (tx.type == AccountTransactionType.transferIn &&
-            tx.crossEntry?.type == CrossEntryType.accountTransfer) {
-          continue; // emitted with transferOut
+            emittedAccountTransferInUuids.contains(tx.uuid)) {
+          continue; // emitted with paired transferOut
         }
         AccountTransaction? pairedTransferIn;
         if (tx.type == AccountTransactionType.transferOut &&
             tx.crossEntry?.type == CrossEntryType.accountTransfer &&
-            tx.crossEntry?.accountToUuid != null) {
+            tx.crossEntry?.accountToUuid != null &&
+            tx.crossEntry?.accountToTxUuid != null &&
+            emittedAccountTransferInUuids.contains(tx.crossEntry!.accountToTxUuid!)) {
           final toAcc = client.findAccountByUuid(tx.crossEntry!.accountToUuid);
-          if (toAcc != null && tx.crossEntry!.accountToTxUuid != null) {
-            pairedTransferIn = toAcc.transactions
-                .where((t) => t.uuid == tx.crossEntry!.accountToTxUuid)
-                .firstOrNull;
-          }
+          pairedTransferIn = toAcc?.transactions
+              .where((t) => t.uuid == tx.crossEntry!.accountToTxUuid)
+              .firstOrNull;
         }
         w.writeBytesField(
           5,
@@ -136,6 +195,9 @@ class PortfolioProtobufCodec {
 
   /// Decodes `PPPBV1` + serialized `PClient` protobuf bytes into a [PortfolioClient].
   static PortfolioClient decode(Uint8List bytes) {
+    if (bytes.length > 100 * 1024 * 1024) {
+      throw const FormatException('Protobuf file exceeds 100 MB security limit.');
+    }
     if (!isProtobufPayload(bytes)) {
       throw const FormatException('Missing PPPBV1 header in binary portfolio file.');
     }

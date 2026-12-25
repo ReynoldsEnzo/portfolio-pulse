@@ -26,6 +26,7 @@ class SecurityPosition {
   final double dividendsBase;
   final double feesBase;
   final double taxesBase;
+  final double standaloneChargesBase;
   final double weightInPortfolio;
   final DateTime? firstTransactionDate;
 
@@ -43,6 +44,7 @@ class SecurityPosition {
     required this.dividendsBase,
     required this.feesBase,
     required this.taxesBase,
+    this.standaloneChargesBase = 0.0,
     required this.weightInPortfolio,
     this.firstTransactionDate,
   });
@@ -51,7 +53,8 @@ class SecurityPosition {
   double get unrealizedGainBase => marketValueBase - fifoCostBasisBase;
   double get unrealizedGainRatio =>
       fifoCostBasisBase.abs() > 1e-6 ? unrealizedGainBase / fifoCostBasisBase.abs() : 0.0;
-  double get totalGainBase => unrealizedGainBase + realizedGainBase + dividendsBase;
+  double get totalGainBase =>
+      unrealizedGainBase + realizedGainBase + dividendsBase - standaloneChargesBase;
 
   /// Uses total historical capital invested (never smaller than remaining FIFO cost)
   /// so partial sales do not artificially inflate the total gain percentage.

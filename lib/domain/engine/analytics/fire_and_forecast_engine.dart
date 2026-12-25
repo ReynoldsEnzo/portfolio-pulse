@@ -145,7 +145,11 @@ class _FireAndForecastEngine {
     return max(0.0, netFlows / months);
   }
 
-  /// Computes a 3-scenario (pessimistic / median / optimistic) compound interest & FIRE projection.
+  /// Computes a 3-scenario (pessimistic / median / optimistic) compound interest & FIRE projection
+  /// in real purchasing-power terms (deflating nominal returns by [annualInflationRate] via the
+  /// Fisher equation and grossing up [fireTargetCapital] / netting passive income for
+  /// [withdrawalTaxRate]). Clamps wealth at 0.0 when [monthlyContribution] is negative so
+  /// depleted balances never compound negative wealth.
   static FireProjectionReport computeFireProjection({
     required double currentWealth,
     required double monthlyContribution,
@@ -153,13 +157,26 @@ class _FireAndForecastEngine {
     required int horizonYears,
     required double targetMonthlyPassiveIncome,
     double safeWithdrawalRate = 0.04,
+    double annualInflationRate = 0.0,
+    double withdrawalTaxRate = 0.0,
   }) {
     final years = horizonYears.clamp(1, 50);
-    final rMed = expectedAnnualReturn.clamp(-0.10, 0.30);
-    final rPess = (rMed - 0.02).clamp(-0.12, 0.28);
-    final rOpt = (rMed + 0.02).clamp(-0.08, 0.35);
-    final fireTarget = safeWithdrawalRate > 1e-6
-        ? (targetMonthlyPassiveIncome * 12.0) / safeWithdrawalRate
+    final infl = annualInflationRate.clamp(0.0, 0.20);
+    final tax = withdrawalTaxRate.clamp(0.0, 0.70);
+    final swr = safeWithdrawalRate.clamp(0.0, 0.25);
+    final rMedNom = expectedAnnualReturn.clamp(-0.10, 0.30);
+    final rPessNom = (rMedNom - 0.02).clamp(-0.12, 0.28);
+    final rOptNom = (rMedNom + 0.02).clamp(-0.08, 0.35);
+
+    // Real (inflation-adjusted) annual returns so wealth curves and target capital
+    // are both expressed in today's purchasing power.
+    final rMed = (1.0 + rMedNom) / (1.0 + infl) - 1.0;
+    final rPess = (1.0 + rPessNom) / (1.0 + infl) - 1.0;
+    final rOpt = (1.0 + rOptNom) / (1.0 + infl) - 1.0;
+
+    final netSwr = swr * (1.0 - tax);
+    final fireTarget = (netSwr > 1e-6 && targetMonthlyPassiveIncome > 0)
+        ? (targetMonthlyPassiveIncome * 12.0) / netSwr
         : 0.0;
 
     final startYear = DateTime.now().year;
@@ -190,10 +207,10 @@ class _FireAndForecastEngine {
 
     for (int y = 1; y <= years; y++) {
       for (int m = 0; m < 12; m++) {
-        wPess = wPess * (1.0 + mRatePess) + monthlyContribution;
-        wMed = wMed * (1.0 + mRateMed) + monthlyContribution;
-        wOpt = wOpt * (1.0 + mRateOpt) + monthlyContribution;
-        invested += monthlyContribution;
+        wPess = max(0.0, wPess * (1.0 + mRatePess) + monthlyContribution);
+        wMed = max(0.0, wMed * (1.0 + mRateMed) + monthlyContribution);
+        wOpt = max(0.0, wOpt * (1.0 + mRateOpt) + monthlyContribution);
+        invested = max(0.0, invested + monthlyContribution);
       }
       final yr = startYear + y;
       if (fireTarget > 0) {
@@ -220,7 +237,7 @@ class _FireAndForecastEngine {
       fireYearPessimistic: fireYrPess,
       fireYearMedian: fireYrMed,
       fireYearOptimistic: fireYrOpt,
-      finalMedianMonthlyPassive: (wMed * safeWithdrawalRate) / 12.0,
+      finalMedianMonthlyPassive: (wMed * netSwr) / 12.0,
       points: points,
     );
   }
@@ -283,7 +300,21 @@ class _FireAndForecastEngine {
           hi = mid - 1;
         }
       }
-      return best >= 0 ? tl[best].$2 : 0.0;
+      if (best < 0) return 0.0;
+      if (tl[best].$2 > 1e-8) return tl[best].$2;
+      // Position sold between ex-date and pay-date -> look back to the most recent
+      // positive holding that ended within 90 days of pay-date so we scale by ex-date
+      // shares rather than projecting an unscaled payout onto a small rebought lot.
+      final targetDay = PortfolioAnalyticsEngine._dayOnly(date);
+      for (int i = best - 1; i >= 0; i--) {
+        final endedKey = tl[i + 1].$1;
+        final endedDay = DateTime(endedKey ~/ 10000, (endedKey ~/ 100) % 100, endedKey % 100);
+        if (PortfolioAnalyticsEngine._calendarDaysBetween(endedDay, targetDay) > 90) {
+          break;
+        }
+        if (tl[i].$2 > 1e-8) return tl[i].$2;
+      }
+      return 0.0;
     }
 
     // Aggregate projected amounts by calendar month (1..12) and share-scaled TTM by security
@@ -317,14 +348,18 @@ class _FireAndForecastEngine {
             final pastShares = tx.shares > 1e-8 ? tx.shares : sharesOnDate(tx.securityUuid!, d);
             if (pastShares > 1e-8) {
               final scale = curShares / pastShares;
-              if (scale.isFinite && scale > 0) {
-                projectedAmt = baseAmt * scale;
-              }
+              projectedAmt = (scale.isFinite && scale > 0) ? baseAmt * scale : 0.0;
+            } else {
+              // No verifiable share count at or shortly before pay-date: never project
+              // an unscaled payout onto a later/smaller holding (prevents 10x YoC blow-ups).
+              projectedAmt = 0.0;
             }
             // Accumulate share-scaled TTM payout so Yield on Cost reflects current held shares
             // (selling 99% of a position never divides unscaled TTM by the tiny remaining FIFO cost).
-            scaledTtmBySec[tx.securityUuid!] =
-                (scaledTtmBySec[tx.securityUuid!] ?? 0.0) + projectedAmt;
+            if (projectedAmt > 0) {
+              scaledTtmBySec[tx.securityUuid!] =
+                  (scaledTtmBySec[tx.securityUuid!] ?? 0.0) + projectedAmt;
+            }
           }
         } else if (tx.type == AccountTransactionType.interest) {
           // Emptied, overdrawn, or retired cash accounts must not keep projecting historical interest.
@@ -337,8 +372,15 @@ class _FireAndForecastEngine {
             }
           }
         } else if (tx.type == AccountTransactionType.interestCharge) {
-          if (acc.isRetired || currentAccBalance.abs() <= 1e-6) {
+          // Debt-free (zero or positive cash) or retired accounts must not project
+          // historical margin/overdraft interest charges.
+          if (acc.isRetired || currentAccBalance >= -1e-6) {
             projectedAmt = 0.0;
+          } else {
+            final pastAccBalance = acc.balanceOn(d);
+            if (pastAccBalance < -1e-6 && currentAccBalance > pastAccBalance) {
+              projectedAmt = -baseAmt * (currentAccBalance / pastAccBalance);
+            }
           }
         }
         projectedByMonthOfYear[d.month] = (projectedByMonthOfYear[d.month] ?? 0.0) + projectedAmt;

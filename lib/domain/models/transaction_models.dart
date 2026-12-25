@@ -49,14 +49,15 @@ class TransactionUnit {
   }
 
   static TransactionUnitType fromXmlType(String raw) {
-    switch (raw.toUpperCase()) {
+    switch (raw.trim().toUpperCase()) {
       case 'GROSS_VALUE':
         return TransactionUnitType.grossValue;
       case 'TAX':
         return TransactionUnitType.tax;
       case 'FEE':
-      default:
         return TransactionUnitType.fee;
+      default:
+        throw FormatException('Unsupported XML transaction unit type: "$raw"');
     }
   }
 }
@@ -130,10 +131,11 @@ extension AccountTransactionTypeExt on AccountTransactionType {
   }
 
   static AccountTransactionType fromXml(String raw) {
+    final upper = raw.trim().toUpperCase();
     for (final v in AccountTransactionType.values) {
-      if (v.xmlName == raw.toUpperCase()) return v;
+      if (v.xmlName == upper) return v;
     }
-    return AccountTransactionType.deposit;
+    throw FormatException('Unsupported XML account transaction type: "$raw"');
   }
 }
 
@@ -171,10 +173,11 @@ extension PortfolioTransactionTypeExt on PortfolioTransactionType {
   }
 
   static PortfolioTransactionType fromXml(String raw) {
+    final upper = raw.trim().toUpperCase();
     for (final v in PortfolioTransactionType.values) {
-      if (v.xmlName == raw.toUpperCase()) return v;
+      if (v.xmlName == upper) return v;
     }
-    return PortfolioTransactionType.buy;
+    throw FormatException('Unsupported XML portfolio transaction type: "$raw"');
   }
 }
 
@@ -294,10 +297,11 @@ class Account {
         preservedProtobufFields = preservedProtobufFields ?? [];
 
   double balanceOn(DateTime date) {
-    final endOfDay = DateTime(date.year, date.month, date.day, 23, 59, 59);
+    final targetKey = date.year * 10000 + date.month * 100 + date.day;
     int totalRaw = 0;
     for (final tx in transactions) {
-      if (!tx.date.isAfter(endOfDay)) {
+      final txKey = tx.date.year * 10000 + tx.date.month * 100 + tx.date.day;
+      if (txKey <= targetKey) {
         totalRaw += tx.type.isCredit ? tx.amountRaw : -tx.amountRaw;
       }
     }

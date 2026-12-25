@@ -21,6 +21,8 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
   double _initialCapital = 10000;
   double _monthlySavings = 400;
   double _expectedReturnPct = 7.0;
+  double _inflationPct = 2.5;
+  double _withdrawalTaxPct = 15.0;
   int _horizonYears = 20;
   double _targetMonthlyIncome = 2000;
 
@@ -54,6 +56,8 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
       expectedAnnualReturn: _expectedReturnPct / 100.0,
       horizonYears: _horizonYears,
       targetMonthlyPassiveIncome: _targetMonthlyIncome,
+      annualInflationRate: _inflationPct / 100.0,
+      withdrawalTaxRate: _withdrawalTaxPct / 100.0,
     );
 
     final finalPt = report.points.last;
@@ -223,6 +227,24 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   max: 15.0,
                   divisions: 28,
                   onChanged: (v) => setState(() => _expectedReturnPct = (v * 2).round() / 2.0),
+                ),
+                _SliderRow(
+                  label: l10n.fireInflationLabel,
+                  valueLabel: l10n.firePercentPerYear(_inflationPct.toStringAsFixed(1)),
+                  value: _inflationPct.clamp(0.0, 8.0),
+                  min: 0.0,
+                  max: 8.0,
+                  divisions: 16,
+                  onChanged: (v) => setState(() => _inflationPct = (v * 2).round() / 2.0),
+                ),
+                _SliderRow(
+                  label: l10n.fireWithdrawalTaxLabel,
+                  valueLabel: '${_withdrawalTaxPct.toStringAsFixed(0)} %',
+                  value: _withdrawalTaxPct.clamp(0.0, 45.0),
+                  min: 0.0,
+                  max: 45.0,
+                  divisions: 45,
+                  onChanged: (v) => setState(() => _withdrawalTaxPct = v.roundToDouble()),
                 ),
                 _SliderRow(
                   label: l10n.fireHorizonLabel,

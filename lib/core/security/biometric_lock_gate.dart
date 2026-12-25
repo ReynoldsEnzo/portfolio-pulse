@@ -50,7 +50,16 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     if (!mounted || _isCurrentlyHidden) return;
     final settings = ref.read(appSettingsProvider);
     if (!settings.shakeToToggleDiscreet) return;
-    ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
+    unawaited(_toggleDiscreetFromShake());
+  }
+
+  Future<void> _toggleDiscreetFromShake() async {
+    await ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
+    if (!mounted) return;
+    final client = ref.read(portfolioProvider).client;
+    if (client != null) {
+      await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(client);
+    }
   }
 
   @override

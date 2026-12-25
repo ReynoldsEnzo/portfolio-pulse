@@ -126,4 +126,46 @@ class NativeSecurityFixesTest {
         assertTrue(ColdStartFlagSecurePolicy.shouldEnable(true))
         assertFalse(ColdStartFlagSecurePolicy.shouldEnable(false))
     }
+
+    @Test
+    fun safTruncationPolicy_failsClosedOnRegularFilesAndOnlyAllowsConfirmedStreams() {
+        // Regular seekable file (statSize >= 0) where truncate fails -> MUST NOT skip truncate!
+        assertFalse(
+            SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
+                isConfirmedPipeOrSocket = false,
+                statSize = 4096L,
+                isEspipeErrno = false
+            )
+        )
+        assertFalse(
+            SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
+                isConfirmedPipeOrSocket = false,
+                statSize = 4096L,
+                isEspipeErrno = true
+            )
+        )
+        // Unknown statSize with non-ESPIPE error (e.g. EACCES / EIO) -> MUST NOT skip truncate!
+        assertFalse(
+            SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
+                isConfirmedPipeOrSocket = false,
+                statSize = -1L,
+                isEspipeErrno = false
+            )
+        )
+        // Confirmed pipe/socket OR statSize < 0 with ESPIPE -> safe sequential stream write.
+        assertTrue(
+            SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
+                isConfirmedPipeOrSocket = true,
+                statSize = -1L,
+                isEspipeErrno = false
+            )
+        )
+        assertTrue(
+            SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
+                isConfirmedPipeOrSocket = false,
+                statSize = -1L,
+                isEspipeErrno = true
+            )
+        )
+    }
 }

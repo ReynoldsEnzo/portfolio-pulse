@@ -1,11 +1,21 @@
 part of '../settings_and_sync_screen.dart';
 
 extension _SettingsSyncActions on _SettingsAndSyncScreenState {
-  Future<void> _uploadToWebDav({bool ignoreEtag = false}) async {
+  Future<void> _uploadToWebDav({bool ignoreEtag = false, String? password}) async {
     final l10n = context.l10n;
     final sync = ref.read(syncCoordinatorProvider);
-    final res = await sync.syncWithWebDav(forceOverwriteRemote: ignoreEtag);
+    final res = await sync.syncWithWebDav(
+      forceOverwriteRemote: ignoreEtag,
+      password: password,
+    );
     if (!mounted) return;
+
+    if (res.requiresPassword) {
+      final pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
+      if (pwd == null || pwd.isEmpty || !mounted) return;
+      await _uploadToWebDav(ignoreEtag: ignoreEtag, password: pwd);
+      return;
+    }
 
     if (res.status == SyncStatus.conflict && res.remoteId != null) {
       final choice = await showDialog<String>(
@@ -261,12 +271,20 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     }
   }
 
-  Future<void> _runSync({bool forceOverwriteRemote = false}) async {
-    final res = await ref
-        .read(syncCoordinatorProvider)
-        .syncWithGoogleDrive(forceOverwriteRemote: forceOverwriteRemote);
+  Future<void> _runSync({bool forceOverwriteRemote = false, String? password}) async {
+    final l10n = context.l10n;
+    final res = await ref.read(syncCoordinatorProvider).syncWithGoogleDrive(
+          forceOverwriteRemote: forceOverwriteRemote,
+          password: password,
+        );
 
     if (!mounted) return;
+    if (res.requiresPassword) {
+      final pwd = await _askPasswordDialog(title: l10n.dashEncryptedDriveFileTitle);
+      if (pwd == null || pwd.isEmpty || !mounted) return;
+      await _runSync(forceOverwriteRemote: forceOverwriteRemote, password: pwd);
+      return;
+    }
     if (res.status == SyncStatus.conflict) {
       await _showConflictDialog(res);
     } else {
@@ -429,7 +447,7 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     if (result == null || !mounted) return;
     final name = result.name.trim();
     if (name.isEmpty) return;
-    final currency = result.currency.trim().isEmpty ? 'EUR' : result.currency.trim().toUpperCase();
+    final currency = PortfolioClient.normalizeCurrencyCode(result.currency, fallback: 'EUR');
     await ref.read(portfolioFilesProvider).createBlankPortfolio(name, currency);
   }
 
