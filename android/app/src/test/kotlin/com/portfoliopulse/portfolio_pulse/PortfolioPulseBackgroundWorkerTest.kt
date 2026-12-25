@@ -1,10 +1,15 @@
 package com.portfoliopulse.portfolio_pulse
 
+import androidx.work.NetworkType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -36,8 +41,8 @@ class PortfolioPulseBackgroundWorkerTest {
     }
 
     @Test
-    fun computeDueDcaDateOnOrBeforeToday_handlesMonthlyQuarterlyAndDayClamping() {
-        // Monthly plan starting 2025-01-15: due on 2026-06-15, not on 2026-06-14
+    fun computeDueDcaDateOnOrBeforeToday_handlesMonthlyQuarterlyTrueMonthEndAndOfflineCatchup() {
+        // Monthly plan starting 2025-01-15: due on 2026-06-15, not on 2026-06-14 (30 days after May 15)
         assertEquals(
             "2026-06-15",
             PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
@@ -54,13 +59,39 @@ class PortfolioPulseBackgroundWorkerTest {
             )
         )
 
-        // Quarterly plan starting 2025-01-10: due in Apr/Jul/Oct, NOT in Feb/Mar
+        // Offline catch-up: device offline on 2026-06-15 wakes up on 2026-06-18 -> still catches 2026-06-15!
+        assertEquals(
+            "2026-06-15",
+            PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
+                startDateIso = "2025-01-15",
+                intervalMonths = 1,
+                today = utcDay(2026, 6, 18)
+            )
+        )
+        // Beyond 14-day lookback window -> returns null
+        assertNull(
+            PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
+                startDateIso = "2025-01-15",
+                intervalMonths = 1,
+                today = utcDay(2026, 6, 30)
+            )
+        )
+
+        // Quarterly plan starting 2025-01-10: due in Apr/Jul/Oct, catches up on Apr 12, NOT in Mar
         assertEquals(
             "2026-04-10",
             PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
                 startDateIso = "2025-01-10",
                 intervalMonths = 3,
                 today = utcDay(2026, 4, 10)
+            )
+        )
+        assertEquals(
+            "2026-04-10",
+            PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
+                startDateIso = "2025-01-10",
+                intervalMonths = 3,
+                today = utcDay(2026, 4, 12)
             )
         )
         assertNull(
@@ -71,13 +102,45 @@ class PortfolioPulseBackgroundWorkerTest {
             )
         )
 
-        // Day 31 clamps to 28 so February still triggers reliably
+        // Day 31 clamps to each month's TRUE last day (NOT coerced to 28th!):
+        // Feb non-leap -> 28, Feb leap -> 29, Mar -> 31 (NOT 28), Apr -> 30 (NOT 28)
         assertEquals(
             "2026-02-28",
             PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
                 startDateIso = "2025-01-31",
                 intervalMonths = 1,
                 today = utcDay(2026, 2, 28)
+            )
+        )
+        assertEquals(
+            "2028-02-29",
+            PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
+                startDateIso = "2025-01-31",
+                intervalMonths = 1,
+                today = utcDay(2028, 2, 29)
+            )
+        )
+        assertNull(
+            PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
+                startDateIso = "2025-01-31",
+                intervalMonths = 1,
+                today = utcDay(2026, 3, 28)
+            )
+        )
+        assertEquals(
+            "2026-03-31",
+            PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
+                startDateIso = "2025-01-31",
+                intervalMonths = 1,
+                today = utcDay(2026, 3, 31)
+            )
+        )
+        assertEquals(
+            "2026-04-30",
+            PortfolioPulseBackgroundWorker.computeDueDcaDateOnOrBeforeToday(
+                startDateIso = "2025-01-31",
+                intervalMonths = 1,
+                today = utcDay(2026, 4, 30)
             )
         )
 
@@ -96,6 +159,75 @@ class PortfolioPulseBackgroundWorkerTest {
                 today = utcDay(2026, 6, 15)
             )
         )
+    }
+
+    @Test
+    fun workConstraints_dcaRunsOfflineWithoutBatteryGateWhilePriceAlertsRequireNetwork() {
+        val dca = PortfolioPulseBackgroundWorker.buildDcaWorkConstraints()
+        assertEquals(NetworkType.NOT_REQUIRED, dca.requiredNetworkType)
+        assertFalse(dca.requiresBatteryNotLow())
+
+        val alerts = PortfolioPulseBackgroundWorker.buildPriceAlertWorkConstraints()
+        assertEquals(NetworkType.CONNECTED, alerts.requiredNetworkType)
+        assertTrue(alerts.requiresBatteryNotLow())
+    }
+
+    @Test
+    fun readBoundedText_enforcesHardByteCapToPreventOomDoS() {
+        val okPayload = "a".repeat(128).toByteArray(Charsets.UTF_8)
+        assertEquals(
+            128,
+            PortfolioPulseBackgroundWorker.readBoundedText(ByteArrayInputStream(okPayload), maxBytes = 128).length
+        )
+
+        val oversized = ByteArray(129) { 'x'.code.toByte() }
+        try {
+            PortfolioPulseBackgroundWorker.readBoundedText(ByteArrayInputStream(oversized), maxBytes = 128)
+            fail("Expected ResponseTooLargeException")
+        } catch (_: ResponseTooLargeException) {
+            // Expected
+        }
+    }
+
+    @Test
+    fun stableNotificationId_isDeterministicPositiveAndAvoidsIndexCollisions() {
+        val idA = PortfolioPulseBackgroundWorker.stableNotificationId("price_alert", "alert-1|100")
+        val idB = PortfolioPulseBackgroundWorker.stableNotificationId("price_alert", "alert-2|100")
+        val idA2 = PortfolioPulseBackgroundWorker.stableNotificationId("price_alert", "alert-1|101")
+        val idDca1 = PortfolioPulseBackgroundWorker.stableNotificationId("dca_reminder", "plan-pea|2026-06-15")
+        val idDca2 = PortfolioPulseBackgroundWorker.stableNotificationId("dca_reminder", "plan-pea|2026-07-15")
+
+        assertEquals(idA, PortfolioPulseBackgroundWorker.stableNotificationId("price_alert", "alert-1|100"))
+        assertTrue(idA >= 10_000)
+        assertTrue(idB >= 10_000)
+        assertTrue(idDca1 >= 10_000)
+        assertNotEquals(idA, idB)
+        assertNotEquals(idA, idA2)
+        assertNotEquals(idDca1, idDca2)
+        assertNotEquals(idA, idDca1)
+    }
+
+    @Test
+    fun pdfExtractionLimits_enforcesBytePageAndCharCaps() {
+        PdfExtractionLimits.validateInputSize(ByteArray(1024))
+        PdfExtractionLimits.validatePageCount(PdfExtractionLimits.MAX_PDF_PAGES)
+
+        try {
+            PdfExtractionLimits.validatePageCount(PdfExtractionLimits.MAX_PDF_PAGES + 1)
+            fail("Expected IOException on excessive page count")
+        } catch (_: IOException) {
+            // Expected
+        }
+
+        val writer = BoundedStringWriter(maxChars = 16)
+        writer.write("hello world")
+        assertEquals("hello world", writer.toString())
+        try {
+            writer.write("123456")
+            fail("Expected IOException on excessive extracted text")
+        } catch (_: IOException) {
+            // Expected
+        }
     }
 
     @Test

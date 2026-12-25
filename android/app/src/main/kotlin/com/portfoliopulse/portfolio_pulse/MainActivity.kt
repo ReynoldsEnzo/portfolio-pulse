@@ -2,11 +2,8 @@ package com.portfoliopulse.portfolio_pulse
 
 import android.Manifest
 import android.app.Activity
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,11 +13,11 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -35,13 +32,64 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.Writer
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
+
+/**
+ * Character-bounded [Writer] used during PDF text extraction so malicious or
+ * decompression-bomb PDFs cannot exhaust JVM heap.
+ */
+internal class BoundedStringWriter(private val maxChars: Int) : Writer() {
+    private val sb = StringBuilder()
+
+    override fun write(cbuf: CharArray, off: Int, len: Int) {
+        if (len <= 0) return
+        if (sb.length + len > maxChars) {
+            throw IOException("PDF text exceeds safety cap ($maxChars characters).")
+        }
+        sb.append(cbuf, off, len)
+    }
+
+    override fun flush() {}
+    override fun close() {}
+
+    override fun toString(): String = sb.toString()
+}
+
+internal object PdfExtractionLimits {
+    const val MAX_PDF_BYTES = 25 * 1024 * 1024 // 25 MB raw input cap
+    const val MAX_PDF_PAGES = 100              // 100-page safety cap
+    const val MAX_PDF_TEXT_CHARS = 1_000_000   // 1M char extracted text cap
+
+    fun validateInputSize(bytes: ByteArray) {
+        if (bytes.size > MAX_PDF_BYTES) {
+            throw IOException("PDF exceeds maximum size limit (${MAX_PDF_BYTES / (1024 * 1024)} MB).")
+        }
+    }
+
+    fun validatePageCount(pageCount: Int) {
+        if (pageCount > MAX_PDF_PAGES) {
+            throw IOException("PDF exceeds maximum page limit ($MAX_PDF_PAGES pages).")
+        }
+    }
+}
+
+internal object ColdStartFlagSecurePolicy {
+    const val FLUTTER_PREFS_NAME = "FlutterSharedPreferences"
+    const val KEY_SCREENSHOT_PROTECTION = "flutter.app_screenshot_protection"
+
+    /**
+     * Resolves whether `FLAG_SECURE` must be applied during cold start from
+     * persisted Flutter `SharedPreferences` (fail-closed default: `true`).
+     */
+    fun shouldEnable(persistedPreference: Boolean?): Boolean =
+        persistedPreference ?: true
+}
 
 class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     companion object {
         private const val CHANNEL = "com.portfoliopulse/native"
-        private const val NOTIF_CHANNEL_ID = "portfolio_pulse_alerts"
         private const val REQ_POST_NOTIFICATIONS = 2001
         private const val REQ_OPEN_SAF_DOCUMENT = 2002
         private const val SHAKE_THRESHOLD_G = 2.35
@@ -56,7 +104,27 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     private var lastShakeTimestamp = 0L
     private var pdfBoxInitialized = false
     private var pendingSafResult: MethodChannel.Result? = null
-    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private val safExecutor = Executors.newSingleThreadExecutor()
+    private val pdfExecutor = Executors.newSingleThreadExecutor()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val flutterPrefs = getSharedPreferences(
+            ColdStartFlagSecurePolicy.FLUTTER_PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val persisted = if (flutterPrefs.contains(ColdStartFlagSecurePolicy.KEY_SCREENSHOT_PROTECTION)) {
+            flutterPrefs.getBoolean(ColdStartFlagSecurePolicy.KEY_SCREENSHOT_PROTECTION, true)
+        } else {
+            null
+        }
+        if (ColdStartFlagSecurePolicy.shouldEnable(persisted)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -97,38 +165,57 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val perfNegative = call.argument<Boolean>("perfNegative")
                     val dailyNegative = call.argument<Boolean>("dailyNegative")
 
-                    val prefs = getSharedPreferences(PortfolioPulseWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
-                    val editor = prefs.edit()
-                        .putString("widget_name", name)
-                        .putString("widget_wealth", wealth)
-                        .putString("widget_perf", perf)
-                        .putString("widget_daily", daily)
-                        .putString("widget_updated", updated)
-                        .putString("widget_sparkline", sparkline)
-                        .putBoolean("widget_discreet", discreet)
-                    if (perfNegative != null) {
-                        editor.putBoolean("widget_perf_negative", perfNegative)
+                    try {
+                        PortfolioPulseWidgetProvider.saveWidgetState(
+                            context = applicationContext,
+                            name = name,
+                            wealth = wealth,
+                            perf = perf,
+                            daily = daily,
+                            updated = updated,
+                            sparkline = sparkline,
+                            discreet = discreet,
+                            perfNegative = perfNegative,
+                            dailyNegative = dailyNegative
+                        )
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("WIDGET_ERROR", e.message ?: "Widget update failed", null)
                     }
-                    if (dailyNegative != null) {
-                        editor.putBoolean("widget_daily_negative", dailyNegative)
+                }
+                "clearHomeWidget" -> {
+                    try {
+                        PortfolioPulseWidgetProvider.clearWidgetState(applicationContext)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("WIDGET_ERROR", e.message ?: "Widget clear failed", null)
                     }
-                    editor.apply()
-
-                    val intent = Intent(this, PortfolioPulseWidgetProvider::class.java).apply {
-                        action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                        val ids = AppWidgetManager.getInstance(application)
-                            .getAppWidgetIds(ComponentName(application, PortfolioPulseWidgetProvider::class.java))
-                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
-                    }
-                    sendBroadcast(intent)
-                    result.success(true)
                 }
                 "showLocalNotification" -> {
                     val title = call.argument<String>("title") ?: "Portfolio Pulse"
                     val body = call.argument<String>("body") ?: ""
                     val id = call.argument<Int>("id") ?: 1001
-                    showNotification(id, title, body)
-                    result.success(true)
+                    val lang = call.argument<String>("lang") ?: ""
+                    val posted = showNotification(id, title, body, lang)
+                    result.success(posted)
+                }
+                "hasNotificationPermission" -> {
+                    result.success(hasNotificationPermission())
+                }
+                "requestNotificationPermission" -> {
+                    if (hasNotificationPermission()) {
+                        result.success(true)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pendingNotificationPermissionResult?.success(false)
+                        pendingNotificationPermissionResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            REQ_POST_NOTIFICATIONS
+                        )
+                    } else {
+                        result.success(true)
+                    }
                 }
                 "getDeviceAbi" -> {
                     val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
@@ -151,15 +238,29 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val pdfBytes = call.argument<ByteArray>("bytes")
                     if (pdfBytes == null || pdfBytes.isEmpty()) {
                         result.error("INVALID_ARG", "Missing PDF bytes", null)
+                    } else if (pdfBytes.size > PdfExtractionLimits.MAX_PDF_BYTES) {
+                        result.error(
+                            "PDF_TOO_LARGE",
+                            "PDF exceeds maximum size limit (${PdfExtractionLimits.MAX_PDF_BYTES / (1024 * 1024)} MB).",
+                            null
+                        )
                     } else {
-                        bgExecutor.execute {
+                        pdfExecutor.execute {
                             try {
+                                PdfExtractionLimits.validateInputSize(pdfBytes)
                                 if (!pdfBoxInitialized) {
                                     PDFBoxResourceLoader.init(applicationContext)
                                     pdfBoxInitialized = true
                                 }
                                 val text = PDDocument.load(ByteArrayInputStream(pdfBytes)).use { doc ->
-                                    PDFTextStripper().getText(doc)
+                                    PdfExtractionLimits.validatePageCount(doc.numberOfPages)
+                                    val writer = BoundedStringWriter(PdfExtractionLimits.MAX_PDF_TEXT_CHARS)
+                                    val stripper = PDFTextStripper().apply {
+                                        startPage = 1
+                                        endPage = doc.numberOfPages
+                                    }
+                                    stripper.writeText(doc, writer)
+                                    writer.toString()
                                 }
                                 runOnUiThread { result.success(text) }
                             } catch (e: Exception) {
@@ -201,9 +302,15 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     if (uriStr == null) {
                         result.success(null)
                     } else {
-                        bgExecutor.execute {
+                        val validatedUri = try {
+                            parseAndValidateSafUri(uriStr)
+                        } catch (e: SecurityException) {
+                            result.error("INVALID_SAF_URI", e.message ?: "Invalid SAF URI", null)
+                            return@setMethodCallHandler
+                        }
+                        safExecutor.execute {
                             try {
-                                val bytes = contentResolver.openInputStream(Uri.parse(uriStr))?.use {
+                                val bytes = contentResolver.openInputStream(validatedUri)?.use {
                                     readBoundedBytes(it, MAX_SAF_FILE_BYTES)
                                 }
                                 runOnUiThread { result.success(bytes) }
@@ -219,9 +326,15 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     if (uriStr == null || bytes == null) {
                         result.error("INVALID_ARG", "Missing SAF URI or bytes", null)
                     } else {
-                        bgExecutor.execute {
+                        val validatedUri = try {
+                            parseAndValidateSafUri(uriStr)
+                        } catch (e: SecurityException) {
+                            result.error("INVALID_SAF_URI", e.message ?: "Invalid SAF URI", null)
+                            return@setMethodCallHandler
+                        }
+                        safExecutor.execute {
                             try {
-                                writeSafDocumentBytes(Uri.parse(uriStr), bytes)
+                                writeSafDocumentBytes(validatedUri, bytes)
                                 runOnUiThread { result.success(true) }
                             } catch (e: Exception) {
                                 runOnUiThread { result.error("SAF_WRITE_ERROR", e.message ?: "SAF write failed", null) }
@@ -233,7 +346,20 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val alertsJson = call.argument<String>("alertsJson") ?: "[]"
                     val dcaJson = call.argument<String>("dcaJson") ?: "[]"
                     val lang = call.argument<String>("lang") ?: ""
+                    val requestPermission = call.argument<Boolean>("requestPermission") ?: false
                     try {
+                        val hasScheduledWork =
+                            (alertsJson.trim() != "[]" && alertsJson.trim().isNotEmpty()) ||
+                                (dcaJson.trim() != "[]" && dcaJson.trim().isNotEmpty())
+                        if (requestPermission && hasScheduledWork && !hasNotificationPermission() &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        ) {
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                REQ_POST_NOTIFICATIONS
+                            )
+                        }
                         PortfolioPulseBackgroundWorker.scheduleOrCancel(
                             applicationContext,
                             alertsJson,
@@ -272,6 +398,12 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                 cb.success(null)
                 return
             }
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
+                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName)
+            ) {
+                cb.error("INVALID_SAF_URI", "Only external content:// SAF URIs are permitted.", null)
+                return
+            }
             try {
                 val flags = (data?.flags ?: 0) and
                     (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -282,7 +414,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             } catch (_: Exception) {
                 // Some providers only grant read permission; fall back gracefully
             }
-            bgExecutor.execute {
+            safExecutor.execute {
                 try {
                     var displayName = "portfolio.portfolio"
                     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -308,11 +440,29 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val cb = pendingNotificationPermissionResult
+            pendingNotificationPermissionResult = null
+            cb?.success(granted)
+        }
+    }
+
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
-        // Use graceful shutdown() instead of shutdownNow() so any active SAF
-        // write finishes cleanly rather than being interrupted mid-stream.
-        bgExecutor.shutdown()
+        pendingNotificationPermissionResult?.success(false)
+        pendingNotificationPermissionResult = null
+        // Graceful shutdown on dedicated executors so active SAF writes finish cleanly
+        // and PDF extraction cannot starve SAF I/O.
+        safExecutor.shutdown()
+        pdfExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -344,51 +494,51 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
-    private fun showNotification(id: Int, title: String, body: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
+    private fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun showNotification(id: Int, title: String, body: String, lang: String = ""): Boolean {
+        if (!hasNotificationPermission()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ActivityCompat.requestPermissions(
                     this,
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                     REQ_POST_NOTIFICATIONS
                 )
-                return
             }
+            return false
         }
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIF_CHANNEL_ID,
-                "Alertes Portfolio Pulse",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Alertes de cours, rappels DCA et dividendes"
-            }
-            manager.createNotificationChannel(channel)
-        }
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            id,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val effectiveLang = lang.ifEmpty { java.util.Locale.getDefault().language }
+        PortfolioPulseNotifications.ensurePrivateChannel(manager, effectiveLang)
+        val notification = PortfolioPulseNotifications.buildPrivateNotification(
+            context = this,
+            id = id,
+            title = title,
+            body = body,
+            lang = effectiveLang
         )
-        val notification = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setContentIntent(contentIntent)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .build()
         manager.notify(id, notification)
+        return true
+    }
+
+    private fun parseAndValidateSafUri(uriStr: String): Uri {
+        if (!SafUriValidator.isValidSafUriString(uriStr, packageName)) {
+            throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
+        }
+        val uri = Uri.parse(uriStr)
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
+            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName)
+        ) {
+            throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
+        }
+        return uri
     }
 
     private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray {
@@ -408,6 +558,11 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     }
 
     private fun writeSafDocumentBytes(uri: Uri, bytes: ByteArray) {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
+            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName)
+        ) {
+            throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
+        }
         try {
             val out = contentResolver.openOutputStream(uri, "wt")
             if (out != null) {

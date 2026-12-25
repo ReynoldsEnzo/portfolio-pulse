@@ -1,1 +1,4 @@
 #include "Generated.xcconfig"
+GID_CLIENT_ID =
+REVERSED_GID_CLIENT_ID =
+#include? "GoogleSignIn.xcconfig"

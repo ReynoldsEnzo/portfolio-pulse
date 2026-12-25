@@ -1,16 +1,13 @@
 package com.portfoliopulse.portfolio_pulse
 
 import android.Manifest
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
@@ -19,18 +16,31 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
- * Battery-friendly periodic WorkManager worker (every 6 hours, connected & battery not low)
- * that checks user-configured price alerts (Yahoo Finance + batched CoinGecko over HTTPS)
- * and dynamically recurring DCA reminders even when Portfolio Pulse is closed.
+ * Thrown when a remote HTTP quote response exceeds [PortfolioPulseBackgroundWorker.MAX_HTTP_RESPONSE_BYTES].
+ * Intentionally NOT an [IOException] so WorkManager does not infinite-retry oversized/adversarial payloads.
+ */
+internal class ResponseTooLargeException(message: String) : Exception(message)
+
+/**
+ * Periodic WorkManager worker split across two independent schedules:
+ * - Local DCA reminders ([WORK_NAME_DCA]): zero network & zero battery-not-low constraints,
+ *   with multi-day offline catch-up and true calendar month-end clamping (days 29–31).
+ * - Network price alerts ([WORK_NAME_ALERTS]): connected & battery-not-low constraints,
+ *   bounded HTTP responses (Yahoo Finance + batched CoinGecko over HTTPS).
  * 100% local & private — zero backend servers.
  */
 class PortfolioPulseBackgroundWorker(
@@ -40,12 +50,81 @@ class PortfolioPulseBackgroundWorker(
 
     companion object {
         const val PREFS_NAME = "portfolio_pulse_bg_alerts_prefs"
-        const val KEY_ALERTS_JSON = "bg_price_alerts_json"
-        const val KEY_DCA_JSON = "bg_dca_reminders_json"
-        const val KEY_LANG = "bg_alerts_lang"
-        private const val WORK_NAME = "portfolio_pulse_bg_alerts_v1"
-        private const val NOTIF_CHANNEL_ID = "portfolio_pulse_alerts"
+        const val KEY_PAYLOAD_ENC = "bg_payload_enc_v1"
+        private const val LEGACY_KEY_ALERTS_JSON = "bg_price_alerts_json"
+        private const val LEGACY_KEY_DCA_JSON = "bg_dca_reminders_json"
+        private const val LEGACY_KEY_LANG = "bg_alerts_lang"
+        private const val COOLDOWN_DCA_PREFIX = "cd_dca_"
+        private const val COOLDOWN_ALERT_PREFIX = "cd_alert_"
+        private const val WATCH_SINCE_DCA_PREFIX = "ws_dca_"
+
+        internal const val WORK_NAME_ALERTS = "portfolio_pulse_bg_alerts_v1"
+        internal const val WORK_NAME_DCA = "portfolio_pulse_bg_dca_v1"
+        internal const val KEY_WORK_MODE = "work_mode"
+        internal const val MODE_ALERTS = "price_alerts"
+        internal const val MODE_DCA = "dca"
+        internal const val MODE_ALL = "all"
+
+        internal const val MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024 // 2 MB OOM DoS cap
+        internal const val DEFAULT_DCA_CATCHUP_DAYS = 14
         private const val COOLDOWN_MS = 12L * 60L * 60L * 1000L
+
+        internal fun dcaCooldownKey(planKey: String, dueDateKey: String): String =
+            "$COOLDOWN_DCA_PREFIX${NativeEncryptedStore.sha256Hex("$planKey|$dueDateKey")}"
+
+        internal fun dcaWatchSinceKey(planKey: String): String =
+            "$WATCH_SINCE_DCA_PREFIX${NativeEncryptedStore.sha256Hex(planKey)}"
+
+        internal fun alertCooldownKey(id: String): String =
+            "$COOLDOWN_ALERT_PREFIX${NativeEncryptedStore.sha256Hex(id)}"
+
+        /**
+         * Derives a deterministic, collision-resistant positive notification ID from
+         * [namespace] and [uniqueKey] using SHA-256 (30-bit space > 1 billion distinct IDs)
+         * so concurrent or unread notifications never overwrite one another.
+         */
+        internal fun stableNotificationId(namespace: String, uniqueKey: String): Int {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("$namespace|$uniqueKey".toByteArray(Charsets.UTF_8))
+            val raw = ByteBuffer.wrap(digest, 0, 4).int and 0x3FFFFFFF
+            return 10_000 + raw
+        }
+
+        internal fun buildDcaWorkConstraints(): Constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
+            .setRequiresBatteryNotLow(false)
+            .build()
+
+        internal fun buildPriceAlertWorkConstraints(): Constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+        /**
+         * Reads UTF-8 text from [input] up to a hard byte cap of [maxBytes],
+         * throwing [ResponseTooLargeException] before exhausting JVM heap.
+         */
+        @Throws(IOException::class, ResponseTooLargeException::class)
+        internal fun readBoundedText(
+            input: InputStream,
+            maxBytes: Int = MAX_HTTP_RESPONSE_BYTES
+        ): String {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw ResponseTooLargeException(
+                        "HTTP response exceeded safety cap ($maxBytes bytes)"
+                    )
+                }
+                out.write(buf, 0, n)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
 
         /**
          * Minor-unit currency codes mapped to (majorIsoCode, minorUnitsPerMajor).
@@ -91,14 +170,59 @@ class PortfolioPulseBackgroundWorker(
             return sDiv / yDiv
         }
 
+        internal fun daysInMonth(year: Int, month0Based: Int): Int {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, month0Based)
+                set(Calendar.DAY_OF_MONTH, 1)
+            }
+            return cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        }
+
+        private fun buildAnchoredDate(
+            baseYear: Int,
+            baseMonth0Based: Int,
+            monthsToAdd: Int,
+            anchorDay: Int,
+            tz: TimeZone
+        ): Calendar {
+            val totalMonths = baseYear * 12 + baseMonth0Based + monthsToAdd
+            val targetYear = Math.floorDiv(totalMonths, 12)
+            val targetMonth = Math.floorMod(totalMonths, 12)
+            val clampedDay = anchorDay.coerceIn(1, daysInMonth(targetYear, targetMonth))
+            return Calendar.getInstance(tz).apply {
+                set(targetYear, targetMonth, clampedDay, 0, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        }
+
+        private fun calendarDaysBetween(earlier: Calendar, later: Calendar): Long {
+            val utcEarlier = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(earlier.get(Calendar.YEAR), earlier.get(Calendar.MONTH), earlier.get(Calendar.DAY_OF_MONTH))
+            }
+            val utcLater = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(later.get(Calendar.YEAR), later.get(Calendar.MONTH), later.get(Calendar.DAY_OF_MONTH))
+            }
+            return TimeUnit.MILLISECONDS.toDays(utcLater.timeInMillis - utcEarlier.timeInMillis)
+        }
+
         /**
-         * Steps forward from [startDateIso] in multiples of [intervalMonths] and returns today's
-         * ISO date string if a scheduled occurrence falls on [today], else null.
+         * Steps forward from [startDateIso] in multiples of [intervalMonths], clamping days
+         * 29–31 to each target month's true last day (e.g. Feb 28/29, Apr 30, Mar 31) rather
+         * than coercing to the 28th.
+         *
+         * Returns the latest scheduled occurrence on or before [today] provided it falls
+         * within [maxLookbackDays] of [today] (catching up missed reminders when the device
+         * was offline or asleep on the due day), or `null` otherwise.
          */
         internal fun computeDueDcaDateOnOrBeforeToday(
             startDateIso: String,
             intervalMonths: Int,
-            today: Calendar
+            today: Calendar,
+            maxLookbackDays: Int = DEFAULT_DCA_CATCHUP_DAYS
         ): String? {
             if (startDateIso.length < 10) return null
             val stepMonths = intervalMonths.coerceAtLeast(1)
@@ -109,30 +233,39 @@ class PortfolioPulseBackgroundWorker(
             if (sm !in 0..11) return null
             val rawDay = parts[2].toIntOrNull() ?: return null
             if (rawDay !in 1..31) return null
-            val sd = rawDay.coerceIn(1, 28)
 
-            val candidate = Calendar.getInstance(today.timeZone).apply {
-                set(sy, sm, sd, 0, 0, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
             val normalizedToday = (today.clone() as Calendar).apply {
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
             }
-            if (candidate.after(normalizedToday)) return null
+
+            val firstOccurrence = buildAnchoredDate(sy, sm, 0, rawDay, today.timeZone)
+            if (firstOccurrence.after(normalizedToday)) return null
 
             val ty = normalizedToday.get(Calendar.YEAR)
             val tm = normalizedToday.get(Calendar.MONTH)
             val monthsDiff = (ty - sy) * 12 + (tm - sm)
-            val steps = (monthsDiff / stepMonths) * stepMonths
-            candidate.add(Calendar.MONTH, steps)
-            while (candidate.before(normalizedToday)) {
-                candidate.add(Calendar.MONTH, stepMonths)
+            var stepIndex = monthsDiff / stepMonths
+            var candidate = buildAnchoredDate(sy, sm, stepIndex * stepMonths, rawDay, today.timeZone)
+
+            while (candidate.after(normalizedToday)) {
+                stepIndex -= 1
+                if (stepIndex < 0) return null
+                candidate = buildAnchoredDate(sy, sm, stepIndex * stepMonths, rawDay, today.timeZone)
             }
-            return if (formatIsoDate(candidate) == formatIsoDate(normalizedToday)) {
-                formatIsoDate(normalizedToday)
+
+            while (true) {
+                val next = buildAnchoredDate(sy, sm, (stepIndex + 1) * stepMonths, rawDay, today.timeZone)
+                if (next.after(normalizedToday)) break
+                stepIndex += 1
+                candidate = next
+            }
+
+            val lagDays = calendarDaysBetween(candidate, normalizedToday)
+            return if (lagDays in 0..maxLookbackDays.toLong()) {
+                formatIsoDate(candidate)
             } else {
                 null
             }
@@ -197,190 +330,298 @@ class PortfolioPulseBackgroundWorker(
             lang: String = ""
         ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putString(KEY_ALERTS_JSON, alertsJson)
-                .putString(KEY_DCA_JSON, dcaJson)
-                .putString(KEY_LANG, lang)
-                .apply()
-
-            val hasWork = try {
-                JSONArray(alertsJson).length() > 0 || JSONArray(dcaJson).length() > 0
-            } catch (_: Exception) {
-                false
-            }
-
             val wm = WorkManager.getInstance(context.applicationContext)
-            if (!hasWork) {
-                wm.cancelUniqueWork(WORK_NAME)
+
+            val alertsArray = try {
+                JSONArray(alertsJson)
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val dcaArray = try {
+                JSONArray(dcaJson)
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val hasAlerts = alertsArray.length() > 0
+            val hasDca = dcaArray.length() > 0
+
+            if (!hasAlerts && !hasDca) {
+                // Wipe all encrypted payloads, legacy plaintext keys, and cooldown state
+                // whenever alerts/DCA are cleared, deleted, or switched to a locked/blank state.
+                prefs.edit().clear().apply()
+                wm.cancelUniqueWork(WORK_NAME_ALERTS)
+                wm.cancelUniqueWork(WORK_NAME_DCA)
                 return
             }
 
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .setRequiresBatteryNotLow(true)
-                .build()
+            val payload = JSONObject().apply {
+                put("alertsJson", alertsJson)
+                put("dcaJson", dcaJson)
+                put("lang", lang)
+            }
+            val encrypted = try {
+                NativeEncryptedStore.encrypt(payload.toString())
+            } catch (e: Exception) {
+                // Fail-closed: never fall back to persisting plaintext financial alerts/DCA.
+                prefs.edit().clear().apply()
+                wm.cancelUniqueWork(WORK_NAME_ALERTS)
+                wm.cancelUniqueWork(WORK_NAME_DCA)
+                throw e
+            }
 
-            val req = PeriodicWorkRequestBuilder<PortfolioPulseBackgroundWorker>(
-                6, TimeUnit.HOURS
-            )
-                .setConstraints(constraints)
-                .build()
+            val editor = prefs.edit()
+            // Scrub legacy plaintext keys and legacy plaintext-named cooldown entries
+            // while preserving only opaque hashed cooldown/watch keys.
+            for (existingKey in prefs.all.keys) {
+                if (existingKey == LEGACY_KEY_ALERTS_JSON ||
+                    existingKey == LEGACY_KEY_DCA_JSON ||
+                    existingKey == LEGACY_KEY_LANG ||
+                    existingKey.startsWith("notified_dca_") ||
+                    existingKey.startsWith("notified_alert_")
+                ) {
+                    editor.remove(existingKey)
+                }
+            }
+            // Record first-seen watch date per DCA plan so offline catch-up triggers for
+            // missed due dates after registration without spamming historical past dates.
+            val todayKey = formatIsoDate(Calendar.getInstance())
+            for (i in 0 until dcaArray.length()) {
+                val item = dcaArray.optJSONObject(i) ?: continue
+                val planKey = item.optString("id", "").ifEmpty { item.optString("name", "") }
+                if (planKey.isEmpty()) continue
+                val watchKey = dcaWatchSinceKey(planKey)
+                if (!prefs.contains(watchKey)) {
+                    editor.putString(watchKey, todayKey)
+                }
+            }
+            editor.putString(KEY_PAYLOAD_ENC, encrypted).apply()
 
-            wm.enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                req
-            )
+            // 1. Local DCA reminders: NO network and NO battery-not-low requirements!
+            if (hasDca) {
+                val dcaReq = PeriodicWorkRequestBuilder<PortfolioPulseBackgroundWorker>(
+                    6, TimeUnit.HOURS
+                )
+                    .setConstraints(buildDcaWorkConstraints())
+                    .setInputData(Data.Builder().putString(KEY_WORK_MODE, MODE_DCA).build())
+                    .build()
+                wm.enqueueUniquePeriodicWork(
+                    WORK_NAME_DCA,
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    dcaReq
+                )
+            } else {
+                wm.cancelUniqueWork(WORK_NAME_DCA)
+            }
+
+            // 2. Remote price alerts: require network & battery-not-low.
+            if (hasAlerts) {
+                val alertsReq = PeriodicWorkRequestBuilder<PortfolioPulseBackgroundWorker>(
+                    6, TimeUnit.HOURS
+                )
+                    .setConstraints(buildPriceAlertWorkConstraints())
+                    .setInputData(Data.Builder().putString(KEY_WORK_MODE, MODE_ALERTS).build())
+                    .build()
+                wm.enqueueUniquePeriodicWork(
+                    WORK_NAME_ALERTS,
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    alertsReq
+                )
+            } else {
+                wm.cancelUniqueWork(WORK_NAME_ALERTS)
+            }
         }
     }
 
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val alertsRaw = prefs.getString(KEY_ALERTS_JSON, "[]") ?: "[]"
-        val dcaRaw = prefs.getString(KEY_DCA_JSON, "[]") ?: "[]"
-        val configuredLang = prefs.getString(KEY_LANG, "") ?: ""
+        val decrypted = NativeEncryptedStore.getEncryptedString(prefs, KEY_PAYLOAD_ENC)
+        if (decrypted == null) {
+            // Scrub any legacy plaintext entries if present without an encrypted payload.
+            if (prefs.contains(LEGACY_KEY_ALERTS_JSON) || prefs.contains(LEGACY_KEY_DCA_JSON)) {
+                prefs.edit().clear().apply()
+            }
+            return Result.success()
+        }
+        val payload = try {
+            JSONObject(decrypted)
+        } catch (_: Exception) {
+            return Result.success()
+        }
+        val alertsRaw = payload.optString("alertsJson", "[]")
+        val dcaRaw = payload.optString("dcaJson", "[]")
+        val configuredLang = payload.optString("lang", "")
         val lang = (if (configuredLang.isNotEmpty()) configuredLang else Locale.getDefault().language)
             .lowercase(Locale.US)
+        val mode = inputData.getString(KEY_WORK_MODE) ?: MODE_ALL
         val nowMs = System.currentTimeMillis()
         var hadTransientNetworkError = false
 
-        // 1. Dynamically compute & check recurring DCA reminders (works month after month!)
-        try {
-            val dcaList = JSONArray(dcaRaw)
-            val today = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            val todayKey = formatIsoDate(today)
-
-            for (i in 0 until dcaList.length()) {
-                val item = dcaList.optJSONObject(i) ?: continue
-                val name = item.optString("name", "")
-                val startDateStr = item.optString("startDate", "")
-                val intervalMonths = item.optInt("intervalMonths", 1).coerceAtLeast(1)
-                val fallbackNext = item.optString("nextDate", "")
-                val amountLabel = item.optString("amountLabel", "")
-                if (name.isEmpty()) continue
-
-                val dueDateKey = if (startDateStr.length >= 10) {
-                    computeDueDcaDateOnOrBeforeToday(startDateStr, intervalMonths, today)
-                } else if (fallbackNext.isNotEmpty() && fallbackNext <= todayKey) {
-                    fallbackNext
-                } else {
-                    null
+        // 1. Dynamically compute & check recurring DCA reminders (works offline & catches up missed days!)
+        if (mode == MODE_DCA || mode == MODE_ALL) {
+            try {
+                val dcaList = JSONArray(dcaRaw)
+                val today = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
+                val todayKey = formatIsoDate(today)
 
-                if (dueDateKey != null && dueDateKey == todayKey) {
-                    val cooldownKey = "notified_dca_${name}_$dueDateKey"
-                    if (!prefs.getBoolean(cooldownKey, false)) {
-                        val (title, body) = when (lang) {
-                            "en" -> "DCA Reminder: $name" to "Scheduled today ($dueDateKey) • $amountLabel"
-                            "de" -> "Sparplan-Erinnerung: $name" to "Heute fällig ($dueDateKey) • $amountLabel"
-                            else -> "Rappel DCA : $name" to "Échéance prévue ($dueDateKey) • $amountLabel"
+                for (i in 0 until dcaList.length()) {
+                    val item = dcaList.optJSONObject(i) ?: continue
+                    val name = item.optString("name", "")
+                    val planKey = item.optString("id", "").ifEmpty { name }
+                    val startDateStr = item.optString("startDate", "")
+                    val intervalMonths = item.optInt("intervalMonths", 1).coerceAtLeast(1)
+                    val fallbackNext = item.optString("nextDate", "")
+                    val amountLabel = item.optString("amountLabel", "")
+                    if (name.isEmpty()) continue
+
+                    val dueDateKey = if (startDateStr.length >= 10) {
+                        computeDueDcaDateOnOrBeforeToday(startDateStr, intervalMonths, today)
+                    } else if (fallbackNext.isNotEmpty() && fallbackNext <= todayKey) {
+                        fallbackNext
+                    } else {
+                        null
+                    }
+
+                    if (dueDateKey != null) {
+                        val watchSince = prefs.getString(dcaWatchSinceKey(planKey), null)
+                        val eligibleForCatchup =
+                            dueDateKey == todayKey || watchSince == null || dueDateKey >= watchSince
+                        if (!eligibleForCatchup) continue
+
+                        val cooldownKey = dcaCooldownKey(planKey, dueDateKey)
+                        if (!prefs.getBoolean(cooldownKey, false)) {
+                            val isToday = dueDateKey == todayKey
+                            val (title, body) = when (lang) {
+                                "en" -> "DCA Reminder: $name" to (
+                                    if (isToday) "Scheduled today ($dueDateKey) • $amountLabel"
+                                    else "Due on $dueDateKey • $amountLabel"
+                                )
+                                "de" -> "Sparplan-Erinnerung: $name" to (
+                                    if (isToday) "Heute fällig ($dueDateKey) • $amountLabel"
+                                    else "Fällig am $dueDateKey • $amountLabel"
+                                )
+                                else -> "Rappel DCA : $name" to (
+                                    if (isToday) "Échéance prévue ($dueDateKey) • $amountLabel"
+                                    else "Échéance du $dueDateKey • $amountLabel"
+                                )
+                            }
+                            val notifId = stableNotificationId("dca_reminder", "$planKey|$dueDateKey")
+                            if (postNotification(id = notifId, title = title, body = body, lang = lang)) {
+                                prefs.edit().putBoolean(cooldownKey, true).apply()
+                            }
                         }
-                        postNotification(id = 3000 + (i % 500), title = title, body = body)
-                        prefs.edit().putBoolean(cooldownKey, true).apply()
                     }
                 }
+            } catch (_: Exception) {
+                // Continue checking price alerts if running in combined mode
             }
-        } catch (_: Exception) {
-            // Continue checking price alerts
         }
 
         // 2. Check price alerts over HTTPS (batched CoinGecko + Yahoo Finance)
-        try {
-            val alerts = JSONArray(alertsRaw)
-            val pendingAlerts = mutableListOf<JSONObject>()
-            val cgIdsByCurrency = mutableMapOf<String, MutableSet<String>>()
+        if (mode == MODE_ALERTS || mode == MODE_ALL) {
+            try {
+                val alerts = JSONArray(alertsRaw)
+                val pendingAlerts = mutableListOf<JSONObject>()
+                val cgIdsByCurrency = mutableMapOf<String, MutableSet<String>>()
 
-            for (i in 0 until alerts.length()) {
-                val a = alerts.optJSONObject(i) ?: continue
-                val id = a.optString("id", i.toString())
-                val ticker = a.optString("ticker", "")
-                val targetPrice = a.optDouble("targetPrice", 0.0)
-                if (ticker.isEmpty() || targetPrice <= 0.0) continue
+                for (i in 0 until alerts.length()) {
+                    val a = alerts.optJSONObject(i) ?: continue
+                    val id = a.optString("id", i.toString())
+                    val ticker = a.optString("ticker", "")
+                    val targetPrice = a.optDouble("targetPrice", 0.0)
+                    if (ticker.isEmpty() || targetPrice <= 0.0) continue
 
-                val lastNotified = prefs.getLong("notified_alert_$id", 0L)
-                if (nowMs - lastNotified < COOLDOWN_MS) continue
+                    val lastNotified = prefs.getLong(alertCooldownKey(id), 0L)
+                    if (nowMs - lastNotified < COOLDOWN_MS) continue
 
-                pendingAlerts.add(a)
-                val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
-                if (feed == "COINGECKO") {
-                    val vs = a.optString("currency", "EUR").lowercase(Locale.US)
-                    cgIdsByCurrency.getOrPut(vs) { mutableSetOf() }.add(ticker.lowercase(Locale.US))
-                }
-            }
-
-            // Batch CoinGecko quotes: 1 HTTP request per currency (avoids HTTP 429 rate-limits)
-            val cgPrices = mutableMapOf<String, Double>()
-            for ((vsCurrency, ids) in cgIdsByCurrency) {
-                try {
-                    val fetched = fetchCoinGeckoBatch(ids.toList(), vsCurrency)
-                    for ((coinId, p) in fetched) {
-                        cgPrices["$coinId:$vsCurrency"] = p
+                    pendingAlerts.add(a)
+                    val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
+                    if (feed == "COINGECKO") {
+                        val vs = a.optString("currency", "EUR").lowercase(Locale.US)
+                        cgIdsByCurrency.getOrPut(vs) { mutableSetOf() }.add(ticker.lowercase(Locale.US))
                     }
-                } catch (_: IOException) {
-                    hadTransientNetworkError = true
                 }
-            }
 
-            // Evaluate every pending alert
-            pendingAlerts.forEachIndexed { idx, a ->
-                val id = a.optString("id", idx.toString())
-                val name = a.optString("name", "Titre")
-                val ticker = a.optString("ticker", "")
-                val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
-                val currency = a.optString("currency", "EUR")
-                val targetPrice = a.optDouble("targetPrice", 0.0)
-                val triggerAbove = a.optBoolean("triggerAbove", true)
-
-                val price: Double? = if (feed == "COINGECKO") {
-                    cgPrices["${ticker.lowercase(Locale.US)}:${currency.lowercase(Locale.US)}"]
-                } else {
+                // Batch CoinGecko quotes: 1 HTTP request per currency (avoids HTTP 429 rate-limits)
+                val cgPrices = mutableMapOf<String, Double>()
+                for ((vsCurrency, ids) in cgIdsByCurrency) {
                     try {
-                        fetchYahooPrice(ticker, currency)
+                        val fetched = fetchCoinGeckoBatch(ids.toList(), vsCurrency)
+                        for ((coinId, p) in fetched) {
+                            cgPrices["$coinId:$vsCurrency"] = p
+                        }
                     } catch (_: IOException) {
                         hadTransientNetworkError = true
-                        null
+                    } catch (_: ResponseTooLargeException) {
+                        // Oversized payload rejected fail-closed without infinite retry
                     }
                 }
 
-                if (shouldTriggerAlert(price, targetPrice, triggerAbove)) {
-                    val actualPrice = price!!
-                    val op = if (triggerAbove) "≥" else "≤"
-                    val (title, body) = when (lang) {
-                        "en" -> "Price Alert: $name" to String.format(
-                            Locale.US,
-                            "Price %.2f %s (%s %.2f %s)",
-                            actualPrice, currency, op, targetPrice, currency
-                        )
-                        "de" -> "Kursalarm: $name" to String.format(
-                            Locale.GERMANY,
-                            "Kurs %.2f %s (%s %.2f %s)",
-                            actualPrice, currency, op, targetPrice, currency
-                        )
-                        else -> "Alerte cours : $name" to String.format(
-                            Locale.FRANCE,
-                            "Cours %.2f %s (%s %.2f %s)",
-                            actualPrice, currency, op, targetPrice, currency
-                        )
+                // Evaluate every pending alert
+                val triggerBucket = nowMs / COOLDOWN_MS
+                pendingAlerts.forEachIndexed { idx, a ->
+                    val id = a.optString("id", idx.toString())
+                    val name = a.optString("name", "Titre")
+                    val ticker = a.optString("ticker", "")
+                    val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
+                    val currency = a.optString("currency", "EUR")
+                    val targetPrice = a.optDouble("targetPrice", 0.0)
+                    val triggerAbove = a.optBoolean("triggerAbove", true)
+
+                    val price: Double? = if (feed == "COINGECKO") {
+                        cgPrices["${ticker.lowercase(Locale.US)}:${currency.lowercase(Locale.US)}"]
+                    } else {
+                        try {
+                            fetchYahooPrice(ticker, currency)
+                        } catch (_: IOException) {
+                            hadTransientNetworkError = true
+                            null
+                        } catch (_: ResponseTooLargeException) {
+                            null
+                        }
                     }
-                    postNotification(id = 2500 + (idx % 500), title = title, body = body)
-                    prefs.edit().putLong("notified_alert_$id", nowMs).apply()
+
+                    if (shouldTriggerAlert(price, targetPrice, triggerAbove)) {
+                        val actualPrice = price!!
+                        val op = if (triggerAbove) "≥" else "≤"
+                        val (title, body) = when (lang) {
+                            "en" -> "Price Alert: $name" to String.format(
+                                Locale.US,
+                                "Price %.2f %s (%s %.2f %s)",
+                                actualPrice, currency, op, targetPrice, currency
+                            )
+                            "de" -> "Kursalarm: $name" to String.format(
+                                Locale.GERMANY,
+                                "Kurs %.2f %s (%s %.2f %s)",
+                                actualPrice, currency, op, targetPrice, currency
+                            )
+                            else -> "Alerte cours : $name" to String.format(
+                                Locale.FRANCE,
+                                "Cours %.2f %s (%s %.2f %s)",
+                                actualPrice, currency, op, targetPrice, currency
+                            )
+                        }
+                        val notifId = stableNotificationId("price_alert", "$id|$triggerBucket")
+                        if (postNotification(id = notifId, title = title, body = body, lang = lang)) {
+                            prefs.edit().putLong(alertCooldownKey(id), nowMs).apply()
+                        }
+                    }
                 }
+            } catch (_: IOException) {
+                hadTransientNetworkError = true
+            } catch (_: Exception) {
+                // Non-network malformed data: don't infinite-retry
             }
-        } catch (_: IOException) {
-            hadTransientNetworkError = true
-        } catch (_: Exception) {
-            // Non-network malformed data: don't infinite-retry
         }
 
         return if (hadTransientNetworkError) Result.retry() else Result.success()
     }
 
-    @Throws(IOException::class)
+    @Throws(IOException::class, ResponseTooLargeException::class)
     private fun fetchYahooPrice(ticker: String, securityCurrency: String): Double? {
         // Encode path segment properly (%20 instead of +)
         val enc = URLEncoder.encode(ticker, "UTF-8").replace("+", "%20")
@@ -397,14 +638,17 @@ class PortfolioPulseBackgroundWorker(
                 throw IOException("Transient Yahoo HTTP $code")
             }
             if (code != 200) return null
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            if (conn.contentLengthLong > MAX_HTTP_RESPONSE_BYTES) {
+                throw ResponseTooLargeException("Yahoo response exceeded safety cap")
+            }
+            val body = conn.inputStream.use { readBoundedText(it, MAX_HTTP_RESPONSE_BYTES) }
             parseYahooPriceJson(body, securityCurrency)
         } finally {
             conn.disconnect()
         }
     }
 
-    @Throws(IOException::class)
+    @Throws(IOException::class, ResponseTooLargeException::class)
     private fun fetchCoinGeckoBatch(coinIds: List<String>, vsCurrency: String): Map<String, Double> {
         if (coinIds.isEmpty()) return emptyMap()
         val idsParam = coinIds.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
@@ -422,49 +666,34 @@ class PortfolioPulseBackgroundWorker(
                 throw IOException("Transient CoinGecko HTTP $code")
             }
             if (code != 200) return emptyMap()
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            if (conn.contentLengthLong > MAX_HTTP_RESPONSE_BYTES) {
+                throw ResponseTooLargeException("CoinGecko response exceeded safety cap")
+            }
+            val body = conn.inputStream.use { readBoundedText(it, MAX_HTTP_RESPONSE_BYTES) }
             parseCoinGeckoBatchJson(body, coinIds, vsCurrency)
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun postNotification(id: Int, title: String, body: String) {
+    private fun postNotification(id: Int, title: String, body: String, lang: String): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 applicationContext,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            if (!granted) return false
         }
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIF_CHANNEL_ID,
-                "Alertes Portfolio Pulse",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Alertes de cours, rappels DCA et dividendes"
-            }
-            manager.createNotificationChannel(channel)
-        }
-        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentIntent = PendingIntent.getActivity(
-            applicationContext,
-            id,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        PortfolioPulseNotifications.ensurePrivateChannel(manager, lang)
+        val notification = PortfolioPulseNotifications.buildPrivateNotification(
+            context = applicationContext,
+            id = id,
+            title = title,
+            body = body,
+            lang = lang
         )
-        val notification = NotificationCompat.Builder(applicationContext, NOTIF_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setContentIntent(contentIntent)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .build()
         manager.notify(id, notification)
+        return true
     }
 }

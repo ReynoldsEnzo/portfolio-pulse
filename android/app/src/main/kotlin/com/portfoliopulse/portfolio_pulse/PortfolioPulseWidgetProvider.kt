@@ -3,6 +3,7 @@ package com.portfoliopulse.portfolio_pulse
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -14,10 +15,72 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.view.View
 import android.widget.RemoteViews
+import org.json.JSONObject
 
 class PortfolioPulseWidgetProvider : AppWidgetProvider() {
     companion object {
         const val PREFS_NAME = "portfolio_pulse_widget_prefs"
+        const val KEY_PAYLOAD_ENC = "widget_payload_enc_v1"
+
+        private const val DEFAULT_NAME = "Portfolio Pulse"
+        private const val DEFAULT_WEALTH = "—"
+
+        fun saveWidgetState(
+            context: Context,
+            name: String,
+            wealth: String,
+            perf: String,
+            daily: String,
+            updated: String,
+            sparkline: String,
+            discreet: Boolean,
+            perfNegative: Boolean?,
+            dailyNegative: Boolean?
+        ) {
+            val payload = JSONObject().apply {
+                put("name", name)
+                put("wealth", wealth)
+                put("perf", perf)
+                put("daily", daily)
+                put("updated", updated)
+                put("sparkline", sparkline)
+                put("discreet", discreet)
+                if (perfNegative != null) put("perfNegative", perfNegative)
+                if (dailyNegative != null) put("dailyNegative", dailyNegative)
+            }
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            try {
+                // Encrypt entire widget payload via Android Keystore AES-256-GCM and
+                // clear all legacy plaintext keys in the same transaction.
+                NativeEncryptedStore.putEncryptedString(
+                    prefs = prefs,
+                    key = KEY_PAYLOAD_ENC,
+                    plaintext = payload.toString(),
+                    clearAllOtherKeys = true
+                )
+            } catch (e: Exception) {
+                // Fail-closed: never fall back to writing plaintext net worth/sparklines.
+                prefs.edit().clear().apply()
+                throw e
+            }
+            broadcastWidgetUpdate(context)
+        }
+
+        fun clearWidgetState(context: Context) {
+            NativeEncryptedStore.clearPrefs(context, PREFS_NAME)
+            broadcastWidgetUpdate(context)
+        }
+
+        fun broadcastWidgetUpdate(context: Context) {
+            val appCtx = context.applicationContext
+            val ids = AppWidgetManager.getInstance(appCtx)
+                .getAppWidgetIds(ComponentName(appCtx, PortfolioPulseWidgetProvider::class.java))
+            val intent = Intent(appCtx, PortfolioPulseWidgetProvider::class.java).apply {
+                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+            }
+            appCtx.sendBroadcast(intent)
+        }
     }
 
     override fun onUpdate(
@@ -26,24 +89,39 @@ class PortfolioPulseWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val name = prefs.getString("widget_name", "Portfolio Pulse") ?: "Portfolio Pulse"
-        val wealth = prefs.getString("widget_wealth", "—") ?: "—"
-        val perf = prefs.getString("widget_perf", "") ?: ""
-        val daily = prefs.getString("widget_daily", "") ?: ""
-        val updated = prefs.getString("widget_updated", "") ?: ""
-        val sparkRaw = prefs.getString("widget_sparkline", "") ?: ""
+        val decryptedJson = NativeEncryptedStore.getEncryptedString(prefs, KEY_PAYLOAD_ENC)
+        val payload = if (decryptedJson != null) {
+            try {
+                JSONObject(decryptedJson)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            // Scrub any legacy plaintext widget prefs left over from older versions.
+            if (prefs.all.isNotEmpty()) {
+                prefs.edit().clear().apply()
+            }
+            null
+        }
+
+        val name = payload?.optString("name", DEFAULT_NAME)?.ifEmpty { DEFAULT_NAME } ?: DEFAULT_NAME
+        val wealth = payload?.optString("wealth", DEFAULT_WEALTH)?.ifEmpty { DEFAULT_WEALTH } ?: DEFAULT_WEALTH
+        val perf = payload?.optString("perf", "") ?: ""
+        val daily = payload?.optString("daily", "") ?: ""
+        val updated = payload?.optString("updated", "") ?: ""
+        val sparkRaw = payload?.optString("sparkline", "") ?: ""
 
         val points = sparkRaw
             .split(",")
             .mapNotNull { it.trim().toFloatOrNull() }
 
-        val isPerfNeg = if (prefs.contains("widget_perf_negative")) {
-            prefs.getBoolean("widget_perf_negative", false)
+        val isPerfNeg = if (payload != null && payload.has("perfNegative")) {
+            payload.optBoolean("perfNegative", false)
         } else {
             perf.contains("-") || (points.size >= 2 && points.last() < points.first())
         }
-        val isDailyNeg = if (prefs.contains("widget_daily_negative")) {
-            prefs.getBoolean("widget_daily_negative", false)
+        val isDailyNeg = if (payload != null && payload.has("dailyNegative")) {
+            payload.optBoolean("dailyNegative", false)
         } else {
             daily.contains("-")
         }
