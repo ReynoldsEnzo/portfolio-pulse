@@ -4,9 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:portfolio_pulse/core/security/secure_vault_service.dart';
-import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
-import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
 import 'package:portfolio_pulse/domain/parser/portfolio_protobuf_codec.dart';
 import 'package:portfolio_pulse/domain/parser/portfolio_xml_codec.dart';
@@ -551,19 +549,18 @@ void main() {
         await vault.savePortfolioPassword(entry.id, 'original-password');
 
         final ctrl = PortfolioController(
-          repo,
-          LiveQuoteService(),
-          GoogleDriveSyncService(),
+          storage: repo,
           vault: vault,
           autoInit: false,
         );
         addTearDown(ctrl.dispose);
+        final files = PortfolioFilesService(ctrl);
         await ctrl.initialize();
 
         // 1. Fail decrypting to ZIP with an I/O error -> Keystore MUST NOT delete 'original-password'!
         repo.failNextConvertWith = const FileSystemException('Disk full');
         await expectLater(
-          ctrl.convertActivePortfolioFormat(targetFormat: PortfolioFileFormat.zip),
+          files.convertActivePortfolioFormat(targetFormat: PortfolioFileFormat.zip),
           throwsA(isA<FileSystemException>()),
         );
         expect(await vault.readPortfolioPassword(entry.id), 'original-password');
@@ -575,7 +572,7 @@ void main() {
           message: 'External SAF file modified',
         );
         await expectLater(
-          ctrl.convertActivePortfolioFormat(
+          files.convertActivePortfolioFormat(
             targetFormat: PortfolioFileFormat.encryptedXml,
             password: 'new-unsaved-password',
           ),
@@ -643,18 +640,17 @@ void main() {
         final originalXmlPath = entry.localPath;
 
         final ctrl = PortfolioController(
-          repo,
-          LiveQuoteService(),
-          GoogleDriveSyncService(),
+          storage: repo,
           vault: vault,
           autoInit: false,
         );
         addTearDown(ctrl.dispose);
+        final files = PortfolioFilesService(ctrl);
         await ctrl.initialize();
 
         // 1. Without explicit confirmation, cross-format XML -> Protobuf must throw LossyFormatConversionException!
         await expectLater(
-          ctrl.convertActivePortfolioFormat(
+          files.convertActivePortfolioFormat(
             targetFormat: PortfolioFileFormat.encryptedProtobuf,
             password: 'proto-password',
           ),
@@ -675,7 +671,7 @@ void main() {
         //    - old .xml removed and backed up in .bak
         //    - Keystore holds 'proto-password'
         //    - Security.events (STOCK_SPLIT 5:1) preserved in Protobuf!
-        await ctrl.convertActivePortfolioFormat(
+        await files.convertActivePortfolioFormat(
           targetFormat: PortfolioFileFormat.encryptedProtobuf,
           password: 'proto-password',
           allowLossyCrossFormatConversion: true,

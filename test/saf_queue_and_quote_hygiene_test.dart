@@ -9,7 +9,6 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
-import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
 import 'package:portfolio_pulse/domain/parser/portfolio_xml_codec.dart';
 import 'package:portfolio_pulse/state/portfolio_providers.dart';
@@ -959,16 +958,16 @@ void main() {
             );
 
         final ctrl1 = PortfolioController(
-          repo,
-          buildQuoteSvc(),
-          GoogleDriveSyncService(),
+          storage: repo,
           autoInit: false,
         );
         addTearDown(ctrl1.dispose);
+        final quotes1 = QuoteRefreshService(ctrl1, quotes: buildQuoteSvc());
+        final crud1 = PortfolioCrudService(ctrl1.mutateClient);
         await ctrl1.initialize();
 
         // 1. Default behavior: refreshLiveQuotes stores in sidecar cache ONLY
-        final summary = await ctrl1.refreshLiveQuotes();
+        final summary = await quotes1.refreshLiveQuotes();
         expect(summary, isNotNull);
         expect(summary!.updatedSecurities, 1);
 
@@ -987,7 +986,7 @@ void main() {
         expect(await cacheFile.exists(), isTrue);
 
         // 2. Subsequent transaction save while opt-in is OFF still keeps master file clean of cached quotes
-        await ctrl1.addAccountTransaction(
+        await crud1.addAccountTransaction(
           account: ctrl1.currentTestState.client!.findAccountByUuid('acc-1')!,
           date: DateTime(2026, 6, 6),
           type: AccountTransactionType.deposit,
@@ -1003,12 +1002,11 @@ void main() {
 
         // 3. Simulated restart: new controller hydrates cached quotes from quotes_cache.json
         final ctrl2 = PortfolioController(
-          repo,
-          buildQuoteSvc(),
-          GoogleDriveSyncService(),
+          storage: repo,
           autoInit: false,
         );
         addTearDown(ctrl2.dispose);
+        final quotes2 = QuoteRefreshService(ctrl2, quotes: buildQuoteSvc());
         await ctrl2.initialize();
 
         final hydratedSec = ctrl2.currentTestState.client!.findSecurityByUuid('sec-yahoo-1')!;
@@ -1020,7 +1018,7 @@ void main() {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('app_persist_quotes_to_file', true);
 
-        await ctrl2.refreshLiveQuotes();
+        await quotes2.refreshLiveQuotes();
         expect(safWriteCount, 2);
         final decodedOptIn = PortfolioXmlCodec.decodeBytes(externalSafBytes);
         final persistedSecOptIn = decodedOptIn.client.findSecurityByUuid('sec-yahoo-1')!;

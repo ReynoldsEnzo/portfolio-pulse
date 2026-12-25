@@ -1,9 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
-import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
 import 'package:portfolio_pulse/domain/parser/portfolio_protobuf_codec.dart';
 import 'package:portfolio_pulse/domain/parser/portfolio_xml_codec.dart';
@@ -107,7 +105,7 @@ void main() {
           safReaderOverride: (_) async => externalSafBytes,
           safWriterOverride: (_, bytes) async {
             if (safWriteShouldFail) {
-              throw const FileSystemException('SAF provider offline');
+              return false;
             }
             externalSafBytes = Uint8List.fromList(bytes);
             return true;
@@ -122,26 +120,23 @@ void main() {
 
         // 1. User goes offline and adds a transaction -> saved locally with hasUnsyncedChanges = true.
         final ctrl1 = PortfolioController(
-          repo,
-          LiveQuoteService(),
-          GoogleDriveSyncService(),
+          storage: repo,
           autoInit: false,
         );
         addTearDown(ctrl1.dispose);
+        final crud1 = PortfolioCrudService(ctrl1.mutateClient);
         await ctrl1.initialize();
 
         safWriteShouldFail = true;
         final acc1 = ctrl1.currentTestState.client!.findAccountByUuid('acc-1')!;
-        await expectLater(
-          ctrl1.addAccountTransaction(
-            account: acc1,
-            date: DateTime(2026, 6, 1),
-            type: AccountTransactionType.deposit,
-            amount: 1234.56,
-            note: 'Offline Deposit',
-          ),
-          throwsA(isA<FileSystemException>()),
+        await crud1.addAccountTransaction(
+          account: acc1,
+          date: DateTime(2026, 6, 1),
+          type: AccountTransactionType.deposit,
+          amount: 1234.56,
+          note: 'Offline Deposit',
         );
+        expect(acc1.transactions, hasLength(1));
 
         final entriesAfterOfflineEdit = await repo.listEntries();
         final unsyncedEntry = entriesAfterOfflineEdit.single;
@@ -161,12 +156,11 @@ void main() {
         //    local edits intact and surface pendingSafConflict (never silently overwrite!).
         safWriteShouldFail = false;
         final ctrl2 = PortfolioController(
-          repo,
-          LiveQuoteService(),
-          GoogleDriveSyncService(),
+          storage: repo,
           autoInit: false,
         );
         addTearDown(ctrl2.dispose);
+        final sync2 = SyncCoordinator(controller: ctrl2);
         await ctrl2.initialize();
 
         expect(ctrl2.currentTestState.pendingSafConflict, isNotNull);
@@ -176,7 +170,7 @@ void main() {
         expect(loadedAcc.transactions.single.amount, closeTo(1234.56, 1e-6));
 
         // 4. Choosing "Overwrite with mobile" pushes the offline edits to SAF and clears conflict.
-        await ctrl2.resolveSafConflictForceLocal();
+        await sync2.resolveSafConflictForceLocal();
         expect(ctrl2.currentTestState.pendingSafConflict, isNull);
         expect(ctrl2.currentTestState.activeEntry!.hasUnsyncedChanges, isFalse);
 
@@ -225,7 +219,7 @@ void main() {
           'Offline Deposit',
         );
 
-        await ctrl2.resolveSafConflictKeepExternal();
+        await sync2.resolveSafConflictKeepExternal();
         expect(ctrl2.currentTestState.pendingSafConflict, isNull);
         expect(ctrl2.currentTestState.activeEntry!.hasUnsyncedChanges, isFalse);
         expect(

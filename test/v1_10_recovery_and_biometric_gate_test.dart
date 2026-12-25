@@ -15,9 +15,7 @@ import 'package:portfolio_pulse/core/security/biometric_lock_gate.dart';
 import 'package:portfolio_pulse/core/security/biometric_lock_service.dart';
 import 'package:portfolio_pulse/core/security/secure_vault_service.dart';
 import 'package:portfolio_pulse/core/theme/app_theme.dart';
-import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
-import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
 import 'package:portfolio_pulse/domain/parser/demo_portfolio_generator.dart';
 import 'package:portfolio_pulse/domain/parser/portfolio_xml_codec.dart';
@@ -157,9 +155,7 @@ void main() {
           expect(await vault.readPortfolioPassword(entry.id), isNull);
 
           ctrl = PortfolioController(
-            repo,
-            LiveQuoteService(),
-            GoogleDriveSyncService(),
+            storage: repo,
             vault: vault,
             autoInit: false,
           );
@@ -238,9 +234,7 @@ void main() {
           );
 
           ctrl = PortfolioController(
-            repo,
-            LiveQuoteService(),
-            GoogleDriveSyncService(),
+            storage: repo,
             vault: vault,
             autoInit: false,
           );
@@ -310,9 +304,7 @@ void main() {
           );
 
           ctrl = PortfolioController(
-            repo,
-            LiveQuoteService(),
-            GoogleDriveSyncService(),
+            storage: repo,
             vault: vault,
             autoInit: false,
           );
@@ -540,18 +532,17 @@ void main() {
     );
 
     testWidgets(
-      'In-app BiometricLockService.authenticate does not trigger lock/veil during lifecycle inactive/paused',
+      'In-app auth while unlocked raises privacy veil on inactive and re-locks if backgrounded (blocks Home-button bypass)',
       (WidgetTester tester) async {
         SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
-        final pendingAuth = Completer<bool>();
-        bool initialAuthDone = false;
+        final pendingInAppAuth = Completer<bool>();
+        int callIdx = 0;
         final fakeBio = _FakeBiometricService(
           onAuth: () async {
-            if (!initialAuthDone) {
-              initialAuthDone = true;
-              return true;
-            }
-            return pendingAuth.future;
+            callIdx++;
+            if (callIdx == 1) return true; // initial app unlock
+            if (callIdx == 2) return pendingInAppAuth.future; // in-app Settings toggle prompt
+            return false; // subsequent gate challenge fails until user authenticates
           },
         );
 
@@ -590,23 +581,98 @@ void main() {
         expect(find.text('SETTINGS_CONTENT'), findsOneWidget);
         expect(fakeBio.authCalls, 1);
 
-        // Start an in-app biometric confirmation (e.g., disabling lock or decrypting file).
+        // Start an in-app biometric confirmation while unlocked (e.g. toggling biometric lock).
         final inAppAuthFuture = fakeBio.authenticate(reason: 'Confirm action');
         expect(fakeBio.isAuthenticating, isTrue);
 
-        // Android sends inactive -> hidden -> paused while system BiometricPrompt is open.
+        // Exploit step 1: user taps Home -> inactive MUST raise the privacy veil immediately.
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(find.text('SETTINGS_CONTENT'), findsNothing);
+
+        // Exploit step 2: hidden -> paused MUST re-lock the session even though in-app auth is active.
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
 
-        pendingAuth.complete(true);
-        await inAppAuthFuture;
+        // Exploit step 3: in-app prompt cancels in the background.
+        pendingInAppAuth.complete(false);
+        expect(await inAppAuthFuture, isFalse);
+        expect(fakeBio.isAuthenticating, isFalse);
+
+        // Exploit step 4: returning later MUST stay locked and challenge via BiometricLockGate.
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await tester.pumpAndSettle();
 
-        // Still unlocked and no duplicate prompt triggered by BiometricLockGate.
+        expect(fakeBio.authCalls, 3); // 1 initial + 1 in-app + 1 mandatory re-unlock challenge
+        expect(find.text('SETTINGS_CONTENT'), findsNothing);
+        expect(find.text('Unlock'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'In-app fingerprint overlay (inactive -> resumed without paused) veils briefly and returns unlocked without duplicate prompt',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
+        final pendingInAppAuth = Completer<bool>();
+        bool initialAuthDone = false;
+        final fakeBio = _FakeBiometricService(
+          onAuth: () async {
+            if (!initialAuthDone) {
+              initialAuthDone = true;
+              return true;
+            }
+            return pendingInAppAuth.future;
+          },
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                final notifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                notifier.state = const AppSettingsState(
+                  biometricLockEnabled: true,
+                  isLoaded: true,
+                );
+                return notifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: const Scaffold(body: Center(child: Text('SETTINGS_CONTENT'))),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('SETTINGS_CONTENT'), findsOneWidget);
+        expect(fakeBio.authCalls, 1);
+
+        final inAppAuthFuture = fakeBio.authenticate(reason: 'Confirm action');
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(find.text('SETTINGS_CONTENT'), findsNothing);
+
+        pendingInAppAuth.complete(true);
+        await inAppAuthFuture;
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+
         expect(fakeBio.authCalls, 2); // 1 initial + 1 in-app only
         expect(find.text('SETTINGS_CONTENT'), findsOneWidget);
       },

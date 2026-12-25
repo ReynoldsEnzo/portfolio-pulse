@@ -5,9 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:portfolio_pulse/core/logging/app_logger.dart';
-import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
-import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/data/sync/webdav_sync_service.dart';
 import 'package:portfolio_pulse/domain/engine/portfolio_analytics.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
@@ -44,9 +42,7 @@ void main() {
           useIsolateAnalyticsProvider.overrideWithValue(true),
           portfolioProvider.overrideWith((ref) {
             return PortfolioController(
-              repo,
-              LiveQuoteService(),
-              GoogleDriveSyncService(),
+              storage: repo,
               autoInit: false,
             );
           }),
@@ -118,12 +114,11 @@ void main() {
       final (entry, _) = await repo.importBytes(displayName: 'Multi-Env', bytes: bytes);
 
       final ctrl = PortfolioController(
-        repo,
-        LiveQuoteService(),
-        GoogleDriveSyncService(),
+        storage: repo,
         autoInit: false,
       );
       addTearDown(ctrl.dispose);
+      final crud = PortfolioCrudService(ctrl.mutateClient);
 
       await ctrl.switchPortfolio(entry);
       final liveClient = ctrl.debugStateClient!;
@@ -133,7 +128,7 @@ void main() {
       final liveSec = liveClient.findSecurityByUuid('sec-cw8')!;
 
       // Insert buy transaction with GROSS_VALUE forex unit & source
-      await ctrl.addBuyOrSell(
+      await crud.addBuyOrSell(
         portfolio: livePort1,
         account: liveAcc,
         security: liveSec,
@@ -159,7 +154,7 @@ void main() {
       );
 
       // Edit & move transaction from port1 -> port2
-      await ctrl.addBuyOrSell(
+      await crud.addBuyOrSell(
         portfolio: livePort2,
         originalPortfolio: livePort1,
         account: liveAcc,
@@ -256,9 +251,7 @@ void main() {
 
       // First session: pick custom date, then switch temporarily to 1M
       final ctrl1 = PortfolioController(
-        repo,
-        LiveQuoteService(),
-        GoogleDriveSyncService(),
+        storage: repo,
         autoInit: false,
       );
       addTearDown(ctrl1.dispose);
@@ -271,9 +264,7 @@ void main() {
       // Second session: new controller restores saved custom date & 1M period,
       // and 1-tap switching to ReportingPeriod.custom immediately uses 2024-03-15
       final ctrl2 = PortfolioController(
-        repo,
-        LiveQuoteService(),
-        GoogleDriveSyncService(),
+        storage: repo,
         autoInit: false,
       );
       addTearDown(ctrl2.dispose);

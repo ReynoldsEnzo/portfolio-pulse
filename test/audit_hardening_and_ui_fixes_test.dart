@@ -15,7 +15,6 @@ import 'package:portfolio_pulse/core/formatting/formatters.dart';
 import 'package:portfolio_pulse/core/l10n/generated/app_localizations.dart';
 import 'package:portfolio_pulse/core/theme/app_theme.dart';
 import 'package:portfolio_pulse/core/widgets/fintech_widgets.dart';
-import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
 import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/data/sync/webdav_sync_service.dart';
@@ -39,28 +38,16 @@ class _MockStreamingHttpClient extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) => handler(request);
 }
 
-class _TestPortfolioController extends PortfolioController {
-  _TestPortfolioController(
-    PortfolioState initial,
-  ) : super(
-          PortfolioStorageRepository(),
-          LiveQuoteService(),
-          GoogleDriveSyncService(),
-          autoInit: false,
-        ) {
-    // ignore: invalid_use_of_protected_member
-    state = initial;
-  }
-
-  void setTestState(PortfolioState next) {
-    // ignore: invalid_use_of_protected_member
-    state = next;
-  }
-}
+PortfolioController _testPortfolioController(PortfolioState initial) =>
+    PortfolioController(
+      storage: PortfolioStorageRepository(),
+      initialState: initial,
+      autoInit: false,
+    );
 
 Widget _wrapApp(
   Widget child, {
-  required _TestPortfolioController controller,
+  required PortfolioController controller,
   ThemeData? theme,
 }) {
   AppFormatters.defaultLocale = 'en_US';
@@ -95,18 +82,31 @@ void main() {
   });
 
   group('1. CI, Release Hygiene & Android Manifest Hardening', () {
-    test('release.yml preserves separate debug symbols, checks tag vs pubspec, and versioned APK names',
+    test('ci.yml & release.yml enforce FOSS Gradle verification, Kotlin tests, FOSS APKs, GITHUB_REPO_NAME, and Properties escaping',
         () async {
+      final ciYml = await File('.github/workflows/ci.yml').readAsString();
+      expect(ciYml, contains('./gradlew -Pfoss=true verifyFossDependencies'));
+
       final releaseYml = await File('.github/workflows/release.yml').readAsString();
       expect(releaseYml, contains('--split-debug-info=build/app/outputs/symbols-universal'));
       expect(releaseYml, contains('--split-debug-info=build/app/outputs/symbols-split'));
+      expect(releaseYml, contains('--split-debug-info=build/app/outputs/symbols-foss-universal'));
+      expect(releaseYml, contains('--split-debug-info=build/app/outputs/symbols-foss-split'));
       expect(releaseYml, contains('name: portfolio-pulse-debug-symbols'));
       expect(releaseYml, contains('Verify tag matches pubspec.yaml version'));
+      expect(releaseYml, contains('./gradlew :app:testDebugUnitTest'));
+      expect(releaseYml, contains('./gradlew -Pfoss=true verifyFossDependencies'));
+      expect(releaseYml, contains('GITHUB_REPO_OWNER'));
+      expect(releaseYml, contains('GITHUB_REPO_NAME'));
       expect(releaseYml, contains('portfolio-pulse-\${VERSION_TAG}-arm64-v8a.apk'));
       expect(releaseYml, contains('portfolio-pulse-\${VERSION_TAG}-universal.apk'));
+      expect(releaseYml, contains('portfolio-pulse-\${VERSION_TAG}-foss-arm64-v8a.apk'));
+      expect(releaseYml, contains('portfolio-pulse-\${VERSION_TAG}-foss-universal.apk'));
+      expect(releaseYml, contains('escape_java_property'));
+      expect(releaseYml, isNot(contains("printf 'storePassword=%s\\n'")));
     });
 
-    test('pubspec.yaml pins intl, analysis_options analyzes packages, and keystore script avoids CLI passwords',
+    test('pubspec.yaml pins intl, analysis_options analyzes packages, keystore script fixes PKCS12 & escaping, and ProGuard has no blanket keeps',
         () async {
       final pubspec = await File('pubspec.yaml').readAsString();
       expect(pubspec, isNot(contains('intl: any')));
@@ -115,10 +115,49 @@ void main() {
       expect(analysisOpts, isNot(contains('packages/**')));
 
       final keystoreSh = await File('scripts/generate_release_keystore.sh').readAsString();
+      expect(keystoreSh, contains('-storetype PKCS12'));
+      expect(keystoreSh, contains('KEY_PASS="\$STORE_PASS"'));
       expect(keystoreSh, contains('-storepass:env'));
       expect(keystoreSh, contains('-keypass:env'));
+      expect(keystoreSh, contains('escape_java_property'));
       expect(keystoreSh, isNot(contains('-storepass "')));
       expect(keystoreSh, isNot(contains('-keypass "')));
+
+      final proguard = await File('android/app/proguard-rules.pro').readAsString();
+      expect(proguard, isNot(contains('-keep class io.flutter.**')));
+      expect(proguard, isNot(contains('-keep class io.flutter.plugins.**')));
+      expect(proguard, isNot(contains('-keep class com.portfoliopulse.portfolio_pulse.**')));
+      expect(proguard, isNot(contains('-keep class com.tom_roush.pdfbox.**')));
+      expect(proguard, contains('io.flutter.plugins.GeneratedPluginRegistrant'));
+      expect(proguard, contains('com.tom_roush.pdfbox.pdmodel.encryption.SecurityHandler'));
+      expect(proguard, contains('androidx.work.impl.WorkDatabase_Impl'));
+    });
+
+    test('GitHubUpdateService.selectBestApkAsset never confuses standard and FOSS APKs', () {
+      final mixedReleaseAssets = [
+        {'name': 'portfolio-pulse-v1.10.6-arm64-v8a.apk', 'browser_download_url': 'https://github.com/x/arm64.apk'},
+        {'name': 'portfolio-pulse-v1.10.6-foss-arm64-v8a.apk', 'browser_download_url': 'https://github.com/x/foss-arm64.apk'},
+        {'name': 'portfolio-pulse-v1.10.6-foss-universal.apk', 'browser_download_url': 'https://github.com/x/foss-u.apk'},
+        {'name': 'portfolio-pulse-v1.10.6-foss-x86_64.apk', 'browser_download_url': 'https://github.com/x/foss-x86_64.apk'},
+        {'name': 'portfolio-pulse-v1.10.6-universal.apk', 'browser_download_url': 'https://github.com/x/u.apk'},
+        {'name': 'portfolio-pulse-v1.10.6-x86_64.apk', 'browser_download_url': 'https://github.com/x/x86_64.apk'},
+      ];
+      expect(
+        GitHubUpdateService.selectBestApkAsset(mixedReleaseAssets, 'x86_64')?['name'],
+        'portfolio-pulse-v1.10.6-x86_64.apk',
+      );
+      expect(
+        GitHubUpdateService.selectBestApkAsset(mixedReleaseAssets, 'riscv64')?['name'],
+        'portfolio-pulse-v1.10.6-universal.apk',
+      );
+      expect(
+        GitHubUpdateService.selectBestApkAsset(mixedReleaseAssets, 'x86_64', foss: true)?['name'],
+        'portfolio-pulse-v1.10.6-foss-x86_64.apk',
+      );
+      expect(
+        GitHubUpdateService.selectBestApkAsset(mixedReleaseAssets, 'riscv64', foss: true)?['name'],
+        'portfolio-pulse-v1.10.6-foss-universal.apk',
+      );
     });
 
     test('AndroidManifest declares dataExtractionRules and MainActivity uses graceful shutdown()',
@@ -135,8 +174,9 @@ void main() {
       final mainActivity = await File(
         'android/app/src/main/kotlin/com/portfoliopulse/portfolio_pulse/MainActivity.kt',
       ).readAsString();
-      expect(mainActivity, contains('bgExecutor.shutdown()'));
-      expect(mainActivity, isNot(contains('bgExecutor.shutdownNow()')));
+      expect(mainActivity, contains('safExecutor.shutdown()'));
+      expect(mainActivity, contains('pdfExecutor.shutdown()'));
+      expect(mainActivity, isNot(contains('shutdownNow()')));
     });
   });
 
@@ -817,7 +857,7 @@ Montant net : 520,00 EUR
         lastModifiedLocal: DateTime(2026, 1, 1),
       );
 
-      final ctrl = _TestPortfolioController(
+      final ctrl = _testPortfolioController(
         PortfolioState(
           isLoading: false,
           client: client,
@@ -884,7 +924,7 @@ Montant net : 520,00 EUR
         format: PortfolioFileFormat.zip,
         lastModifiedLocal: DateTime(2026, 5, 10),
       );
-      final ctrl = _TestPortfolioController(
+      final ctrl = _testPortfolioController(
         PortfolioState(
           isLoading: false,
           client: client,
@@ -975,7 +1015,7 @@ Montant net : 520,00 EUR
         format: PortfolioFileFormat.zip,
         lastModifiedLocal: DateTime(2026, 6, 1),
       );
-      final ctrl = _TestPortfolioController(
+      final ctrl = _testPortfolioController(
         PortfolioState(
           isLoading: false,
           client: client,

@@ -52,26 +52,21 @@ class _FakeStorageRepository extends PortfolioStorageRepository {
   }
 }
 
-class _TestPortfolioController extends PortfolioController {
-  _TestPortfolioController(
-    super.storage,
-    super.quotes,
-    super.drive,
-    PortfolioState initial,
-  ) : super(autoInit: false) {
-    // ignore: invalid_use_of_protected_member
-    state = initial;
-  }
-
-  void setTestState(PortfolioState next) {
-    // ignore: invalid_use_of_protected_member
-    state = next;
-  }
-}
+PortfolioController _testPortfolioController(
+  PortfolioStorageRepository storage,
+  Object? quotes,
+  Object? drive,
+  PortfolioState initial,
+) =>
+    PortfolioController(
+      storage: storage,
+      initialState: initial,
+      autoInit: false,
+    );
 
 Widget _wrapWithProviders(
   Widget child, {
-  required _TestPortfolioController controller,
+  required PortfolioController controller,
   required _FakeStorageRepository storage,
 }) {
   AppFormatters.defaultLocale = 'fr_FR';
@@ -132,7 +127,7 @@ void main() {
     );
 
     final storage = _FakeStorageRepository();
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),
@@ -158,7 +153,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Switch to Portfolio B where that security UUID does not exist.
-    ctrl.setTestState(
+    ctrl.setStateForTest(
       PortfolioState(
         isLoading: false,
         client: clientB,
@@ -186,7 +181,7 @@ void main() {
       lastModifiedLocal: DateTime(2026, 6, 15),
     );
     final storage = _FakeStorageRepository();
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),
@@ -254,7 +249,7 @@ void main() {
       lastModifiedLocal: DateTime(2026, 6, 15),
     );
     final storage = _FakeStorageRepository();
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),
@@ -355,7 +350,7 @@ void main() {
       lastModifiedLocal: DateTime(2026, 6, 15),
     );
     final storage = _FakeStorageRepository();
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),
@@ -459,7 +454,7 @@ void main() {
       lastModifiedLocal: DateTime(2026, 6, 15),
     );
     final storage = _FakeStorageRepository();
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),
@@ -530,7 +525,7 @@ void main() {
       lastModifiedLocal: DateTime(2026, 6, 15),
     );
     final storage = _FakeStorageRepository();
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),
@@ -589,7 +584,7 @@ void main() {
       lastModifiedLocal: DateTime(2026, 6, 15),
     );
     final storage = _FakeStorageRepository();
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),
@@ -692,7 +687,7 @@ void main() {
       lastModifiedLocal: DateTime(2026, 6, 15),
     );
     final storage = _FakeStorageRepository()..failNextSave = true;
-    final ctrl = _TestPortfolioController(
+    final ctrl = _testPortfolioController(
       storage,
       LiveQuoteService(),
       GoogleDriveSyncService(),

@@ -54,15 +54,11 @@ void main() {
         overrides: [
           useIsolateAnalyticsProvider.overrideWithValue(false),
           portfolioProvider.overrideWith((ref) {
-            final ctrl = PortfolioController(
-              ref.read(storageRepositoryProvider),
-              ref.read(liveQuoteServiceProvider),
-              ref.read(driveSyncServiceProvider),
+            return PortfolioController(
+              storage: ref.read(storageRepositoryProvider),
+              initialState: initialState,
               autoInit: false,
             );
-            // ignore: invalid_use_of_protected_member
-            ctrl.state = initialState;
-            return ctrl;
           }),
         ],
         child: MaterialApp(
@@ -198,15 +194,11 @@ void main() {
         overrides: [
           useIsolateAnalyticsProvider.overrideWithValue(false),
           portfolioProvider.overrideWith((ref) {
-            final ctrl = PortfolioController(
-              ref.read(storageRepositoryProvider),
-              ref.read(liveQuoteServiceProvider),
-              ref.read(driveSyncServiceProvider),
+            return PortfolioController(
+              storage: ref.read(storageRepositoryProvider),
+              initialState: initialState,
               autoInit: false,
             );
-            // ignore: invalid_use_of_protected_member
-            ctrl.state = initialState;
-            return ctrl;
           }),
         ],
         child: MaterialApp(

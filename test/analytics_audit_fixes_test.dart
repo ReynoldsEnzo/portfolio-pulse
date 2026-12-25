@@ -3,9 +3,7 @@ import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
-import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/domain/engine/portfolio_analytics.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
 import 'package:portfolio_pulse/domain/parser/portfolio_xml_codec.dart';
@@ -876,9 +874,7 @@ void main() {
           useIsolateAnalyticsProvider.overrideWithValue(true),
           portfolioProvider.overrideWith((ref) {
             return PortfolioController(
-              repo,
-              LiveQuoteService(),
-              GoogleDriveSyncService(),
+              storage: repo,
               autoInit: false,
             );
           }),

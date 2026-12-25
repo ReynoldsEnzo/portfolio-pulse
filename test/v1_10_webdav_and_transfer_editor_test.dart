@@ -13,9 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:portfolio_pulse/core/formatting/formatters.dart';
 import 'package:portfolio_pulse/core/l10n/generated/app_localizations.dart';
 import 'package:portfolio_pulse/core/theme/app_theme.dart';
-import 'package:portfolio_pulse/data/quotes/quote_service.dart';
 import 'package:portfolio_pulse/data/storage/portfolio_storage.dart';
-import 'package:portfolio_pulse/data/sync/google_drive_sync_service.dart';
 import 'package:portfolio_pulse/data/sync/webdav_sync_service.dart';
 import 'package:portfolio_pulse/domain/engine/portfolio_analytics.dart';
 import 'package:portfolio_pulse/domain/models/portfolio_models.dart';
@@ -233,9 +231,7 @@ void main() {
           final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
           await repo.importBytes(displayName: 'Transfer Test', bytes: bytes);
           ctrl = PortfolioController(
-            repo,
-            LiveQuoteService(),
-            GoogleDriveSyncService(),
+            storage: repo,
             autoInit: false,
           );
           await ctrl.initialize();
@@ -346,9 +342,7 @@ void main() {
           final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
           await repo.importBytes(displayName: 'Transfer BC', bytes: bytes);
           ctrl = PortfolioController(
-            repo,
-            LiveQuoteService(),
-            GoogleDriveSyncService(),
+            storage: repo,
             autoInit: false,
           );
           await ctrl.initialize();

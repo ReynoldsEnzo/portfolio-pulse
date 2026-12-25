@@ -92,7 +92,13 @@ class _FakeDriveApiSession implements DriveApiSession {
   }
 
   @override
-  Future<DriveFileSummary> updateExistingFile(String fileId, Uint8List bytes) async {
+  Future<DriveFileSummary> updateExistingFile(
+    String fileId,
+    Uint8List bytes, {
+    String? ifMatchEtag,
+    String? expectedMd5,
+    String? expectedVersion,
+  }) async {
     if (onUpdate != null) return onUpdate!(fileId, bytes);
     return metadata;
   }
@@ -115,6 +121,9 @@ class _FakeDriveTransport implements GoogleDriveTransport {
 
   @override
   bool get isPlatformSupported => true;
+
+  @override
+  Future<bool> isConfigurationReady() async => true;
 
   @override
   Future<DriveAccount?> signIn({bool silent = false}) async => currentUser;
@@ -198,19 +207,19 @@ void main() {
       );
 
       final ctrl = PortfolioController(
-        repo,
-        LiveQuoteService(),
-        drive,
+        storage: repo,
         vault: vault,
         autoInit: false,
       );
+      final crud = PortfolioCrudService(ctrl.mutateClient);
+      final sync = SyncCoordinator(controller: ctrl, drive: drive);
 
       // Start on Portfolio A
       await ctrl.switchPortfolio(entryA);
       expect(ctrl.testState.activeEntry?.id, entryA.id);
 
       // Start Drive upload for A (blocks on finishUpload)
-      final syncFuture = ctrl.syncWithGoogleDrive();
+      final syncFuture = sync.syncWithGoogleDrive();
       await uploadStarted.future;
 
       // User switches to Portfolio B while A is still uploading
@@ -236,7 +245,7 @@ void main() {
 
       // Next mutation on B MUST write to B's file, leaving A's file intact!
       final newAcc = Account(name: 'B Cash Account', currencyCode: 'EUR');
-      await ctrl.saveAccount(newAcc);
+      await crud.saveAccount(newAcc);
 
       final decodedA = await repo.loadFromEntry(entryA);
       final decodedB = await repo.loadFromEntry(entryB);
@@ -285,20 +294,20 @@ void main() {
       );
 
       final ctrl = PortfolioController(
-        repo,
-        LiveQuoteService(),
-        drive,
+        storage: repo,
         vault: vault,
         autoInit: false,
       );
+      final crud = PortfolioCrudService(ctrl.mutateClient);
+      final sync = SyncCoordinator(controller: ctrl, drive: drive);
       await ctrl.switchPortfolio(entryA);
 
       // Start upload
-      final syncFuture = ctrl.syncWithGoogleDrive();
+      final syncFuture = sync.syncWithGoogleDrive();
       await uploadStarted.future;
 
       // User makes a local edit while upload is in flight
-      await ctrl.saveAccount(Account(name: 'Edited During Upload', currencyCode: 'EUR'));
+      await crud.saveAccount(Account(name: 'Edited During Upload', currencyCode: 'EUR'));
 
       // Upload finishes for the pre-edit snapshot
       finishUpload.complete(
@@ -359,18 +368,18 @@ void main() {
         ),
       );
       final ctrlUpload = PortfolioController(
-        repo,
-        fakeQuotes,
-        driveUpload,
+        storage: repo,
         vault: vault,
         autoInit: false,
       );
+      final syncUpload = SyncCoordinator(controller: ctrlUpload, drive: driveUpload);
+      final quotesUpload = QuoteRefreshService(ctrlUpload, quotes: fakeQuotes);
       await ctrlUpload.switchPortfolio(entryA);
 
-      final uploadFuture = ctrlUpload.syncWithGoogleDrive();
+      final uploadFuture = syncUpload.syncWithGoogleDrive();
       await uploadStarted.future;
       final revBeforeQuotes = ctrlUpload.testState.revision;
-      await ctrlUpload.refreshLiveQuotes();
+      await quotesUpload.refreshLiveQuotes();
       expect(ctrlUpload.testState.revision, greaterThan(revBeforeQuotes));
 
       finishUpload.complete(
@@ -409,18 +418,18 @@ void main() {
         ),
       );
       final ctrlDownload = PortfolioController(
-        repo,
-        fakeQuotes,
-        driveDownload,
+        storage: repo,
         vault: vault,
         autoInit: false,
       );
+      final syncDownload = SyncCoordinator(controller: ctrlDownload, drive: driveDownload);
+      final quotesDownload = QuoteRefreshService(ctrlDownload, quotes: fakeQuotes);
       final latestEntryA = (await repo.listEntries()).firstWhere((e) => e.id == entryA.id);
       await ctrlDownload.switchPortfolio(latestEntryA);
 
-      final downloadFuture = ctrlDownload.syncWithGoogleDrive();
+      final downloadFuture = syncDownload.syncWithGoogleDrive();
       await downloadStarted.future;
-      await ctrlDownload.refreshLiveQuotes();
+      await quotesDownload.refreshLiveQuotes();
 
       finishDownload.complete((
         DriveFileSummary(
@@ -456,18 +465,19 @@ void main() {
       final (entryB, _) = await repo.importBytes(displayName: 'WebDAV B', bytes: bytesB);
 
       final ctrl = PortfolioController(
-        repo,
-        _FakeLiveQuoteService(),
-        GoogleDriveSyncService(),
+        storage: repo,
         vault: vault,
         autoInit: false,
       );
+      final crud = PortfolioCrudService(ctrl.mutateClient);
+      final sync = SyncCoordinator(controller: ctrl);
+      final quotes = QuoteRefreshService(ctrl, quotes: _FakeLiveQuoteService());
       await ctrl.switchPortfolio(entryA);
 
       // 1. Mid-upload local edit preserves hasUnsyncedChanges == true
       final snap1 = ctrl.captureSyncSnapshot()!;
-      await ctrl.saveAccount(Account(name: 'Mid-Upload Edit', currencyCode: 'EUR'));
-      await ctrl.updateActiveEntryWebDav(
+      await crud.saveAccount(Account(name: 'Mid-Upload Edit', currencyCode: 'EUR'));
+      await sync.updateActiveEntryWebDav(
         href: '/remote/a.portfolio',
         etag: 'etag-1',
         entryId: snap1.entryId,
@@ -479,8 +489,8 @@ void main() {
 
       // 2. Mid-upload non-persisted quote refresh does NOT prevent clearing hasUnsyncedChanges
       final snap2 = ctrl.captureSyncSnapshot()!;
-      await ctrl.refreshLiveQuotes();
-      await ctrl.updateActiveEntryWebDav(
+      await quotes.refreshLiveQuotes();
+      await sync.updateActiveEntryWebDav(
         href: '/remote/a.portfolio',
         etag: 'etag-2',
         entryId: snap2.entryId,
@@ -493,7 +503,7 @@ void main() {
       // 3. Mid-upload switch A -> B stamps ONLY A and never corrupts B
       final snap3 = ctrl.captureSyncSnapshot()!;
       await ctrl.switchPortfolio(entryB);
-      await ctrl.updateActiveEntryWebDav(
+      await sync.updateActiveEntryWebDav(
         href: '/remote/a.portfolio',
         etag: 'etag-3',
         entryId: snap3.entryId,
@@ -550,20 +560,20 @@ void main() {
       );
 
       final ctrl = PortfolioController(
-        repo,
-        LiveQuoteService(),
-        GoogleDriveSyncService(),
+        storage: repo,
         vault: vault,
         autoInit: false,
       );
+      final crud = PortfolioCrudService(ctrl.mutateClient);
+      final files = PortfolioFilesService(ctrl);
       await ctrl.switchPortfolio(entryA);
 
       // Start an in-flight SAF save on A so deleteEntry(A) waits on the write queue.
-      final pendingSave = ctrl.saveAccount(Account(name: 'Trigger Queue', currencyCode: 'EUR'));
+      final pendingSave = crud.saveAccount(Account(name: 'Trigger Queue', currencyCode: 'EUR'));
       await safWriteStarted.future;
 
       // Start deleting active Portfolio A while the write queue is busy.
-      final deleteFuture = ctrl.deletePortfolioFile(entryA);
+      final deleteFuture = files.deletePortfolioFile(entryA);
 
       // User manually switches to Portfolio C before A finishes deleting!
       await ctrl.switchPortfolio(entryC);
@@ -803,17 +813,16 @@ void main() {
       final (entry, _) = await repo.importBytes(displayName: 'FX DCA', bytes: bytes);
 
       final ctrl = PortfolioController(
-        repo,
-        LiveQuoteService(),
-        GoogleDriveSyncService(),
+        storage: repo,
         vault: vault,
         autoInit: false,
       );
+      final crud = PortfolioCrudService(ctrl.mutateClient);
       await ctrl.switchPortfolio(entry);
-      ctrl.testState.client!.exchangeRates['EUR/USD'] = {DateTime(2026, 6, 15): 1.10};
+      ctrl.testState.client!.setExchangeRate('EUR/USD', DateTime(2026, 6, 15), 1.10);
 
       final loadedPlan = ctrl.testState.client!.plans.first;
-      await ctrl.executeInvestmentPlanNow(
+      await crud.executeInvestmentPlanNow(
         loadedPlan,
         customDate: DateTime(2026, 6, 15),
       );

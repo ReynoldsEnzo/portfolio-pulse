@@ -206,7 +206,8 @@ void main() {
       expect(forecast.months.length, 12);
       // 30€ scaled by (20 / 10) = 60€ projected for next October!
       expect(forecast.totalNext12Months, closeTo(60.0, 0.01));
-      expect(forecast.yieldOnCostBySecurityUuid[sec.uuid], closeTo(30.0 / 1100.0, 0.001));
+      // Share-scaled YoC: (€3/share * 20 current shares) / €1100 FIFO cost = 60 / 1100
+      expect(forecast.yieldOnCostBySecurityUuid[sec.uuid], closeTo(60.0 / 1100.0, 0.001));
     });
 
     test('BrokerPdfImporter detects Fortuneo, Bourse Direct, and Saxo Banque notices', () {

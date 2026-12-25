@@ -618,7 +618,7 @@ void main() {
           return oldSafBytes;
         },
         safWriterOverride: (_, _) async {
-          if (failSafWrite) throw const FileSystemException('Offline');
+          if (failSafWrite) return false;
           return true;
         },
       );
@@ -654,10 +654,8 @@ void main() {
         ],
       );
       failSafWrite = true;
-      await expectLater(
-        repo.saveClient(entry, editedClient, forceOverwriteSaf: true),
-        throwsA(isA<FileSystemException>()),
-      );
+      final savedOffline = await repo.saveClient(entry, editedClient, forceOverwriteSaf: true);
+      expect(savedOffline.hasUnsyncedChanges, isTrue);
       final localBytesAfterEdit = await File(entry.localPath).readAsBytes();
 
       // 3. Now let loadFromEntry resume with the stale oldSafBytes

@@ -306,7 +306,9 @@ Montant net : 850,00 EUR
       }
       expect(sec.getPriceOn(DateTime(2024, 1, 1)), closeTo(100.0, 0.01));
       expect(sec.getPriceOn(DateTime(2024, 1, 1 + 250)), closeTo(350.0, 0.01));
-      expect(sec.getPriceOn(DateTime(2023, 1, 1)), closeTo(100.0, 0.01));
+      // Dates predating all quotes must NOT backfill future prices
+      expect(sec.getPriceOn(DateTime(2023, 1, 1)), closeTo(0.0, 1e-9));
+      expect(sec.getPriceOnOrNull(DateTime(2023, 1, 1)), isNull);
 
       expect(LiveQuoteService.resolveCoinGeckoId(sec), 'bitcoin');
       expect(LiveQuoteService.chooseAdaptiveRange(DateTime(2026, 6, 1), now: DateTime(2026, 6, 15)), '1mo');
