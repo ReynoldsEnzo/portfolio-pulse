@@ -84,7 +84,7 @@ Download the latest APK from [**GitHub Releases**](https://github.com/ReynoldsEn
 All release APKs include `SHA256SUMS.txt`, verified automatically (fail-closed) by the built-in GitHub updater in **Settings → Updates (GitHub)**.
 
 ### F-Droid / IzzyOnDroid Readiness
-Portfolio Pulse includes full [`fastlane/metadata/android`](fastlane/metadata/android) store metadata (EN/DE/FR + screenshots) and a **100% Google-free FOSS build** (`pubspec_overrides.foss.yaml` + `-Pfoss=true --dart-define=FOSS_BUILD=true`) that drops `google_sign_in` (`play-services-auth`) and `googleapis` from pub/Gradle resolution entirely, strips the in-app updater and `REQUEST_INSTALL_PACKAGES`, and fails the Gradle build if any Google Play Services artifact leaks into the classpath.
+Portfolio Pulse includes full [`fastlane/metadata/android`](fastlane/metadata/android) store metadata (EN/DE/FR + screenshots) and a **100% Google-free FOSS build** (`pubspec_overrides.foss.yaml` + `--dart-define=FOSS_BUILD=true`, with Gradle `-Pfoss=true` also supported directly) that drops `google_sign_in` (`play-services-auth`) and `googleapis` from pub/Gradle resolution entirely, strips the in-app updater and `REQUEST_INSTALL_PACKAGES`, and fails the Gradle build if any Google Play Services artifact leaks into the classpath.
 
 ---
 
@@ -104,11 +104,14 @@ flutter build apk --release \
 # Optional FOSS / F-Droid build (100% Google-free: drops google_sign_in/googleapis, self-updater & REQUEST_INSTALL_PACKAGES)
 cp pubspec_overrides.foss.yaml pubspec_overrides.yaml
 flutter pub get
-flutter build apk --release -Pfoss=true \
+flutter build apk --release \
   --dart-define=FOSS_BUILD=true \
   --obfuscate --split-debug-info=build/app/outputs/symbols
-# (Add -PallowUnsignedRelease=true when building an unsigned APK for F-Droid signing;
-#  remove pubspec_overrides.yaml and re-run `flutter pub get` to return to standard builds.)
+# (Gradle automatically detects `FOSS_BUILD=true` from `--dart-define`; for direct Gradle
+#  tasks such as `./gradlew -Pfoss=true verifyFossDependencies` or an explicitly unsigned
+#  F-Droid build via `./gradlew -Pfoss=true -PallowUnsignedRelease=true assembleRelease`,
+#  pass `-Pfoss=true` directly to Gradle. Remove pubspec_overrides.yaml and re-run
+#  `flutter pub get` to return to standard builds.)
 
 # Run on Linux desktop
 flutter run -d linux

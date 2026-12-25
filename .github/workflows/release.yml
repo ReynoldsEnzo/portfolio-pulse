@@ -64,6 +64,9 @@ jobs:
       - name: Run unit, widget & integration tests
         run: flutter test
 
+      - name: Run Android Kotlin JVM unit tests
+        run: cd android && ./gradlew :app:testDebugUnitTest
+
       - name: Require release signing keystore
         if: env.HAS_KEYSTORE != 'true'
         run: |
@@ -82,33 +85,76 @@ jobs:
             echo "::error::One or more release keystore secrets (ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS) are missing."
             exit 1
           fi
+          umask 077
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
-          {
-            printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
-            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
-            printf 'keyAlias=%s\n' "$KEY_ALIAS"
-            printf 'storeFile=upload-keystore.jks\n'
-          } > android/key.properties
+          chmod 600 android/app/upload-keystore.jks
+          python3 - <<'PY' > android/key.properties
+          import os
+
+          def escape_java_property(value: str) -> str:
+              out = []
+              for i, ch in enumerate(value):
+                  code = ord(ch)
+                  if ch == '\\':
+                      out.append('\\\\')
+                  elif ch == '\t':
+                      out.append('\\t')
+                  elif ch == '\n':
+                      out.append('\\n')
+                  elif ch == '\r':
+                      out.append('\\r')
+                  elif ch == '\f':
+                      out.append('\\f')
+                  elif ch in ('=', ':', '#', '!'):
+                      out.append('\\' + ch)
+                  elif ch == ' ' and i == 0:
+                      out.append('\\ ')
+                  elif code < 0x20 or code > 0x7E:
+                      u16 = ch.encode('utf-16-be')
+                      for j in range(0, len(u16), 2):
+                          unit = (u16[j] << 8) | u16[j + 1]
+                          out.append(f'\\u{unit:04x}')
+                  else:
+                      out.append(ch)
+              return ''.join(out)
+
+          print(f"storePassword={escape_java_property(os.environ['KEYSTORE_PASSWORD'])}")
+          print(f"keyPassword={escape_java_property(os.environ['KEY_PASSWORD'])}")
+          print(f"keyAlias={escape_java_property(os.environ['KEY_ALIAS'])}")
+          print("storeFile=upload-keystore.jks")
+          PY
+          chmod 600 android/key.properties
 
       - name: Build universal release APK (obfuscated)
+        env:
+          GITHUB_REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
           flutter build apk --release \
-            --dart-define=GITHUB_REPO_OWNER=${{ github.repository_owner }} \
+            --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
+            --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
             --obfuscate --split-debug-info=build/app/outputs/symbols-universal
           cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-universal/mapping.txt
 
       - name: Build split-per-ABI release APKs (obfuscated)
+        env:
+          GITHUB_REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
           flutter build apk --release --split-per-abi \
-            --dart-define=GITHUB_REPO_OWNER=${{ github.repository_owner }} \
+            --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
+            --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
             --obfuscate --split-debug-info=build/app/outputs/symbols-split
           cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-split/mapping.txt
 
       - name: Verify R8 preserved WorkDatabase_Impl constructor
         run: |
-          grep -A 25 "^androidx\.work\.impl\.WorkDatabase_Impl " build/app/outputs/mapping/release/mapping.txt | grep "<init>"
+          grep -A 25 "^androidx\.work\.impl\.WorkDatabase_Impl " build/app/outputs/symbols-universal/mapping.txt | grep "<init>"
+          grep -A 25 "^androidx\.work\.impl\.WorkDatabase_Impl " build/app/outputs/symbols-split/mapping.txt | grep "<init>"
 
-      - name: Prepare release artifacts
+      - name: Stage standard release APKs
         run: |
           PUBSPEC_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml | head -n 1)"
           if [ -z "$PUBSPEC_VERSION" ]; then
@@ -121,6 +167,77 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-arm64-v8a.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-armeabi-v7a.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-x86_64.apk"
+
+      - name: Configure & verify Google-free FOSS dependencies
+        run: |
+          cp pubspec_overrides.foss.yaml pubspec_overrides.yaml
+          flutter pub get
+          if grep -E "(google_sign_in|googleapis|_discoveryapis_commons)" pubspec.lock .flutter-plugins-dependencies; then
+            echo "::error::FOSS release build still contains Google dependencies!"
+            exit 1
+          fi
+          (cd android && ./gradlew -Pfoss=true verifyFossDependencies)
+          rm -rf build/app/outputs/flutter-apk build/app/outputs/mapping build/app/intermediates
+
+      - name: Build universal FOSS release APK (obfuscated)
+        env:
+          GITHUB_REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
+          flutter build apk --release \
+            --dart-define=FOSS_BUILD=true \
+            --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
+            --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
+            --obfuscate --split-debug-info=build/app/outputs/symbols-foss-universal
+          cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-foss-universal/mapping.txt
+
+      - name: Build split-per-ABI FOSS release APKs (obfuscated)
+        env:
+          GITHUB_REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
+          flutter build apk --release --split-per-abi \
+            --dart-define=FOSS_BUILD=true \
+            --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
+            --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
+            --obfuscate --split-debug-info=build/app/outputs/symbols-foss-split
+          cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-foss-split/mapping.txt
+
+      - name: Verify FOSS R8 rules and stripped REQUEST_INSTALL_PACKAGES
+        run: |
+          grep -A 25 "^androidx\.work\.impl\.WorkDatabase_Impl " build/app/outputs/symbols-foss-universal/mapping.txt | grep "<init>"
+          grep -A 25 "^androidx\.work\.impl\.WorkDatabase_Impl " build/app/outputs/symbols-foss-split/mapping.txt | grep "<init>"
+          AAPT2="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$AAPT2" ]; then
+            echo "::error::Could not locate aapt2 under Android SDK build-tools to verify FOSS permissions."
+            exit 1
+          fi
+          for apk in \
+            build/app/outputs/flutter-apk/app-release.apk \
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+            build/app/outputs/flutter-apk/app-x86_64-release.apk; do
+            if "$AAPT2" dump permissions "$apk" | grep -q "REQUEST_INSTALL_PACKAGES"; then
+              echo "::error::FOSS APK ${apk} still declares REQUEST_INSTALL_PACKAGES!"
+              exit 1
+            fi
+          done
+
+      - name: Prepare release artifacts
+        run: |
+          PUBSPEC_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml | head -n 1)"
+          if [ -z "$PUBSPEC_VERSION" ]; then
+            echo "::error::Could not parse version from pubspec.yaml."
+            exit 1
+          fi
+          VERSION_TAG="v${PUBSPEC_VERSION}"
+          cp build/app/outputs/flutter-apk/app-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-foss-universal.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-foss-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-foss-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-foss-x86_64.apk"
+          rm -f pubspec_overrides.yaml
           cd release-assets && sha256sum *.apk > SHA256SUMS.txt
 
       - name: Upload APK build artifacts
@@ -136,6 +253,8 @@ jobs:
           path: |
             build/app/outputs/symbols-universal/**
             build/app/outputs/symbols-split/**
+            build/app/outputs/symbols-foss-universal/**
+            build/app/outputs/symbols-foss-split/**
           retention-days: 90
 
   publish-release:

@@ -1,5 +1,5 @@
 import java.io.File
-import java.io.FileInputStream
+import java.util.Base64
 import java.util.Properties
 import org.gradle.api.GradleException
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
@@ -15,8 +15,31 @@ val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 val allowUnsignedRelease = project.hasProperty("allowUnsignedRelease") &&
     project.property("allowUnsignedRelease").toString().toBoolean()
-val isFossBuild = project.hasProperty("foss") &&
-    project.property("foss").toString().toBoolean()
+val dartDefines = if (project.hasProperty("dart-defines")) {
+    project.property("dart-defines").toString()
+        .split(",")
+        .mapNotNull { encoded ->
+            val trimmed = encoded.trim()
+            if (trimmed.isEmpty()) {
+                null
+            } else {
+                try {
+                    String(Base64.getDecoder().decode(trimmed), Charsets.UTF_8)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
+        }
+        .associate { entry ->
+            val idx = entry.indexOf('=')
+            if (idx >= 0) entry.substring(0, idx) to entry.substring(idx + 1) else entry to ""
+        }
+} else {
+    emptyMap()
+}
+val isFossBuild = (project.hasProperty("foss") &&
+    project.property("foss").toString().toBoolean()) ||
+    dartDefines["FOSS_BUILD"].equals("true", ignoreCase = true)
 
 var releaseKeystoreError: String? = null
 var releaseStoreFile: File? = null
@@ -27,7 +50,7 @@ if (!keystorePropertiesFile.exists()) {
         "-PallowUnsignedRelease=true for an explicitly unsigned F-Droid build). " +
         "Refusing to fall back to debug signing."
 } else {
-    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+    keystorePropertiesFile.bufferedReader(Charsets.UTF_8).use { keystoreProperties.load(it) }
     val requiredKeys = listOf("keyAlias", "keyPassword", "storeFile", "storePassword")
     val missingKeys = requiredKeys.filter { keystoreProperties.getProperty(it).isNullOrBlank() }
     if (missingKeys.isNotEmpty()) {
@@ -146,17 +169,24 @@ val verifyFossDependencies = tasks.register("verifyFossDependencies") {
         val forbiddenGroups = listOf(
             "com.google.android.gms",
             "com.google.firebase",
-            "com.google.android.play"
+            "com.google.android.play",
+            "com.google.android.datatransport",
+            "com.google.android.libraries.identity.googleid"
         )
         val configurationsToCheck = listOf("releaseCompileClasspath", "releaseRuntimeClasspath")
+        val checkedConfigs = mutableSetOf<String>()
         val offending = mutableSetOf<String>()
         for (configName in configurationsToCheck) {
             val cfg = configurations.findByName(configName) ?: continue
+            checkedConfigs.add(configName)
             for (component in cfg.incoming.resolutionResult.allComponents) {
                 when (val id = component.id) {
                     is ModuleComponentIdentifier -> {
                         if (forbiddenGroups.any { id.group == it || id.group.startsWith("$it.") } ||
-                            id.module.contains("google_sign_in", ignoreCase = true)
+                            id.module.contains("google_sign_in", ignoreCase = true) ||
+                            id.module.contains("play-services", ignoreCase = true) ||
+                            id.module.contains("play_services", ignoreCase = true) ||
+                            id.module.contains("firebase", ignoreCase = true)
                         ) {
                             offending.add("$configName -> ${id.group}:${id.module}:${id.version}")
                         }
@@ -171,6 +201,13 @@ val verifyFossDependencies = tasks.register("verifyFossDependencies") {
                     }
                 }
             }
+        }
+        if (checkedConfigs.size != configurationsToCheck.size) {
+            val missing = configurationsToCheck.filterNot { it in checkedConfigs }
+            throw GradleException(
+                "verifyFossDependencies could not inspect required Gradle configuration(s): " +
+                    missing.joinToString(", ")
+            )
         }
         if (offending.isNotEmpty()) {
             throw GradleException(
