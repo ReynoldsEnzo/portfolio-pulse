@@ -64,6 +64,9 @@ jobs:
       - name: Run unit, widget & integration tests
         run: flutter test
 
+      - name: Bootstrap Android Gradle wrapper & local.properties
+        run: flutter build apk --debug --config-only
+
       - name: Run Android Kotlin JVM unit tests
         run: cd android && ./gradlew :app:testDebugUnitTest
 
