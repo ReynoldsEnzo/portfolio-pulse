@@ -7,8 +7,9 @@
 # Usage:
 #   cp pubspec_overrides.foss.yaml pubspec_overrides.yaml
 #   flutter pub get
-#   flutter build apk --release -Pfoss=true --dart-define=FOSS_BUILD=true \
+#   flutter build apk --release --dart-define=FOSS_BUILD=true \
 #     --obfuscate --split-debug-info=build/app/outputs/symbols
+#   # Add --dart-define=ALLOW_UNSIGNED_RELEASE=true for unsigned F-Droid builds.
 dependency_overrides:
   portfolio_pulse_drive_sync:
     path: packages/portfolio_pulse_drive_sync_foss

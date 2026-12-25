@@ -13,8 +13,6 @@ plugins {
 
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
-val allowUnsignedRelease = project.hasProperty("allowUnsignedRelease") &&
-    project.property("allowUnsignedRelease").toString().toBoolean()
 val dartDefines = if (project.hasProperty("dart-defines")) {
     project.property("dart-defines").toString()
         .split(",")
@@ -37,6 +35,9 @@ val dartDefines = if (project.hasProperty("dart-defines")) {
 } else {
     emptyMap()
 }
+val allowUnsignedRelease = (project.hasProperty("allowUnsignedRelease") &&
+    project.property("allowUnsignedRelease").toString().toBoolean()) ||
+    dartDefines["ALLOW_UNSIGNED_RELEASE"].equals("true", ignoreCase = true)
 val isFossBuild = (project.hasProperty("foss") &&
     project.property("foss").toString().toBoolean()) ||
     dartDefines["FOSS_BUILD"].equals("true", ignoreCase = true)
@@ -47,7 +48,8 @@ if (!keystorePropertiesFile.exists()) {
     releaseKeystoreError =
         "Missing android/key.properties. Release builds require a release signing keystore " +
         "(run scripts/generate_release_keystore.sh, configure CI signing secrets, or pass " +
-        "-PallowUnsignedRelease=true for an explicitly unsigned F-Droid build). " +
+        "--dart-define=ALLOW_UNSIGNED_RELEASE=true / -PallowUnsignedRelease=true for an " +
+        "explicitly unsigned F-Droid build). " +
         "Refusing to fall back to debug signing."
 } else {
     keystorePropertiesFile.bufferedReader(Charsets.UTF_8).use { keystoreProperties.load(it) }
