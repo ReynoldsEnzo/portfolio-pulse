@@ -30,7 +30,7 @@ class QuoteUpdateSummary {
 /// plus live FX rates for multi-currency portfolios.
 class LiveQuoteService {
   static const int _maxConcurrency = 6;
-  static const String _userAgent = 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.11.0';
+  static const String _userAgent = 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.11.1';
   final http.Client _http;
   final DateTime Function() _now;
 

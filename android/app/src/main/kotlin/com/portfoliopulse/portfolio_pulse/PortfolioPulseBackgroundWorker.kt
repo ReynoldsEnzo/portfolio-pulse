@@ -727,7 +727,7 @@ class PortfolioPulseBackgroundWorker(
             connectTimeout = 8000
             readTimeout = 8000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "PortfolioPulse/1.11.0")
+            setRequestProperty("User-Agent", "PortfolioPulse/1.11.1")
         }
         return try {
             val code = conn.responseCode
@@ -755,7 +755,7 @@ class PortfolioPulseBackgroundWorker(
             connectTimeout = 8000
             readTimeout = 8000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "PortfolioPulse/1.11.0")
+            setRequestProperty("User-Agent", "PortfolioPulse/1.11.1")
         }
         return try {
             val code = conn.responseCode

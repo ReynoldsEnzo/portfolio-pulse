@@ -82,7 +82,7 @@ class WebDavSyncService {
     final token = base64Encode(utf8.encode('$username:$password'));
     return {
       'Authorization': 'Basic $token',
-      'User-Agent': 'PortfolioPulse/1.11.0',
+      'User-Agent': 'PortfolioPulse/1.11.1',
     };
   }
 

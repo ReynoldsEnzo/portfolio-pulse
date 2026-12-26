@@ -1,0 +1,3 @@
+• Sync, storage & security: serialized mutations, bidirectional WebDAV sync, Drive pagination, password-change prompts, SAF rollback & Android worker/lifecycle fixes.
+• Financial engine & codecs: chained transfers, normalized taxonomy weights, Sortino & short-transfer fixes, CoinGecko/split cache & XML/Protobuf/PDF DoS hardening.
+• UI & iOS/Android polish: nested taxonomies, dynamic FIRE sliders, sub-$1 charts, locked tabs, negative-zero formatting & l10n cleanup.

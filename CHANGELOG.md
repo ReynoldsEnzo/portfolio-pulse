@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.11.1 — Full Audit Hardening: Concurrency, Sync/SAF, Financial Engine, Codecs & Cross-Platform Polish
+
+- **Data Integrity, Concurrency & Storage**:
+  - Serialized all `PortfolioController` mutations and persistence through a single FIFO chain (`runSerializedMutation` / `mutateClient`), serialized `createManualBackup` through `_enqueueWrite`, and prevented `restoreSnapshot` from bumping `_portfolioEpoch` before backup decode/restore succeeds.
+  - Eliminated scope-filter edit/delete corruption via canonical live transaction resolution (`buildScopedUnifiedTransactions` / `resolveCanonicalTransaction`) and unified envelope dividend ownership rules so unrelated portfolios never steal shared-account dividends.
+  - Fixed iOS container relocation with `PortfolioFileEntry.relativePath` rebasing, aligned local `.xml`/`.portfolio` filename extensions & `zipEntryName` across `replaceFileBytesAtomic`, `restoreBackup`, and SAF reloads, and added strict SAF conflict detection + rollback ordering (`SafTruncationPolicy`).
+- **Cloud Sync, Passwords & Quotes**:
+  - Implemented true bidirectional WebDAV sync with fail-closed missing-ETag handling, cleared `hasUnsyncedChanges` and updated sync baselines on `SyncStatus.upToDate` (Drive & WebDAV), cleared stale Keystore passwords on decrypted reloads/restores, and surfaced structured password prompts when Desktop encryption passwords change across Drive, WebDAV, and SAF.
+  - Filtered Google Drive folders (`mimeType != 'application/vnd.google-apps.folder'`) and added `nextPageToken` pagination; fixed Drive conflict "Save copy" error handling & banner dismissal.
+  - Fixed `hydrateQuotesCache` to preserve CoinGecko daily history and `MANUAL` + `latestFeed` quotes across restarts, recomputed Yahoo split/dividend `'max'` overlap ratios before rescaling pre-`'max'` manual prices, and surfaced quote-refresh errors via both pull-to-refresh and the AppBar button.
+- **Financial Math, Codecs & PDF Importer**:
+  - Fixed TTWROR unfunded-buy/overdraft handling, multi-bracket XIRR convergence, DST-aware Yahoo quote dates, FIRE inflation & withdrawal-tax modeling, dividend 90-day ex-div lookback, `StatementOfAssets` unit FX / in-transit cash / unpaired `transferOut` shorts / `transferIn` short cover, same-day chained transfers (`P1 → P2 → P3`), unnormalized taxonomy sibling weights (`kommer.xml`), `N - 1` Sortino & zero-downside outperformer caps, and negative-category rebalance weights.
+  - Hardened XML & Protobuf codecs against DAG/recursion/size DoS (100 MB cap, anchor-once XStream refs, `maxPreservedNodes`, exact scientific-notation `PDecimalValue`, `nanos`, `transferIn` & `otherUpdatedAt` preservation, `sharesRaw: 0` on paired Buy/Sell account legs, and invalid FX rate rejection).
+  - Hardened `BrokerPdfImporter` with a single-pass 20 MB bounded tokenizer, bounded `readArray()` nesting depth, ISO 6166 Luhn ISIN validation, valid calendar-date scanning, summed fees/taxes, gross-to-net (`montant brut`) adjustment, and non-negative clamping.
+- **Android, iOS & UI Polish**:
+  - Split Android notification permission request codes, settled `pendingSafResult` in `onDestroy()`, guarded executor submissions against `RejectedExecutionException`, deduplicated `BackgroundAlertsScheduler` prompts & hashed DCA plan IDs (preserving Discreet Mode privacy), and pruned stale `SharedPreferences` cooldown keys in `PortfolioPulseBackgroundWorker`.
+  - Hid the GitHub APK updater card on iOS, localized `Info.plist` `NSFaceIDUsageDescription` and biometric unlock prompts, removed remaining hardcoded French error strings, and aligned `User-Agent` headers to `PortfolioPulse/1.11.1`.
+  - Eliminated infinite spinners on locked portfolios and analytics screens, added depth > 1 taxonomy rendering & negative pie-section clamping, removed benchmark `.take(8)` truncation, scaled FIRE simulator sliders dynamically for non-EUR/large portfolios, fixed sub-$1 price chart scaling/labels, fixed WebDAV status badges & upload button sync locking, eliminated `"-0.00 €"` negative-zero formatting, and isolated malformed stored price alerts.
+
+---
+
 ## v1.11.0 — Deep Security, Financial Math, Sync & Architecture Hardening + Official FOSS Releases
 
 - **Security & Privacy Hardening (Android & iOS)**:
