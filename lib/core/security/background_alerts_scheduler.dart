@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import '../../data/quotes/quote_service.dart';
 import '../../domain/models/portfolio_models.dart';
@@ -96,6 +97,7 @@ class BackgroundAlertsScheduler {
     }
 
     final dcaPayload = <Map<String, dynamic>>[];
+    final seenPlanCounts = <String, int>{};
     for (final plan in client.plans) {
       final sd = plan.startDate;
       final startIso =
@@ -103,13 +105,19 @@ class BackgroundAlertsScheduler {
       final acc = client.findAccountByUuid(plan.accountUuid);
       final sec = client.findSecurityByUuid(plan.securityUuid);
       final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
+      final effectiveInterval = plan.intervalMonths <= 0 ? 1 : plan.intervalMonths;
+      final basePlanKey =
+          '${plan.name}|${plan.securityUuid ?? ''}|${plan.portfolioUuid ?? ''}|${plan.accountUuid ?? ''}|$startIso|$effectiveInterval|${plan.amountRaw}';
+      final occurrence = seenPlanCounts.update(basePlanKey, (v) => v + 1, ifAbsent: () => 0);
+      // Hash the composite tuple so duplicate plans never collide AND raw amounts
+      // never leak into the serialized JSON ID under Discreet Mode.
       final stablePlanId =
-          '${plan.name}|${plan.securityUuid ?? ''}|${plan.portfolioUuid ?? ''}|${plan.accountUuid ?? ''}';
+          'dca_${sha256.convert(utf8.encode('$basePlanKey#$occurrence')).toString().substring(0, 24)}';
       dcaPayload.add({
         'id': stablePlanId,
         'name': plan.name,
         'startDate': startIso,
-        'intervalMonths': plan.intervalMonths <= 0 ? 1 : plan.intervalMonths,
+        'intervalMonths': effectiveInterval,
         'amountLabel': AppFormatters.currency(
           plan.amount,
           currencyCode: planCurrency,
@@ -118,17 +126,19 @@ class BackgroundAlertsScheduler {
       });
     }
 
+    bool requestedPermissionAlready = false;
     if (requestPermission &&
         bridge.supportsLocalNotifications &&
         (alertPayload.isNotEmpty || dcaPayload.isNotEmpty)) {
       await bridge.requestNotificationPermission();
+      requestedPermissionAlready = true;
     }
 
     return bridge.scheduleBackgroundAlerts(
       alertsJson: jsonEncode(alertPayload),
       dcaJson: jsonEncode(dcaPayload),
       lang: configuredLang,
-      requestPermission: requestPermission,
+      requestPermission: requestPermission && !requestedPermissionAlready,
     );
   }
 }

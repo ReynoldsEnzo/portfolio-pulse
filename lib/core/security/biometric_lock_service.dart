@@ -47,7 +47,7 @@ class BiometricLockService {
   }
 
   Future<bool> authenticate({
-    String reason = 'Authentifiez-vous avec votre empreinte digitale pour ouvrir Portfolio Pulse',
+    String reason = 'Authenticate to unlock Portfolio Pulse',
     bool biometricOnly = false,
   }) async {
     if (!isPlatformSupported) return false; // Fail-closed on unsupported platforms

@@ -228,8 +228,16 @@ class _RiskMetricsEngine {
       final diff = r - dailyRf;
       if (diff < 0) downsideSqSum += diff * diff;
     }
-    final downsideDev = sqrt(downsideSqSum / dailyReturns.length) * sqrt(periodsPerYear);
-    final sortino = downsideDev > 1e-6 ? annualizedExcess / downsideDev : 0.0;
+    // Use (N - 1) sample denominator matching _computeAnnualizedVolatility so Sharpe
+    // and Sortino are computed on the exact same unbiased variance basis.
+    final downsideDev =
+        sqrt(downsideSqSum / (dailyReturns.length - 1)) * sqrt(periodsPerYear);
+    // When annualized excess return is positive with zero downside deviations, report a
+    // high finite cap (99.99) instead of 0.0 so zero-downside outperformers are never
+    // ranked below portfolios with actual downside volatility.
+    final sortino = downsideDev > 1e-6
+        ? annualizedExcess / downsideDev
+        : (annualizedExcess > 1e-6 ? 99.99 : 0.0);
     return (sharpe, sortino);
   }
 

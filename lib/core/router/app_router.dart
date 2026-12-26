@@ -125,6 +125,17 @@ class _MainShellScaffold extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final hasLoadedClient = ref.watch(portfolioProvider.select((s) => s.client != null));
+    // When no portfolio is unlocked/loaded (e.g. locked encrypted file), prevent bottom
+    // tabs from landing on analytics/transaction infinite spinners — redirect back to
+    // Dashboard (index 0 recovery view) while still keeping More/Settings (index 3) reachable.
+    if (!hasLoadedClient &&
+        (navigationShell.currentIndex == 1 || navigationShell.currentIndex == 2)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (navigationShell.currentIndex == 1 || navigationShell.currentIndex == 2) {
+          navigationShell.goBranch(0, initialLocation: true);
+        }
+      });
+    }
     return Scaffold(
       body: navigationShell,
       floatingActionButton: (navigationShell.currentIndex <= 2 && hasLoadedClient)
@@ -138,10 +149,13 @@ class _MainShellScaffold extends ConsumerWidget {
           : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: navigationShell.currentIndex,
-        onDestinationSelected: (idx) => navigationShell.goBranch(
-          idx,
-          initialLocation: idx == navigationShell.currentIndex,
-        ),
+        onDestinationSelected: (idx) {
+          final targetIdx = (!hasLoadedClient && (idx == 1 || idx == 2)) ? 0 : idx;
+          navigationShell.goBranch(
+            targetIdx,
+            initialLocation: targetIdx == navigationShell.currentIndex,
+          );
+        },
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.space_dashboard_outlined),

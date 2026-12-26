@@ -144,29 +144,45 @@ class _GoogleDriveApiSession implements DriveApiSession {
 
   @override
   Future<List<DriveFileSummary>> listPortfolioFiles() async {
-    final res = await _api.files
-        .list(
-          q: "trashed = false and (name contains '.portfolio' or name contains '.xml')",
-          $fields: 'files(id, name, md5Checksum, modifiedTime, size, version)',
-          orderBy: 'modifiedTime desc',
-          pageSize: 50,
-        )
-        .timeout(_requestTimeout);
+    const int maxPages = 20;
+    final summaries = <DriveFileSummary>[];
+    final seenIds = <String>{};
+    String? pageToken;
+    int pagesFetched = 0;
 
-    final files = res.files ?? const <drive.File>[];
-    return files
-        .where((f) => f.id != null && f.name != null)
-        .map(
-          (f) => DriveFileSummary(
-            id: f.id!,
-            name: f.name!,
+    do {
+      final res = await _api.files
+          .list(
+            q: "trashed = false and mimeType != 'application/vnd.google-apps.folder' "
+                "and (name contains '.portfolio' or name contains '.xml')",
+            $fields: 'nextPageToken, files(id, name, md5Checksum, modifiedTime, size, version)',
+            orderBy: 'modifiedTime desc',
+            pageSize: 100,
+            pageToken: pageToken,
+          )
+          .timeout(_requestTimeout);
+
+      final files = res.files ?? const <drive.File>[];
+      for (final f in files) {
+        final id = f.id;
+        final name = f.name;
+        if (id == null || name == null || !seenIds.add(id)) continue;
+        summaries.add(
+          DriveFileSummary(
+            id: id,
+            name: name,
             md5Checksum: f.md5Checksum,
             modifiedTime: f.modifiedTime,
             sizeBytes: int.tryParse(f.size ?? ''),
             version: f.version,
           ),
-        )
-        .toList();
+        );
+      }
+      pageToken = res.nextPageToken;
+      pagesFetched++;
+    } while (pageToken != null && pageToken.isNotEmpty && pagesFetched < maxPages);
+
+    return summaries;
   }
 
   @override

@@ -42,7 +42,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Portfolio Pulse utilise Face ID / Touch ID pour protéger l'accès à votre portefeuille.</string>
+	<string>Portfolio Pulse uses Face ID / Touch ID to protect access to your portfolio.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

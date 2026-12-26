@@ -1146,7 +1146,7 @@ class PortfolioCrudService {
             currencyCode: txCurrency,
             fees: fees,
             taxes: plan.taxes,
-            note: 'Plan DCA : ${plan.name}',
+            note: 'DCA: ${plan.name}',
             grossValueUnit: grossValueUnit,
           );
           if (port.transactions.isNotEmpty) {

@@ -1579,11 +1579,16 @@ class PortfolioStorageRepository {
     return files;
   }
 
-  /// Creates an explicit local snapshot backup of [entry] (same rotating pool of 5).
-  Future<File?> createManualBackup(PortfolioFileEntry entry) async {
-    final target = File(entry.localPath);
-    if (!await target.exists()) return null;
-    return _createBackup(entry.id, target);
+  /// Creates an explicit local snapshot backup of [entry] (same rotating pool of 5),
+  /// serialized through `_enqueueWrite` so it can never race with saves, renames, or deletes.
+  Future<File?> createManualBackup(PortfolioFileEntry entry) {
+    return _enqueueWrite(entry.id, () async {
+      _ensureNotDeleted(entry.id);
+      final current = await _readLatestEntry(entry);
+      final target = File(current.localPath);
+      if (!await target.exists()) return null;
+      return _createBackup(current.id, target);
+    });
   }
 
   /// Restores [backupFile] onto [entry.localPath] after safely backing up the current file first.

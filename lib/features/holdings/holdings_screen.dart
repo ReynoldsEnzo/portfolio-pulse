@@ -345,7 +345,9 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
 
   List<PieChartSectionData> _buildDonutSections(StatementOfAssets stmt) {
     final sections = <PieChartSectionData>[];
-    final top = stmt.positions.take(6).toList();
+    final positivePositions =
+        stmt.positions.where((p) => p.marketValueBase > 1e-6).toList();
+    final top = positivePositions.take(6).toList();
     double accounted = 0.0;
     for (int i = 0; i < top.length; i++) {
       accounted += top[i].marketValueBase;
@@ -358,7 +360,9 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
         ),
       );
     }
-    final others = (stmt.totalSecuritiesBase - accounted).clamp(0.0, double.infinity);
+    final totalPositiveSecurities =
+        positivePositions.fold<double>(0.0, (s, p) => s + p.marketValueBase);
+    final others = (totalPositiveSecurities - accounted).clamp(0.0, double.infinity);
     if (others > 1) {
       sections.add(
         PieChartSectionData(

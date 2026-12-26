@@ -1,9 +1,16 @@
+import 'dart:math' show pow;
 import 'package:intl/intl.dart';
 import '../../domain/models/portfolio_client.dart';
 
 class AppFormatters {
   /// Global active locale synchronized with `appSettingsProvider` (`'en_US'`, `'de_DE'`, or `'fr_FR'`).
   static String defaultLocale = 'en_US';
+
+  static double _normalizeZero(double value, int decimals) {
+    if (!value.isFinite) return value;
+    final eps = 0.5 / pow(10, decimals);
+    return value.abs() < eps ? 0.0 : value;
+  }
 
   static String currency(
     double value, {
@@ -14,6 +21,8 @@ class AppFormatters {
     String? locale,
   }) {
     if (discreet) return '•••••';
+    if (!value.isFinite) return '—';
+    final normalized = _normalizeZero(value, decimals);
     final loc = locale ?? defaultLocale;
     final symbol = currencySymbol(currencyCode);
     final fmt = NumberFormat.currency(
@@ -21,9 +30,9 @@ class AppFormatters {
       symbol: symbol,
       decimalDigits: decimals,
     );
-    final formatted = fmt.format(value.abs());
-    if (value < 0) return '-$formatted';
-    if (signed && value > 0) return '+$formatted';
+    final formatted = fmt.format(normalized.abs());
+    if (normalized < 0) return '-$formatted';
+    if (signed && normalized > 0) return '+$formatted';
     return formatted;
   }
 
@@ -34,13 +43,15 @@ class AppFormatters {
     String? locale,
   }) {
     if (discreet) return '••••';
+    if (!value.isFinite) return '—';
+    final normalized = _normalizeZero(value, 1);
     final symbol = currencySymbol(currencyCode);
     final fmt = NumberFormat.compactCurrency(
       locale: locale ?? defaultLocale,
       symbol: symbol,
       decimalDigits: 1,
     );
-    return fmt.format(value);
+    return fmt.format(normalized);
   }
 
   static String percent(
@@ -50,25 +61,27 @@ class AppFormatters {
     String? locale,
   }) {
     if (ratio.isNaN || ratio.isInfinite) return '—';
-    final pct = ratio * 100.0;
+    final normalized = _normalizeZero(ratio * 100.0, decimals);
     final fmt = NumberFormat.decimalPatternDigits(
       locale: locale ?? defaultLocale,
       decimalDigits: decimals,
     );
-    final str = '${fmt.format(pct.abs())} %';
-    if (pct < 0) return '-$str';
-    if (signed && pct > 0) return '+$str';
+    final str = '${fmt.format(normalized.abs())} %';
+    if (normalized < 0) return '-$str';
+    if (signed && normalized > 0) return '+$str';
     return str;
   }
 
   static String shares(double value, {bool discreet = false, String? locale}) {
     if (discreet) return '••••';
-    final decimals = (value - value.roundToDouble()).abs() < 1e-6 ? 0 : 4;
+    if (!value.isFinite) return '—';
+    final normalized = value.abs() < 1e-6 ? 0.0 : value;
+    final decimals = (normalized - normalized.roundToDouble()).abs() < 1e-6 ? 0 : 4;
     final fmt = NumberFormat.decimalPatternDigits(
       locale: locale ?? defaultLocale,
       decimalDigits: decimals,
     );
-    return fmt.format(value);
+    return fmt.format(normalized);
   }
 
   static String date(DateTime dt, {String? locale}) {
@@ -92,6 +105,7 @@ class AppFormatters {
   static final RegExp _commaThousandsIntRe = RegExp(r'^[1-9]\d{0,2}(?:,\d{3})+$');
   static final RegExp _spaceThousandsIntRe = RegExp(r'^[1-9]\d{0,2}(?: \d{3})+$');
   static final RegExp _singleCommaThousandsRe = RegExp(r'^[1-9]\d{0,2},\d{3}$');
+  static final RegExp _singleDotThousandsRe = RegExp(r'^[1-9]\d{0,2}\.\d{3}$');
   static final RegExp _canonicalNumberRe = RegExp(r'^(?:\d+(?:\.\d+)?|\.\d+)$');
 
   /// Parses an international/European user-entered decimal number into a finite [double],
@@ -105,9 +119,15 @@ class AppFormatters {
   /// - French/ISO space thousands (ASCII, NBSP, narrow NBSP, thin space) & Swiss apostrophe:
   ///   `"1 234,56"`, `"1\u202F234,56"`, `"1'234.56"`, `"1 500"`
   /// - Multi-group integer thousands: `"1.234.567"`, `"1,234,567"`
+  /// - Optional [allowLocaleDotThousands] interprets single-dot 3-digit groups like
+  ///   `"1.500"` as `1500` under dot-grouping locales (`de_DE`, `de_AT`, `es_ES`, `it_IT`, `nl_NL`).
   ///
   /// Rejects malformed strings like `"1.23,45"`, `"1.2.3"`, `"12 34"`, `"abc"`, `"NaN"`.
-  static double? parseNumber(String raw, {String? locale}) {
+  static double? parseNumber(
+    String raw, {
+    String? locale,
+    bool allowLocaleDotThousands = false,
+  }) {
     var s = raw.trim();
     if (s.isEmpty) return null;
 
@@ -180,6 +200,16 @@ class AppFormatters {
         if (dotCount > 1) {
           if (!_dotThousandsIntRe.hasMatch(s)) return null;
           s = s.replaceAll('.', '');
+        } else if (allowLocaleDotThousands && _singleDotThousandsRe.hasMatch(s)) {
+          final loc = (locale ?? defaultLocale).toLowerCase();
+          final isDotThousandsLocale = loc.startsWith('de') ||
+              loc.startsWith('es') ||
+              loc.startsWith('it') ||
+              loc.startsWith('nl') ||
+              loc.startsWith('pt');
+          if (isDotThousandsLocale) {
+            s = s.replaceAll('.', '');
+          }
         }
       }
     }

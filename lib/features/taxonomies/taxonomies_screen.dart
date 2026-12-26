@@ -93,52 +93,67 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                             ),
                             const SizedBox(height: 14),
 
-                            // Donut Chart Card
-                            FintechCard(
-                              child: Column(
-                                children: [
-                                  SizedBox(
-                                    height: 200,
-                                    child: PieChart(
-                                      PieChartData(
-                                        sectionsSpace: 3,
-                                        centerSpaceRadius: 48,
-                                        sections: [
-                                          for (int i = 0; i < report.root.children.length; i++)
-                                            PieChartSectionData(
-                                              value: report.root.children[i].actualValueBase,
-                                              color: _parseColor(
-                                                report.root.children[i].classification.colorHex,
-                                                i,
-                                              ),
-                                              radius: 30,
-                                              title:
-                                                  '${(report.root.children[i].actualWeightRatio * 100).toStringAsFixed(0)}%',
-                                              titleStyle: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 11,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  if (report.unassignedBase > 1.0) ...[
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      l10n.taxoUnassigned(
-                                        AppFormatters.currency(
-                                          report.unassignedBase,
-                                          currencyCode: curr,
-                                          discreet: discreet,
+                            // Donut Chart Card (clamp/filter negative sections so fl_chart never breaks)
+                            Builder(
+                              builder: (context) {
+                                final positiveSections = <PieChartSectionData>[
+                                  for (int i = 0; i < report.root.children.length; i++)
+                                    if (report.root.children[i].actualValueBase > 1e-6)
+                                      PieChartSectionData(
+                                        value: report.root.children[i].actualValueBase,
+                                        color: _parseColor(
+                                          report.root.children[i].classification.colorHex,
+                                          i,
+                                        ),
+                                        radius: 30,
+                                        title:
+                                            '${(report.root.children[i].actualWeightRatio.clamp(0.0, 1.0) * 100).toStringAsFixed(0)}%',
+                                        titleStyle: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 11,
                                         ),
                                       ),
-                                      style: theme.textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ],
-                              ),
+                                ];
+                                return FintechCard(
+                                  child: Column(
+                                    children: [
+                                      if (positiveSections.isNotEmpty)
+                                        SizedBox(
+                                          height: 200,
+                                          child: PieChart(
+                                            PieChartData(
+                                              sectionsSpace: 3,
+                                              centerSpaceRadius: 48,
+                                              sections: positiveSections,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 28),
+                                          child: Text(
+                                            l10n.noData,
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                        ),
+                                      if (report.unassignedBase > 1.0) ...[
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          l10n.taxoUnassigned(
+                                            AppFormatters.currency(
+                                              report.unassignedBase,
+                                              currencyCode: curr,
+                                              discreet: discreet,
+                                            ),
+                                          ),
+                                          style: theme.textTheme.bodySmall,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              },
                             ),
 
                             const SizedBox(height: 16),
@@ -158,7 +173,13 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(l10n.taxoRebalanceSectionTitle, style: theme.textTheme.titleLarge),
+                                Expanded(
+                                  child: Text(
+                                    l10n.taxoRebalanceSectionTitle,
+                                    style: theme.textTheme.titleLarge,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
                                 TextButton.icon(
                                   onPressed: () => _showAddCategoryDialog(context, ref, activeTax),
                                   icon: const Icon(Icons.add_rounded, size: 18),
@@ -171,116 +192,158 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                         ),
                       ),
                     ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
-                      sliver: SliverList.builder(
-                        itemCount: report.root.children.length,
-                        itemBuilder: (context, idx) {
-                          final node = report.root.children[idx];
-                          final color = _parseColor(node.classification.colorHex, idx);
-                          final delta = node.rebalanceDeltaBase;
-                          final isBuy = delta >= 0;
+                    Builder(
+                      builder: (_) {
+                        final flatNodes = _flattenReportNodes(report.root.children);
+                        return SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
+                          sliver: SliverList.builder(
+                            itemCount: flatNodes.length,
+                            itemBuilder: (context, idx) {
+                              final entry = flatNodes[idx];
+                              final node = entry.node;
+                              final depth = entry.depth;
+                              final color = _parseColor(
+                                node.classification.colorHex,
+                                entry.colorIndex,
+                              );
+                              final delta = node.rebalanceDeltaBase;
+                              final isBuy = delta >= 0;
+                              final indent = (depth > 4 ? 4 : depth) * 16.0;
 
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: FintechCard(
-                              padding: const EdgeInsets.all(14),
-                              onTap: () => _showEditCategorySheet(context, ref, node.classification),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                              return Padding(
+                                padding: EdgeInsets.only(left: indent, bottom: 10),
+                                child: FintechCard(
+                                  padding: const EdgeInsets.all(14),
+                                  onTap: () => _showEditCategorySheet(context, ref, node.classification),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Container(
-                                        width: 12,
-                                        height: 12,
-                                        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          node.classification.name,
-                                          style: theme.textTheme.titleMedium,
-                                        ),
-                                      ),
-                                      Text(
-                                        AppFormatters.currency(
-                                          node.actualValueBase,
-                                          currencyCode: curr,
-                                          discreet: discreet,
-                                        ),
-                                        style: const TextStyle(fontWeight: FontWeight.w800),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        l10n.taxoActualWeight(
-                                          (node.actualWeightRatio * 100).toStringAsFixed(1),
-                                        ),
-                                        style: theme.textTheme.bodySmall,
-                                      ),
-                                      Text(
-                                        l10n.taxoTargetWeight(
-                                          (node.targetWeightRatio * 100).toStringAsFixed(1),
-                                        ),
-                                        style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
-                                      ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: isBuy ? AppColors.gainSoft : AppColors.lossSoft,
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          isBuy
-                                              ? l10n.taxoActionBuyAmount(
-                                                  AppFormatters.currency(
-                                                    delta.abs(),
-                                                    currencyCode: curr,
-                                                    discreet: discreet,
-                                                  ),
-                                                )
-                                              : l10n.taxoActionSellAmount(
-                                                  AppFormatters.currency(
-                                                    delta.abs(),
-                                                    currencyCode: curr,
-                                                    discreet: discreet,
-                                                  ),
-                                                ),
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: isBuy ? AppColors.gain : AppColors.loss,
+                                      Row(
+                                        children: [
+                                          if (depth > 0) ...[
+                                            Icon(
+                                              Icons.subdirectory_arrow_right_rounded,
+                                              size: 16,
+                                              color: theme.textTheme.bodySmall?.color,
+                                            ),
+                                            const SizedBox(width: 4),
+                                          ],
+                                          Container(
+                                            width: 12,
+                                            height: 12,
+                                            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
                                           ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              node.classification.name,
+                                              style: depth == 0
+                                                  ? theme.textTheme.titleMedium
+                                                  : theme.textTheme.titleSmall,
+                                            ),
+                                          ),
+                                          Text(
+                                            AppFormatters.currency(
+                                              node.actualValueBase,
+                                              currencyCode: curr,
+                                              discreet: discreet,
+                                            ),
+                                            style: const TextStyle(fontWeight: FontWeight.w800),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            l10n.taxoActualWeight(
+                                              (node.actualWeightRatio * 100).toStringAsFixed(1),
+                                            ),
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                          Text(
+                                            l10n.taxoTargetWeight(
+                                              (node.targetWeightRatio * 100).toStringAsFixed(1),
+                                            ),
+                                            style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: isBuy ? AppColors.gainSoft : AppColors.lossSoft,
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              isBuy
+                                                  ? l10n.taxoActionBuyAmount(
+                                                      AppFormatters.currency(
+                                                        delta.abs(),
+                                                        currencyCode: curr,
+                                                        discreet: discreet,
+                                                      ),
+                                                    )
+                                                  : l10n.taxoActionSellAmount(
+                                                      AppFormatters.currency(
+                                                        delta.abs(),
+                                                        currencyCode: curr,
+                                                        discreet: discreet,
+                                                      ),
+                                                    ),
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: isBuy ? AppColors.gain : AppColors.loss,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: LinearProgressIndicator(
+                                          value: node.actualWeightRatio.clamp(0.0, 1.0),
+                                          minHeight: 7,
+                                          color: color,
+                                          backgroundColor:
+                                              theme.colorScheme.outline.withValues(alpha: 0.25),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: LinearProgressIndicator(
-                                      value: node.actualWeightRatio.clamp(0.0, 1.0),
-                                      minHeight: 7,
-                                      color: color,
-                                      backgroundColor:
-                                          theme.colorScheme.outline.withValues(alpha: 0.25),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),
     );
+  }
+
+  List<({ClassificationReportNode node, int depth, int colorIndex})> _flattenReportNodes(
+    List<ClassificationReportNode> roots,
+  ) {
+    final out = <({ClassificationReportNode node, int depth, int colorIndex})>[];
+    final visited = Set<Classification>.identity();
+    void walk(List<ClassificationReportNode> nodes, int depth, int? inheritedColorIdx) {
+      for (int i = 0; i < nodes.length; i++) {
+        final node = nodes[i];
+        if (!visited.add(node.classification)) continue;
+        final colorIdx = inheritedColorIdx ?? i;
+        out.add((node: node, depth: depth, colorIndex: colorIdx));
+        if (node.children.isNotEmpty) {
+          walk(node.children, depth + 1, colorIdx);
+        }
+      }
+    }
+
+    walk(roots, 0, null);
+    return out;
   }
 
   Color _parseColor(String? hex, int fallbackIndex) {

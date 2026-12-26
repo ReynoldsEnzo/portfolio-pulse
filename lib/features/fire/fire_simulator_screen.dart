@@ -17,7 +17,7 @@ class FireSimulatorScreen extends ConsumerStatefulWidget {
 }
 
 class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
-  bool _initialized = false;
+  Object? _initializedScopeKey;
   double _initialCapital = 10000;
   double _monthlySavings = 400;
   double _expectedReturnPct = 7.0;
@@ -25,31 +25,80 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
   double _withdrawalTaxPct = 15.0;
   int _horizonYears = 20;
   double _targetMonthlyIncome = 2000;
+  double _estimatedMonthlySavings = 400;
+
+  static double _roundUpNice(double value, double minVal) {
+    final v = max(value, minVal);
+    if (v <= 0) return minVal;
+    final mag = pow(10, (log(v) / ln10).floor()).toDouble();
+    final step = mag / 2.0;
+    return (v / step).ceil() * step;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final pState = ref.watch(portfolioProvider);
+    final isComputing = ref.watch(isComputingAnalyticsProvider);
     final client = ref.watch(filteredClientProvider);
     final stmt = ref.watch(statementOfAssetsProvider);
     final perf = ref.watch(performanceReportProvider);
     final discreet = ref.watch(appSettingsProvider).discreetMode;
+    final l10n = context.l10n;
 
     if (client == null || stmt == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      if (pState.isLoading || (pState.client != null && isComputing)) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.fireSimulatorTitle)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              pState.errorMessage ?? l10n.noData,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
     }
 
-    if (!_initialized) {
-      _initialized = true;
-      _initialCapital = stmt.totalWealthBase.clamp(0.0, 5000000.0);
+    final scopeKey = (
+      pState.activeEntry?.id,
+      pState.selectedPortfolioUuid,
+      pState.selectedAccountUuid,
+      stmt.baseCurrency,
+    );
+    if (_initializedScopeKey != scopeKey) {
+      _initializedScopeKey = scopeKey;
+      final wealth = max(0.0, stmt.totalWealthBase);
+      _initialCapital = wealth;
       final estMonthly = PortfolioAnalyticsEngine.estimateAverageMonthlySavings(client);
+      _estimatedMonthlySavings = estMonthly;
       _monthlySavings = estMonthly > 10 ? (estMonthly / 10).round() * 10.0 : 300.0;
-      if (perf != null && perf.ttwrorAnnualized > 0.01 && perf.ttwrorAnnualized < 0.18) {
-        _expectedReturnPct = (perf.ttwrorAnnualized * 100 * 2).round() / 2.0;
-      }
+      _expectedReturnPct =
+          (perf != null && perf.ttwrorAnnualized > 0.01 && perf.ttwrorAnnualized < 0.18)
+              ? (perf.ttwrorAnnualized * 100 * 2).round() / 2.0
+              : 7.0;
+      // Scale default monthly passive income target to wealth (works for EUR, USD, JPY, KRW...)
+      final fourPctMonthly = wealth * 0.04 / 12.0;
+      _targetMonthlyIncome = fourPctMonthly > 2000.0
+          ? _roundUpNice(fourPctMonthly, 2000.0)
+          : 2000.0;
     }
 
     final curr = stmt.baseCurrency;
     final theme = Theme.of(context);
-    final l10n = context.l10n;
+    final initialCapMax = _roundUpNice(max(_initialCapital, stmt.totalWealthBase) * 2.0, 100000.0);
+    final initialCapStep = max(100.0, initialCapMax / 1000.0);
+    final monthlyMax = _roundUpNice(max(_monthlySavings, _estimatedMonthlySavings) * 3.0, 5000.0);
+    final monthlyStep = max(50.0, monthlyMax / 100.0);
+    final targetIncomeMax = _roundUpNice(
+      max(max(_targetMonthlyIncome * 2.0, stmt.totalWealthBase * 0.015), 10000.0),
+      10000.0,
+    );
+    final targetIncomeMin = min(500.0, targetIncomeMax / 20.0);
+    final targetIncomeStep = max(100.0, (targetIncomeMax - targetIncomeMin) / 100.0);
     final report = PortfolioAnalyticsEngine.computeFireProjection(
       currentWealth: _initialCapital,
       monthlyContribution: _monthlySavings,
@@ -202,22 +251,26 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                     currencyCode: curr,
                     discreet: discreet,
                   ),
-                  value: _initialCapital.clamp(0, max(100000, stmt.totalWealthBase * 2)),
+                  value: _initialCapital.clamp(0.0, initialCapMax),
                   min: 0,
-                  max: max(100000, (stmt.totalWealthBase * 2 / 1000).ceil() * 1000.0),
+                  max: initialCapMax,
                   divisions: 100,
-                  onChanged: (v) => setState(() => _initialCapital = (v / 100).round() * 100.0),
+                  onChanged: (v) => setState(
+                    () => _initialCapital = (v / initialCapStep).round() * initialCapStep,
+                  ),
                 ),
                 _SliderRow(
                   label: l10n.fireMonthlySavingsLabel,
                   valueLabel: l10n.fireAmountPerMonth(
                     AppFormatters.currency(_monthlySavings, currencyCode: curr, discreet: discreet),
                   ),
-                  value: _monthlySavings.clamp(0, 5000),
+                  value: _monthlySavings.clamp(0.0, monthlyMax),
                   min: 0,
-                  max: 5000,
+                  max: monthlyMax,
                   divisions: 100,
-                  onChanged: (v) => setState(() => _monthlySavings = (v / 50).round() * 50.0),
+                  onChanged: (v) => setState(
+                    () => _monthlySavings = (v / monthlyStep).round() * monthlyStep,
+                  ),
                 ),
                 _SliderRow(
                   label: l10n.fireExpectedReturnLabel,
@@ -260,12 +313,13 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   valueLabel: l10n.fireAmountPerMonth(
                     AppFormatters.currency(_targetMonthlyIncome, currencyCode: curr, discreet: discreet),
                   ),
-                  value: _targetMonthlyIncome.clamp(500, 10000),
-                  min: 500,
-                  max: 10000,
-                  divisions: 95,
-                  onChanged: (v) =>
-                      setState(() => _targetMonthlyIncome = (v / 100).round() * 100.0),
+                  value: _targetMonthlyIncome.clamp(targetIncomeMin, targetIncomeMax),
+                  min: targetIncomeMin,
+                  max: targetIncomeMax,
+                  divisions: 100,
+                  onChanged: (v) => setState(
+                    () => _targetMonthlyIncome = (v / targetIncomeStep).round() * targetIncomeStep,
+                  ),
                 ),
               ],
             ),

@@ -339,9 +339,15 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         _snack(l10n.setDriveErrorSnack('$e'));
       }
     } else if (action == 'copy') {
-      final saved = await ref.read(syncCoordinatorProvider).saveDriveBackupCopyForActive();
-      if (!mounted || saved == null) return;
-      _snack(l10n.setDriveBackupCopyUploadedSnack);
+      try {
+        final saved = await ref.read(syncCoordinatorProvider).saveDriveBackupCopyForActive();
+        if (!mounted || saved == null) return;
+        ref.read(portfolioProvider.notifier).clearPendingConflict();
+        _snack(l10n.setDriveBackupCopyUploadedSnack);
+      } catch (e) {
+        if (!mounted) return;
+        _snack(l10n.setDriveErrorSnack('$e'));
+      }
     }
   }
 

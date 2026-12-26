@@ -31,6 +31,37 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   _AssetSort _sort = _AssetSort.valueDesc;
   bool _isExecutingQuickDca = false;
 
+  Future<void> _refreshQuotesWithFeedback(BuildContext context) async {
+    if (ref.read(portfolioProvider).isUpdatingQuotes) return;
+    final summary = await ref.read(quoteRefreshServiceProvider).refreshLiveQuotes();
+    final updatedClient = ref.read(portfolioProvider).client;
+    if (updatedClient != null) {
+      await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(
+            updatedClient,
+            discreet: ref.read(appSettingsProvider).discreetMode,
+          );
+    }
+    if (context.mounted && summary != null) {
+      final activeL10n = context.l10n;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            summary.errors.isNotEmpty
+                ? activeL10n.dashQuotesUpdatedWithErrors(
+                    summary.updatedSecurities,
+                    summary.updatedFxPairs,
+                    summary.errors.length,
+                  )
+                : activeL10n.dashQuotesUpdated(
+                    summary.updatedSecurities,
+                    summary.updatedFxPairs,
+                  ),
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pState = ref.watch(portfolioProvider);
@@ -140,7 +171,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               ? (pState.activeEntry?.hasUnsyncedChanges == true
                                   ? '${l10n.statusUnsynced} • $curr'
                                   : '${l10n.statusSynced} • $curr')
-                              : '${l10n.statusLocal} • $curr',
+                              : pState.activeEntry?.webdavHref != null
+                                  ? (pState.activeEntry?.hasUnsyncedChanges == true
+                                      ? 'WebDAV • ${l10n.statusUnsynced} • $curr'
+                                      : 'WebDAV • ${l10n.statusSynced} • $curr')
+                                  : '${l10n.statusLocal} • $curr',
                       style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
                     ),
                   ],
@@ -186,41 +221,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 : const Icon(Icons.refresh_rounded, size: 22),
             onPressed: pState.isUpdatingQuotes
                 ? null
-                : () async {
-                    final summary =
-                        await ref.read(quoteRefreshServiceProvider).refreshLiveQuotes();
-                    final updatedClient = ref.read(portfolioProvider).client;
-                    if (updatedClient != null) {
-                      await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(
-                            updatedClient,
-                            discreet: ref.read(appSettingsProvider).discreetMode,
-                          );
-                    }
-                    if (context.mounted && summary != null) {
-                      final activeL10n = context.l10n;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            summary.errors.isNotEmpty
-                                ? activeL10n.dashQuotesUpdatedWithErrors(
-                                    summary.updatedSecurities,
-                                    summary.updatedFxPairs,
-                                    summary.errors.length,
-                                  )
-                                : activeL10n.dashQuotesUpdated(
-                                    summary.updatedSecurities,
-                                    summary.updatedFxPairs,
-                                  ),
-                          ),
-                        ),
-                      );
-                    }
-                  },
+                : () => _refreshQuotesWithFeedback(context),
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.read(quoteRefreshServiceProvider).refreshLiveQuotes(),
+        onRefresh: () => _refreshQuotesWithFeedback(context),
         child: CustomScrollView(
           slivers: [
             SliverPadding(

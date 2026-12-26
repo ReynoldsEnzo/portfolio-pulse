@@ -36,7 +36,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.Writer
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.sqrt
 
 /**
@@ -109,8 +111,10 @@ internal object SafTruncationPolicy {
 class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     companion object {
         private const val CHANNEL = "com.portfoliopulse/native"
-        private const val REQ_POST_NOTIFICATIONS = 2001
+        private const val REQ_POST_NOTIFICATIONS_EXPLICIT = 2001
         private const val REQ_OPEN_SAF_DOCUMENT = 2002
+        private const val REQ_POST_NOTIFICATIONS_BACKGROUND = 2003
+        private const val REQ_POST_NOTIFICATIONS_LOCAL = 2004
         private const val SHAKE_THRESHOLD_G = 2.35
         private const val SHAKE_DEBOUNCE_MS = 1200L
         private const val MAX_SAF_FILE_BYTES = 100 * 1024 * 1024 // 100 MB OOM safety cap
@@ -230,7 +234,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                         ActivityCompat.requestPermissions(
                             this,
                             arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                            REQ_POST_NOTIFICATIONS
+                            REQ_POST_NOTIFICATIONS_EXPLICIT
                         )
                     } else {
                         result.success(true)
@@ -264,7 +268,10 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                             null
                         )
                     } else {
-                        pdfExecutor.execute {
+                        submitSafe(
+                            pdfExecutor,
+                            onRejected = { result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null) }
+                        ) {
                             try {
                                 PdfExtractionLimits.validateInputSize(pdfBytes)
                                 if (!pdfBoxInitialized) {
@@ -327,7 +334,10 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                             result.error("INVALID_SAF_URI", e.message ?: "Invalid SAF URI", null)
                             return@setMethodCallHandler
                         }
-                        safExecutor.execute {
+                        submitSafe(
+                            safExecutor,
+                            onRejected = { result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null) }
+                        ) {
                             try {
                                 val bytes = contentResolver.openInputStream(validatedUri)?.use {
                                     readBoundedBytes(it, MAX_SAF_FILE_BYTES)
@@ -351,7 +361,10 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                             result.error("INVALID_SAF_URI", e.message ?: "Invalid SAF URI", null)
                             return@setMethodCallHandler
                         }
-                        safExecutor.execute {
+                        submitSafe(
+                            safExecutor,
+                            onRejected = { result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null) }
+                        ) {
                             try {
                                 writeSafDocumentBytes(validatedUri, bytes)
                                 runOnUiThread { result.success(true) }
@@ -376,7 +389,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                             ActivityCompat.requestPermissions(
                                 this,
                                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                                REQ_POST_NOTIFICATIONS
+                                REQ_POST_NOTIFICATIONS_BACKGROUND
                             )
                         }
                         PortfolioPulseBackgroundWorker.scheduleOrCancel(
@@ -433,7 +446,10 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             } catch (_: Exception) {
                 // Some providers only grant read permission; fall back gracefully
             }
-            safExecutor.execute {
+            submitSafe(
+                safExecutor,
+                onRejected = { cb.success(null) }
+            ) {
                 try {
                     var displayName = "portfolio.portfolio"
                     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -465,7 +481,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_POST_NOTIFICATIONS) {
+        if (requestCode == REQ_POST_NOTIFICATIONS_EXPLICIT) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
             val cb = pendingNotificationPermissionResult
@@ -476,6 +492,8 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
 
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
+        pendingSafResult?.success(null)
+        pendingSafResult = null
         pendingNotificationPermissionResult?.success(false)
         pendingNotificationPermissionResult = null
         // Graceful shutdown on dedicated executors so active SAF writes finish cleanly
@@ -483,6 +501,18 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         safExecutor.shutdown()
         pdfExecutor.shutdown()
         super.onDestroy()
+    }
+
+    private fun submitSafe(
+        executor: ExecutorService,
+        onRejected: () -> Unit,
+        task: () -> Unit
+    ) {
+        try {
+            executor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            onRejected()
+        }
     }
 
     private fun updateShakeRegistration() {
@@ -527,7 +557,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                 ActivityCompat.requestPermissions(
                     this,
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQ_POST_NOTIFICATIONS
+                    REQ_POST_NOTIFICATIONS_LOCAL
                 )
             }
             return false

@@ -181,7 +181,9 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       _statusReason = null;
     });
 
+    final l10n = mounted ? context.l10n : currentAppL10n;
     final ok = await bioService.authenticate(
+      reason: '${l10n.unlock} — ${l10n.appTitle}',
       biometricOnly: settings.biometricStrictOnly,
     );
     if (!mounted) return;

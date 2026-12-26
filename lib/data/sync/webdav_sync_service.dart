@@ -55,7 +55,7 @@ class WebDavSyncService {
     await for (final chunk in stream.timeout(_streamChunkTimeout)) {
       if (DateTime.now().isAfter(deadline)) {
         throw TimeoutException(
-          'Transfert WebDAV expiré.',
+          'WebDAV transfer timed out.',
           _totalTransferTimeout,
         );
       }
@@ -82,7 +82,7 @@ class WebDavSyncService {
     final token = base64Encode(utf8.encode('$username:$password'));
     return {
       'Authorization': 'Basic $token',
-      'User-Agent': 'PortfolioPulse/1.9',
+      'User-Agent': 'PortfolioPulse/1.11.0',
     };
   }
 
@@ -101,7 +101,7 @@ class WebDavSyncService {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.scheme.toLowerCase() != 'https') {
       throw const FormatException(
-        'Sécurité : seules les URLs WebDAV chiffrées (https://) sont autorisées.',
+        'Security: only encrypted WebDAV URLs (https://) are permitted.',
       );
     }
   }
@@ -158,17 +158,17 @@ class WebDavSyncService {
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
       await _drainSafely(streamed.stream);
       throw const FormatException(
-        'Sécurité WebDAV : redirection HTTP bloquée lors du listage PROPFIND.',
+        'WebDAV security: HTTP redirect blocked during PROPFIND listing.',
       );
     }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
       await _drainSafely(streamed.stream);
-      throw Exception('Erreur WebDAV PROPFIND (${streamed.statusCode})');
+      throw Exception('WebDAV PROPFIND error (HTTP ${streamed.statusCode})');
     }
     final rawBytes = await _readBoundedStream(
       streamed.stream,
       maxBytes: maxPropfindBytes,
-      tooLargeMessage: 'Réponse WebDAV PROPFIND trop volumineuse (> 10 Mo).',
+      tooLargeMessage: 'WebDAV PROPFIND response too large (> 10 MB).',
     );
     final body = utf8.decode(rawBytes, allowMalformed: true);
 
@@ -226,17 +226,17 @@ class WebDavSyncService {
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
       await _drainSafely(streamed.stream);
       throw const FormatException(
-        'Sécurité WebDAV : redirection HTTP bloquée (protège vos identifiants).',
+        'WebDAV security: HTTP redirect blocked to protect credentials.',
       );
     }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
       await _drainSafely(streamed.stream);
-      throw Exception('Erreur téléchargement WebDAV (${streamed.statusCode})');
+      throw Exception('WebDAV download error (HTTP ${streamed.statusCode})');
     }
     final downloadedBytes = await _readBoundedStream(
       streamed.stream,
       maxBytes: maxDownloadBytes,
-      tooLargeMessage: 'Fichier WebDAV trop volumineux (> 100 Mo).',
+      tooLargeMessage: 'WebDAV file too large (> 100 MB).',
     );
     final rawGetEtag = streamed.headers['etag']?.trim();
     if (rawGetEtag != null && rawGetEtag.isNotEmpty) {
@@ -298,12 +298,12 @@ class WebDavSyncService {
           );
           if (currentRemoteEtag == null) {
             throw const WebDavConflictException(
-              'Conflit WebDAV (412) : impossible de vérifier l\'ETag distant avant l\'envoi.',
+              'WebDAV conflict (412): unable to verify remote ETag before upload.',
             );
           }
           if (!_etagsMatchWeak(currentRemoteEtag, trimmedEtag)) {
             throw const WebDavConflictException(
-              'Conflit WebDAV (412) : le fichier distant a été modifié par un autre appareil.',
+              'WebDAV conflict (412): remote file was modified by another device.',
             );
           }
           if (isStrongEtag(currentRemoteEtag)) {
@@ -325,16 +325,16 @@ class WebDavSyncService {
 
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
       throw const FormatException(
-        'Sécurité WebDAV : redirection HTTP bloquée lors de l\'envoi.',
+        'WebDAV security: HTTP redirect blocked during upload.',
       );
     }
     if (streamed.statusCode == 412) {
       throw const WebDavConflictException(
-        'Conflit WebDAV (412) : le fichier distant a été modifié par un autre appareil.',
+        'WebDAV conflict (412): remote file was modified by another device.',
       );
     }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      throw Exception('Erreur upload WebDAV (${streamed.statusCode})');
+      throw Exception('WebDAV upload error (HTTP ${streamed.statusCode})');
     }
     final putEtag = streamed.headers['etag']?.trim();
     if (putEtag != null && putEtag.isNotEmpty) {
@@ -370,14 +370,14 @@ class WebDavSyncService {
     await _drainSafely(streamed.stream);
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
       throw const FormatException(
-        'Sécurité WebDAV : redirection HTTP bloquée lors de la vérification HEAD.',
+        'WebDAV security: HTTP redirect blocked during HEAD check.',
       );
     }
     if (streamed.statusCode == 404 || streamed.statusCode == 410) {
       return (exists: false, etag: null, statusCode: streamed.statusCode);
     }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      throw Exception('Erreur vérification WebDAV HEAD (${streamed.statusCode})');
+      throw Exception('WebDAV HEAD error (HTTP ${streamed.statusCode})');
     }
     final etag = streamed.headers['etag']?.trim();
     return (
@@ -409,7 +409,7 @@ class WebDavSyncService {
       if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
         if (throwOnError) {
           throw const FormatException(
-            'Sécurité WebDAV : redirection HTTP bloquée lors de la vérification HEAD.',
+            'WebDAV security: HTTP redirect blocked during HEAD check.',
           );
         }
         return null;
@@ -417,14 +417,14 @@ class WebDavSyncService {
       if (streamed.statusCode == 404 || streamed.statusCode == 410) {
         if (throwOnError) {
           throw const WebDavConflictException(
-            'Conflit WebDAV (412) : le fichier distant a été supprimé ou déplacé par un autre appareil.',
+            'WebDAV conflict (412): remote file was deleted or moved by another device.',
           );
         }
         return null;
       }
       if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
         if (throwOnError) {
-          throw Exception('Erreur vérification WebDAV HEAD (${streamed.statusCode})');
+          throw Exception('WebDAV HEAD error (HTTP ${streamed.statusCode})');
         }
         return null;
       }
@@ -449,12 +449,12 @@ class WebDavSyncService {
     // over cleartext HTTP or to a different host/port than the configured WebDAV server!
     if (resolved.scheme.toLowerCase() != 'https') {
       throw const FormatException(
-        'Sécurité WebDAV : redirection vers un protocole non HTTPS bloquée.',
+        'WebDAV security: redirect to non-HTTPS protocol blocked.',
       );
     }
     if (resolved.host.toLowerCase() != base.host.toLowerCase() || resolved.port != base.port) {
       throw const FormatException(
-        'Sécurité WebDAV : redirection vers un hôte externe bloquée.',
+        'WebDAV security: redirect to external host blocked.',
       );
     }
     return resolved;

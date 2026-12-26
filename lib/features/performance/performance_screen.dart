@@ -22,21 +22,40 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
   @override
   Widget build(BuildContext context) {
     final pState = ref.watch(portfolioProvider);
+    final isComputing = ref.watch(isComputingAnalyticsProvider);
     final settings = ref.watch(appSettingsProvider);
     final perf = ref.watch(performanceReportProvider);
     final stmt = ref.watch(statementOfAssetsProvider);
     final client = pState.client;
+    final l10n = context.l10n;
 
     if (perf == null || stmt == null || client == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      if (pState.isLoading || (client != null && isComputing)) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.navPerformance)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              pState.errorMessage ?? l10n.noData,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
     }
 
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
-    final l10n = context.l10n;
 
-    final benchmarkSecurities = client.securities.take(8).toList();
+    final benchmarkSecurities = List.of(client.securities)
+      ..sort((a, b) {
+        if (a.isRetired != b.isRetired) return a.isRetired ? 1 : -1;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
     final validBenchmarks = <String>{
       'none',
       'livret_a',

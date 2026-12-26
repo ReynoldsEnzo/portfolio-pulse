@@ -138,8 +138,8 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
         children: [
-          // 0. GitHub Release Auto-Updater Card (hidden in F-Droid / FOSS builds)
-          if (!SettingsAndSyncScreen.isFossBuild) ...[
+          // 0. GitHub Release Auto-Updater Card (hidden in F-Droid / FOSS builds and on iOS)
+          if (!SettingsAndSyncScreen.isFossBuild && !Platform.isIOS) ...[
             Text(l10n.updatesGithubSection, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           FintechCard(
@@ -596,8 +596,17 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                     ),
                     if (_webDavUrl != null) ...[
                       FilledButton.icon(
-                        onPressed: _uploadToWebDav,
-                        icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                        onPressed: pState.isSyncing ? null : _uploadToWebDav,
+                        icon: pState.isSyncing
+                            ? const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.cloud_upload_rounded, size: 18),
                         label: Text(l10n.setWebDavUploadButton),
                       ),
                       OutlinedButton.icon(
@@ -652,7 +661,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       ),
                       subtitle: Text(
                         '${_formatLabel(entry.format)}'
-                        '${entry.safUri != null ? ' • ${l10n.setBadgeSafInPlace}' : (entry.driveFileId != null ? ' • Drive' : ' • ${l10n.statusLocal}')}'
+                        '${entry.safUri != null ? ' • ${l10n.setBadgeSafInPlace}' : (entry.driveFileId != null ? ' • Drive' : (entry.webdavHref != null ? ' • WebDAV' : ' • ${l10n.statusLocal}'))}'
                         '${entry.hasUnsyncedChanges ? ' • ${l10n.dashStatusModifiedShort}' : ''}',
                       ),
                       trailing: Row(

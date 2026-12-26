@@ -11,18 +11,34 @@ class RiskAndFeesScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final pState = ref.watch(portfolioProvider);
+    final isComputing = ref.watch(isComputingAnalyticsProvider);
     final riskData = ref.watch(riskAndFeesAnalyticsProvider);
     final perf = ref.watch(performanceReportProvider);
     final discreet = ref.watch(appSettingsProvider.select((s) => s.discreetMode));
+    final l10n = context.l10n;
 
     if (riskData == null || perf == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      if (pState.isLoading || (pState.client != null && isComputing)) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.riskAppBar)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              pState.errorMessage ?? l10n.noData,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
     }
 
     final curr = riskData.baseCurrency;
     final theme = Theme.of(context);
     final cardSurface = theme.cardTheme.color ?? theme.colorScheme.surface;
-    final l10n = context.l10n;
     final fxEntries = riskData.fxEntries;
     final corr = riskData.correlation;
     final feesReport = riskData.feesReport;

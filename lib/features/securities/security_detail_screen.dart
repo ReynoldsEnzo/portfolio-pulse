@@ -599,7 +599,19 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
         maxY = max(maxY, s.y);
       }
     }
-    final pad = max(0.5, (maxY - minY) * 0.12);
+    final span = maxY - minY;
+    final double pad;
+    if (span > 1e-12) {
+      pad = span * 0.12;
+    } else {
+      final refVal = maxY.abs();
+      pad = refVal > 1e-12 ? refVal * 0.05 : 0.1;
+    }
+    final chartMinY = minY >= 0 ? max(0.0, minY - pad) : (minY - pad);
+    final chartMaxY = maxY + pad;
+    final yAxisDecimals = maxY.abs() >= 100
+        ? 0
+        : (maxY.abs() >= 1 ? (span >= 10 ? 1 : 2) : (maxY.abs() >= 0.01 ? 4 : 6));
     final theme = Theme.of(context);
     final dotStrokeColor = theme.cardTheme.color ?? theme.colorScheme.surface;
     final buyBarIndex = buySpots.isNotEmpty ? 1 : -1;
@@ -673,8 +685,8 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
           height: 195,
           child: LineChart(
             LineChartData(
-              minY: minY - pad,
-              maxY: maxY + pad,
+              minY: chartMinY,
+              maxY: chartMaxY,
               gridData: FlGridData(
                 show: true,
                 drawVerticalLine: false,
@@ -730,11 +742,11 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                 leftTitles: AxisTitles(
                   sideTitles: SideTitles(
                     showTitles: true,
-                    reservedSize: 52,
+                    reservedSize: yAxisDecimals >= 4 ? 62 : 52,
                     getTitlesWidget: (v, meta) {
                       if (v == meta.min || v == meta.max) return const SizedBox.shrink();
                       return Text(
-                        v.toStringAsFixed(v >= 100 ? 0 : 1),
+                        v.toStringAsFixed(yAxisDecimals),
                         style: TextStyle(fontSize: 10, color: theme.textTheme.bodySmall?.color),
                       );
                     },
@@ -748,8 +760,11 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                   getTooltipItems: (items) => items.map((s) {
                     if (s.barIndex == 0) {
                       final p = sampled[s.x.round().clamp(0, sampled.length - 1)];
+                      final priceLabel = p.value.abs() > 0 && p.value.abs() < 1.0
+                          ? '${p.value.toStringAsFixed(yAxisDecimals)} ${AppFormatters.currencySymbol(widget.currency)}'
+                          : AppFormatters.currency(p.value, currencyCode: widget.currency);
                       return LineTooltipItem(
-                        '${AppFormatters.dateShort(p.date)}\n${AppFormatters.currency(p.value, currencyCode: widget.currency)}',
+                        '${AppFormatters.dateShort(p.date)}\n$priceLabel',
                         TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
                       );
                     }

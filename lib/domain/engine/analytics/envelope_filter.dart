@@ -286,31 +286,154 @@ class _EnvelopeFilterEngine {
       }
     }
 
-    int typePriority(PortfolioTransactionType type) {
-      switch (type) {
-        case PortfolioTransactionType.buy:
-        case PortfolioTransactionType.deliveryInbound:
-          return 0;
-        case PortfolioTransactionType.transferOut:
-          return 1;
-        case PortfolioTransactionType.transferIn:
-          return 2;
-        case PortfolioTransactionType.sell:
-        case PortfolioTransactionType.deliveryOutbound:
-          return 3;
-      }
+    // Group by calendar day and topologically order same-day transfer chains (e.g.
+    // P1 -> P2 -> P3 on the same day) so P1->P2 executes its transferOut+transferIn
+    // pair before P2->P3 pops P2's FIFO lots.
+    final byDay = <int, List<(String portUuid, PortfolioTransaction tx)>>{};
+    for (final e in allEntries) {
+      final dayKey = PortfolioAnalyticsEngine._dayKey(e.$2.date);
+      byDay.putIfAbsent(dayKey, () => []).add(e);
     }
+    final sortedDays = byDay.keys.toList()..sort();
+    final orderedEntries = <(String portUuid, PortfolioTransaction tx)>[];
 
-    allEntries.sort((a, b) {
-      final dayCmp = PortfolioAnalyticsEngine._dayKey(a.$2.date)
-          .compareTo(PortfolioAnalyticsEngine._dayKey(b.$2.date));
-      if (dayCmp != 0) return dayCmp;
-      final pCmp = typePriority(a.$2.type).compareTo(typePriority(b.$2.type));
-      if (pCmp != 0) return pCmp;
+    int compareEntry(
+      (String portUuid, PortfolioTransaction tx) a,
+      (String portUuid, PortfolioTransaction tx) b,
+    ) {
       final tsCmp = a.$2.date.compareTo(b.$2.date);
       if (tsCmp != 0) return tsCmp;
       return a.$2.uuid.compareTo(b.$2.uuid);
-    });
+    }
+
+    for (final day in sortedDays) {
+      final dayList = byDay[day]!;
+      final buys = <(String, PortfolioTransaction)>[];
+      final outs = <(String, PortfolioTransaction)>[];
+      final ins = <(String, PortfolioTransaction)>[];
+      final sells = <(String, PortfolioTransaction)>[];
+
+      for (final item in dayList) {
+        switch (item.$2.type) {
+          case PortfolioTransactionType.buy:
+          case PortfolioTransactionType.deliveryInbound:
+            buys.add(item);
+          case PortfolioTransactionType.transferOut:
+            outs.add(item);
+          case PortfolioTransactionType.transferIn:
+            ins.add(item);
+          case PortfolioTransactionType.sell:
+          case PortfolioTransactionType.deliveryOutbound:
+            sells.add(item);
+        }
+      }
+
+      buys.sort(compareEntry);
+      outs.sort(compareEntry);
+      ins.sort(compareEntry);
+      sells.sort(compareEntry);
+
+      orderedEntries.addAll(buys);
+
+      if (outs.isEmpty && ins.isEmpty) {
+        orderedEntries.addAll(sells);
+        continue;
+      }
+
+      // Pair same-day transferOut -> transferIn legs so chained transfers execute in order
+      final inByUuid = <String, (String, PortfolioTransaction)>{
+        for (final item in ins) item.$2.uuid: item,
+      };
+      final consumedInUuids = <String>{};
+      final pairs = <({
+        (String, PortfolioTransaction) outEntry,
+        (String, PortfolioTransaction)? inEntry,
+      })>[];
+
+      for (final outItem in outs) {
+        final toTxUuid = outItem.$2.crossEntry?.portfolioToTxUuid;
+        (String, PortfolioTransaction)? matchedIn;
+        if (toTxUuid != null && !consumedInUuids.contains(toTxUuid)) {
+          matchedIn = inByUuid[toTxUuid];
+        }
+        if (matchedIn == null) {
+          for (final cand in ins) {
+            if (consumedInUuids.contains(cand.$2.uuid)) continue;
+            if (cand.$1 != outItem.$1 &&
+                cand.$2.securityUuid == outItem.$2.securityUuid &&
+                (cand.$2.shares - outItem.$2.shares).abs() <= 1e-6) {
+              matchedIn = cand;
+              break;
+            }
+          }
+        }
+        if (matchedIn != null) {
+          consumedInUuids.add(matchedIn.$2.uuid);
+        }
+        pairs.add((outEntry: outItem, inEntry: matchedIn));
+      }
+
+      // Any unpaired same-day transferIn arrives before outgoing transfers (e.g. external
+      // inbound transfer followed by a same-day transferOut from that portfolio).
+      for (final inItem in ins) {
+        if (!consumedInUuids.contains(inItem.$2.uuid)) {
+          orderedEntries.add(inItem);
+        }
+      }
+
+      // Kahn's topological sort over same-day transfer pairs:
+      // pair i precedes pair j if i delivers security S into port P and j transfers S out of P.
+      final n = pairs.length;
+      if (n <= 1) {
+        for (final pair in pairs) {
+          orderedEntries.add(pair.outEntry);
+          if (pair.inEntry != null) orderedEntries.add(pair.inEntry!);
+        }
+      } else {
+        final adj = List<List<int>>.generate(n, (_) => []);
+        final inDeg = List<int>.filled(n, 0);
+        for (int i = 0; i < n; i++) {
+          final dest = pairs[i].inEntry;
+          if (dest == null) continue;
+          for (int j = 0; j < n; j++) {
+            if (i == j) continue;
+            if (pairs[j].outEntry.$1 == dest.$1 &&
+                pairs[j].outEntry.$2.securityUuid == dest.$2.securityUuid) {
+              adj[i].add(j);
+              inDeg[j]++;
+            }
+          }
+        }
+
+        final ready = <int>[
+          for (int i = 0; i < n; i++)
+            if (inDeg[i] == 0) i,
+        ];
+        final emitted = List<bool>.filled(n, false);
+        while (ready.isNotEmpty) {
+          ready.sort((a, b) => compareEntry(pairs[a].outEntry, pairs[b].outEntry));
+          final cur = ready.removeAt(0);
+          emitted[cur] = true;
+          orderedEntries.add(pairs[cur].outEntry);
+          if (pairs[cur].inEntry != null) orderedEntries.add(pairs[cur].inEntry!);
+          for (final next in adj[cur]) {
+            inDeg[next]--;
+            if (inDeg[next] == 0 && !emitted[next]) {
+              ready.add(next);
+            }
+          }
+        }
+        // Fallback for any cyclic same-day transfers (e.g. P1->P2 and P2->P1): preserve time order.
+        for (int i = 0; i < n; i++) {
+          if (!emitted[i]) {
+            orderedEntries.add(pairs[i].outEntry);
+            if (pairs[i].inEntry != null) orderedEntries.add(pairs[i].inEntry!);
+          }
+        }
+      }
+
+      orderedEntries.addAll(sells);
+    }
 
     final secByUuid = {for (final s in client.securities) s.uuid: s};
     final lotsByPortSec = <String, Map<String, List<_FifoLot>>>{};
@@ -341,7 +464,7 @@ class _EnvelopeFilterEngine {
       return 0.0;
     }
 
-    for (final (portUuid, tx) in allEntries) {
+    for (final (portUuid, tx) in orderedEntries) {
       if (tx.shares <= 1e-9) continue;
       final portLots = lotsByPortSec.putIfAbsent(portUuid, () => {});
       final lots = portLots.putIfAbsent(tx.securityUuid, () => []);

@@ -44,7 +44,7 @@ class PortfolioXmlCodec {
       }
       if (password == null || password.isEmpty) {
         throw const IncorrectPortfolioPasswordException(
-          'Ce fichier .portfolio est chiffré. Mot de passe requis.',
+          'This .portfolio file is encrypted. Password required.',
         );
       }
       final decrypted = PortfolioCrypto.decryptPortfolioBytes(
@@ -241,7 +241,7 @@ class PortfolioXmlCodec {
     if (format.isEncrypted) {
       if (password == null || password.isEmpty) {
         throw const IncorrectPortfolioPasswordException(
-          'Un mot de passe est requis pour chiffrer ce portefeuille en AES-256.',
+          'A password is required to encrypt this portfolio with AES-256.',
         );
       }
       return PortfolioCrypto.encryptZipPayload(

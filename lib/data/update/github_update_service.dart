@@ -101,12 +101,12 @@ class GitHubUpdateService {
   static void _validateUpdateUri(Uri uri) {
     if (uri.scheme.toLowerCase() != 'https') {
       throw const FormatException(
-        'Sécurité : redirection vers une URL non HTTPS refusée.',
+        'Security: redirect to non-HTTPS URL rejected.',
       );
     }
     if (uri.userInfo.isNotEmpty || !isAllowedUpdateHost(uri.host)) {
       throw FormatException(
-        'Sécurité : domaine non autorisé pour la mise à jour (${uri.host}).',
+        'Security: disallowed update host (${uri.host}).',
       );
     }
   }
@@ -147,12 +147,12 @@ class GitHubUpdateService {
       final location = streamed.headers['location']?.trim();
       if (location == null || location.isEmpty) {
         throw const FormatException(
-          'Sécurité : redirection HTTP sans en-tête Location valide.',
+          'Security: HTTP redirect missing a valid Location header.',
         );
       }
       if (hop == maxRedirects) {
         throw const FormatException(
-          'Sécurité : trop de redirections lors du téléchargement de la mise à jour.',
+          'Security: too many redirects while downloading update.',
         );
       }
       final nextUri = currentUri.resolve(location);
@@ -163,7 +163,7 @@ class GitHubUpdateService {
       currentUri = nextUri;
     }
     throw const FormatException(
-      'Sécurité : trop de redirections lors du téléchargement de la mise à jour.',
+      'Security: too many redirects while downloading update.',
     );
   }
 
@@ -176,11 +176,11 @@ class GitHubUpdateService {
     int received = 0;
     await for (final chunk in streamed.stream.timeout(_streamChunkTimeout)) {
       if (DateTime.now().isAfter(deadline)) {
-        throw TimeoutException('Téléchargement expiré.', _totalDownloadTimeout);
+        throw TimeoutException('Download timed out.', _totalDownloadTimeout);
       }
       received += chunk.length;
       if (received > maxBytes) {
-        throw const FormatException('Réponse GitHub trop volumineuse.');
+        throw const FormatException('GitHub response exceeded safety limit.');
       }
       builder.add(chunk);
     }
@@ -443,11 +443,11 @@ class GitHubUpdateService {
     final apkUrl = release.apkDownloadUrl;
     final apkName = release.apkAssetName;
     if (apkUrl == null || apkName == null) {
-      throw Exception('Aucun fichier APK disponible dans cette release GitHub.');
+      throw Exception('No APK asset available in this GitHub release.');
     }
     final parsedApkUri = Uri.tryParse(apkUrl);
     if (parsedApkUri == null) {
-      throw const FormatException('Sécurité : URL de téléchargement invalide.');
+      throw const FormatException('Security: invalid download URL.');
     }
     _validateUpdateUri(parsedApkUri);
 
@@ -455,12 +455,12 @@ class GitHubUpdateService {
     final sumsUrl = release.sha256SumsUrl;
     if (sumsUrl == null) {
       throw Exception(
-        'Sécurité : fichier SHA256SUMS.txt manquant dans cette release. Installation refusée.',
+        'Security: SHA256SUMS.txt missing from this release. Installation refused.',
       );
     }
     final parsedSumsUri = Uri.tryParse(sumsUrl);
     if (parsedSumsUri == null) {
-      throw const FormatException('Sécurité : URL SHA256SUMS.txt invalide.');
+      throw const FormatException('Security: invalid SHA256SUMS.txt URL.');
     }
     _validateUpdateUri(parsedSumsUri);
 
@@ -475,7 +475,7 @@ class GitHubUpdateService {
         await sumStreamed.stream.drain<void>().timeout(const Duration(seconds: 5));
       } catch (_) {}
       throw Exception(
-        'Sécurité : impossible de récupérer SHA256SUMS.txt (HTTP ${sumStreamed.statusCode}). Installation refusée.',
+        'Security: unable to fetch SHA256SUMS.txt (HTTP ${sumStreamed.statusCode}). Installation refused.',
       );
     }
     final sumsBody = await _readBoundedText(sumStreamed, maxBytes: 1024 * 1024);
@@ -483,7 +483,7 @@ class GitHubUpdateService {
     final expectedSha256 = sums[apkName];
     if (expectedSha256 == null || expectedSha256.length != 64) {
       throw Exception(
-        'Sécurité : aucune empreinte SHA-256 trouvée pour $apkName. Installation refusée.',
+        'Security: no SHA-256 checksum found for $apkName. Installation refused.',
       );
     }
 
@@ -497,13 +497,13 @@ class GitHubUpdateService {
       try {
         await streamed.stream.drain<void>().timeout(const Duration(seconds: 5));
       } catch (_) {}
-      throw Exception('Échec téléchargement APK (HTTP ${streamed.statusCode})');
+      throw Exception('APK download failed (HTTP ${streamed.statusCode})');
     }
 
     final totalBytes = streamed.contentLength ?? release.apkSizeBytes ?? 0;
     if (totalBytes > _maxApkBytes) {
       throw Exception(
-        'APK trop volumineux (> ${(_maxApkBytes / (1024 * 1024)).toStringAsFixed(0)} Mo).',
+        'APK exceeds size limit (> ${(_maxApkBytes / (1024 * 1024)).toStringAsFixed(0)} MB).',
       );
     }
 
@@ -524,12 +524,12 @@ class GitHubUpdateService {
     try {
       await for (final chunk in streamed.stream.timeout(_streamChunkTimeout)) {
         if (DateTime.now().isAfter(deadline)) {
-          throw TimeoutException('Téléchargement APK expiré.', _totalDownloadTimeout);
+          throw TimeoutException('APK download timed out.', _totalDownloadTimeout);
         }
         received += chunk.length;
         if (received > _maxApkBytes) {
           throw Exception(
-            'APK trop volumineux (> ${(_maxApkBytes / (1024 * 1024)).toStringAsFixed(0)} Mo).',
+            'APK exceeds size limit (> ${(_maxApkBytes / (1024 * 1024)).toStringAsFixed(0)} MB).',
           );
         }
         fileSink.add(chunk);
@@ -563,7 +563,7 @@ class GitHubUpdateService {
     if (actualHash == null || actualHash != expectedSha256) {
       if (await apkFile.exists()) await apkFile.delete();
       throw Exception(
-        'Alerte sécurité : empreinte SHA-256 invalide ! Téléchargement supprimé.',
+        'Security alert: invalid SHA-256 checksum. Downloaded file deleted.',
       );
     }
 

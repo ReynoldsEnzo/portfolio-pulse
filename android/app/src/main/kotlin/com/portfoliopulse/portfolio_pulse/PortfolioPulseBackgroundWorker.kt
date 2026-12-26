@@ -79,6 +79,52 @@ class PortfolioPulseBackgroundWorker(
             "$COOLDOWN_ALERT_PREFIX${NativeEncryptedStore.sha256Hex(id)}"
 
         /**
+         * Returns the subset of [existingKeys] that are obsolete and should be pruned from
+         * [SharedPreferences]: legacy plaintext keys, cooldown/watch-since keys for removed
+         * alerts/plans, and expired DCA cooldown keys outside the catch-up window.
+         */
+        internal fun stalePreferenceKeysToPrune(
+            existingKeys: Set<String>,
+            activeAlertIds: Set<String>,
+            activePlanKeys: Set<String>,
+            today: Calendar,
+            catchupWindowDays: Int = DEFAULT_DCA_CATCHUP_DAYS
+        ): Set<String> {
+            val validAlertKeys = activeAlertIds.map { alertCooldownKey(it) }.toSet()
+            val validWatchKeys = activePlanKeys.map { dcaWatchSinceKey(it) }.toSet()
+            val validDcaCooldownKeys = mutableSetOf<String>()
+            if (activePlanKeys.isNotEmpty()) {
+                val windowDays = catchupWindowDays.coerceAtLeast(0)
+                for (offset in 0..windowDays) {
+                    val cal = (today.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -offset) }
+                    val dayKey = formatIsoDate(cal)
+                    for (planKey in activePlanKeys) {
+                        validDcaCooldownKeys.add(dcaCooldownKey(planKey, dayKey))
+                    }
+                }
+            }
+
+            val toRemove = mutableSetOf<String>()
+            for (key in existingKeys) {
+                if (key == LEGACY_KEY_ALERTS_JSON ||
+                    key == LEGACY_KEY_DCA_JSON ||
+                    key == LEGACY_KEY_LANG ||
+                    key.startsWith("notified_dca_") ||
+                    key.startsWith("notified_alert_")
+                ) {
+                    toRemove.add(key)
+                } else if (key.startsWith(COOLDOWN_ALERT_PREFIX) && key !in validAlertKeys) {
+                    toRemove.add(key)
+                } else if (key.startsWith(WATCH_SINCE_DCA_PREFIX) && key !in validWatchKeys) {
+                    toRemove.add(key)
+                } else if (key.startsWith(COOLDOWN_DCA_PREFIX) && key !in validDcaCooldownKeys) {
+                    toRemove.add(key)
+                }
+            }
+            return toRemove
+        }
+
+        /**
          * Derives a deterministic, collision-resistant positive notification ID from
          * [namespace] and [uniqueKey] using SHA-256 (30-bit space > 1 billion distinct IDs)
          * so concurrent or unread notifications never overwrite one another.
@@ -403,26 +449,36 @@ class PortfolioPulseBackgroundWorker(
                 throw e
             }
 
-            val editor = prefs.edit()
-            // Scrub legacy plaintext keys and legacy plaintext-named cooldown entries
-            // while preserving only opaque hashed cooldown/watch keys.
-            for (existingKey in prefs.all.keys) {
-                if (existingKey == LEGACY_KEY_ALERTS_JSON ||
-                    existingKey == LEGACY_KEY_DCA_JSON ||
-                    existingKey == LEGACY_KEY_LANG ||
-                    existingKey.startsWith("notified_dca_") ||
-                    existingKey.startsWith("notified_alert_")
-                ) {
-                    editor.remove(existingKey)
-                }
+            val activeAlertIds = mutableSetOf<String>()
+            for (i in 0 until alertsArray.length()) {
+                val item = alertsArray.optJSONObject(i) ?: continue
+                val id = item.optString("id", i.toString())
+                if (id.isNotEmpty()) activeAlertIds.add(id)
             }
-            // Record first-seen watch date per DCA plan so offline catch-up triggers for
-            // missed due dates after registration without spamming historical past dates.
-            val todayKey = formatIsoDate(Calendar.getInstance())
+            val activePlanKeys = mutableSetOf<String>()
             for (i in 0 until dcaArray.length()) {
                 val item = dcaArray.optJSONObject(i) ?: continue
                 val planKey = item.optString("id", "").ifEmpty { item.optString("name", "") }
-                if (planKey.isEmpty()) continue
+                if (planKey.isNotEmpty()) activePlanKeys.add(planKey)
+            }
+
+            val todayCal = Calendar.getInstance()
+            val editor = prefs.edit()
+            // Scrub legacy plaintext keys AND prune stale/expired cooldown & watch-since keys
+            // so SharedPreferences remains bounded over time.
+            val staleKeys = stalePreferenceKeysToPrune(
+                existingKeys = prefs.all.keys,
+                activeAlertIds = activeAlertIds,
+                activePlanKeys = activePlanKeys,
+                today = todayCal
+            )
+            for (staleKey in staleKeys) {
+                editor.remove(staleKey)
+            }
+            // Record first-seen watch date per DCA plan so offline catch-up triggers for
+            // missed due dates after registration without spamming historical past dates.
+            val todayKey = formatIsoDate(todayCal)
+            for (planKey in activePlanKeys) {
                 val watchKey = dcaWatchSinceKey(planKey)
                 if (!prefs.contains(watchKey)) {
                     editor.putString(watchKey, todayKey)
@@ -671,7 +727,7 @@ class PortfolioPulseBackgroundWorker(
             connectTimeout = 8000
             readTimeout = 8000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "PortfolioPulse/1.9")
+            setRequestProperty("User-Agent", "PortfolioPulse/1.11.0")
         }
         return try {
             val code = conn.responseCode
@@ -699,7 +755,7 @@ class PortfolioPulseBackgroundWorker(
             connectTimeout = 8000
             readTimeout = 8000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "PortfolioPulse/1.9")
+            setRequestProperty("User-Agent", "PortfolioPulse/1.11.0")
         }
         return try {
             val code = conn.responseCode

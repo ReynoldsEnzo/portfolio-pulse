@@ -5,7 +5,7 @@ import 'package:pointycastle/export.dart';
 
 class IncorrectPortfolioPasswordException implements Exception {
   final String message;
-  const IncorrectPortfolioPasswordException([this.message = 'Mot de passe incorrect.']);
+  const IncorrectPortfolioPasswordException([this.message = 'Incorrect password.']);
   @override
   String toString() => message;
 }

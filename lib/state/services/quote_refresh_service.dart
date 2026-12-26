@@ -29,9 +29,10 @@ class QuoteRefreshService {
   }
 
   Future<QuoteUpdateSummary?> refreshLiveQuotes() async {
-    final client = _controller.currentState.client;
-    final entry = _controller.currentState.activeEntry;
-    if (client == null) return null;
+    final state = _controller.currentState;
+    final client = state.client;
+    final entry = state.activeEntry;
+    if (client == null || state.isUpdatingQuotes) return null;
     final epoch = _controller.portfolioEpoch;
     final entryId = entry?.id;
     _controller.updateState((s) => s.copyWith(isUpdatingQuotes: true));
@@ -71,7 +72,11 @@ class QuoteRefreshService {
           (s) => s.copyWith(isUpdatingQuotes: false, errorMessage: e.toString()),
         );
       }
-      return null;
+      return QuoteUpdateSummary(
+        updatedSecurities: 0,
+        updatedFxPairs: 0,
+        errors: [e.toString()],
+      );
     } finally {
       if (isSameTarget() && _controller.currentState.isUpdatingQuotes) {
         _controller.updateState((s) => s.copyWith(isUpdatingQuotes: false));

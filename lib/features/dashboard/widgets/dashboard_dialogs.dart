@@ -75,7 +75,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                       ),
                       subtitle: Text(
                         '${entry.format.name.toUpperCase()}'
-                        '${entry.driveFileId != null ? ' • Google Drive' : ' • ${l10n.statusLocal}'}'
+                        '${entry.safUri != null ? ' • ${l10n.statusSafLinked}' : (entry.driveFileId != null ? ' • Google Drive' : (entry.webdavHref != null ? ' • WebDAV' : ' • ${l10n.statusLocal}'))}'
                         '${entry.hasUnsyncedChanges ? ' • ${l10n.dashStatusModifiedShort}' : ''}',
                       ),
                       onTap: () {

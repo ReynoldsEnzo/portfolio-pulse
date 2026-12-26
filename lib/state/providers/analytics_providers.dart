@@ -316,16 +316,37 @@ final analyticsBundleProvider =
     },
   );
 
+  PortfolioClient? cachedRawClient;
+  (int, String?, String?)? cachedScopeMeta;
+  PortfolioClient? cachedScopedClient;
+
   void schedule() {
     final pState = ref.read(portfolioProvider);
     final rawClient = pState.client;
-    final client = rawClient == null
-        ? null
-        : PortfolioAnalyticsEngine.createFilteredClient(
-            rawClient,
-            portfolioUuid: pState.selectedPortfolioUuid,
-            accountUuid: pState.selectedAccountUuid,
-          );
+    PortfolioClient? client;
+    if (rawClient == null) {
+      cachedRawClient = null;
+      cachedScopeMeta = null;
+      cachedScopedClient = null;
+    } else {
+      final scopeMeta = (
+        pState.revision,
+        pState.selectedPortfolioUuid,
+        pState.selectedAccountUuid,
+      );
+      if (!identical(rawClient, cachedRawClient) ||
+          scopeMeta != cachedScopeMeta ||
+          cachedScopedClient == null) {
+        cachedScopedClient = PortfolioAnalyticsEngine.createFilteredClient(
+          rawClient,
+          portfolioUuid: pState.selectedPortfolioUuid,
+          accountUuid: pState.selectedAccountUuid,
+        );
+        cachedRawClient = rawClient;
+        cachedScopeMeta = scopeMeta;
+      }
+      client = cachedScopedClient;
+    }
     final activeEntry = pState.activeEntry;
     final entryId = activeEntry?.id;
     final statementKey = (

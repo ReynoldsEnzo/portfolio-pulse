@@ -273,11 +273,14 @@ class PortfolioFilesService {
   Future<void> restoreSnapshot(File backupFile, {String? password}) async {
     final entry = _controller.currentState.activeEntry;
     if (entry == null) return;
-    final epoch = _controller.beginEpoch();
+    final startEpoch = _controller.portfolioEpoch;
+    final entryId = entry.id;
     final pwd = password ??
         _controller.activePassword ??
         (entry.format.isEncrypted ? await vault.readPortfolioPassword(entry.id) : null);
 
+    // Decode & restore BEFORE advancing _portfolioEpoch so a failed restore (wrong
+    // password, corrupt snapshot, SAF conflict) never invalidates the active session.
     final (updated, decoded) = await storage.restoreBackup(entry, backupFile, password: pwd);
     String? nextActivePwd;
     if (pwd != null && decoded.format.isEncrypted) {
@@ -297,7 +300,8 @@ class PortfolioFilesService {
     }
 
     final entries = await storage.listEntries();
-    if (epoch != _controller.portfolioEpoch) return;
+    if (!_controller.isSameSession(startEpoch, entryId)) return;
+    _controller.beginEpoch();
     _controller.applyLoadedSession(
       client: decoded.client,
       entry: updated,

@@ -175,18 +175,36 @@ class _ReportingEngine {
     ClassificationReportNode buildNode(
       Classification cls,
       double parentTargetWeight, {
+      double? normalizedLocalWeight,
       bool isRoot = false,
     }) {
       final actual = sumRawValue(cls);
       // Guard against Desktop files whose taxonomy root weight is 0 (must behave as 100%)
-      final localTargetWeight =
-          (isRoot && cls.targetWeightRatio <= 1e-6) ? 1.0 : cls.targetWeightRatio;
+      final localTargetWeight = normalizedLocalWeight ??
+          ((isRoot && cls.targetWeightRatio <= 1e-6) ? 1.0 : cls.targetWeightRatio);
       // Compound target weight from root so both actualWeightRatio and targetWeightRatio
       // are expressed on the exact same portfolio/taxonomy basis at every nesting depth.
       final effectiveTargetWeight = parentTargetWeight * localTargetWeight;
       final targetValue = totalBasis * effectiveTargetWeight;
+
+      // Normalize sibling weights when Desktop files assign unnormalized defaults (e.g.
+      // kommer.xml's 5 siblings at 100% each = 500%) so targets sum to parentTargetWeight.
+      final siblingWeightSum = cls.children.fold<double>(
+        0.0,
+        (s, c) => s + max(0.0, c.targetWeightRatio),
+      );
+      final shouldNormalizeSiblings = siblingWeightSum > 1.0 + 1e-6;
+
       final children = cls.children
-          .map((c) => buildNode(c, effectiveTargetWeight))
+          .map(
+            (c) => buildNode(
+              c,
+              effectiveTargetWeight,
+              normalizedLocalWeight: shouldNormalizeSiblings
+                  ? max(0.0, c.targetWeightRatio) / siblingWeightSum
+                  : null,
+            ),
+          )
           .toList()
         ..sort((a, b) => a.classification.rank.compareTo(b.classification.rank));
 
@@ -242,7 +260,7 @@ class _ReportingEngine {
           UnifiedTransaction(
             id: tx.uuid,
             date: tx.date,
-            title: sec?.name ?? 'Titre inconnu',
+            title: sec?.name ?? 'Unknown security',
             typeLabelKey: tx.type.xmlName,
             amountNative: tx.amount,
             currencyCode: tx.currencyCode,

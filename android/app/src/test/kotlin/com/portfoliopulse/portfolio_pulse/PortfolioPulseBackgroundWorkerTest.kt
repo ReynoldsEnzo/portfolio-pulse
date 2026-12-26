@@ -324,4 +324,47 @@ class PortfolioPulseBackgroundWorkerTest {
         assertFalse(PortfolioPulseBackgroundWorker.shouldTriggerAlert(Double.NaN, 100.0, triggerAbove = false))
         assertFalse(PortfolioPulseBackgroundWorker.shouldTriggerAlert(0.0, 100.0, triggerAbove = false))
     }
+
+    @Test
+    fun stalePreferenceKeysToPrune_dropsRemovedAlertsPlansAndExpiredDcaDates() {
+        val today = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.JUNE, 20, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val activeAlertKey = PortfolioPulseBackgroundWorker.alertCooldownKey("alert-live")
+        val deletedAlertKey = PortfolioPulseBackgroundWorker.alertCooldownKey("alert-deleted")
+        val activeWatchKey = PortfolioPulseBackgroundWorker.dcaWatchSinceKey("plan-live")
+        val deletedWatchKey = PortfolioPulseBackgroundWorker.dcaWatchSinceKey("plan-deleted")
+        val recentDcaKey = PortfolioPulseBackgroundWorker.dcaCooldownKey("plan-live", "2026-06-15")
+        val expiredDcaKey = PortfolioPulseBackgroundWorker.dcaCooldownKey("plan-live", "2026-05-01")
+        val deletedPlanDcaKey = PortfolioPulseBackgroundWorker.dcaCooldownKey("plan-deleted", "2026-06-20")
+
+        val toPrune = PortfolioPulseBackgroundWorker.stalePreferenceKeysToPrune(
+            existingKeys = setOf(
+                PortfolioPulseBackgroundWorker.KEY_PAYLOAD_ENC,
+                activeAlertKey,
+                deletedAlertKey,
+                activeWatchKey,
+                deletedWatchKey,
+                recentDcaKey,
+                expiredDcaKey,
+                deletedPlanDcaKey,
+                "notified_alert_legacy"
+            ),
+            activeAlertIds = setOf("alert-live"),
+            activePlanKeys = setOf("plan-live"),
+            today = today
+        )
+
+        assertFalse(PortfolioPulseBackgroundWorker.KEY_PAYLOAD_ENC in toPrune)
+        assertFalse(activeAlertKey in toPrune)
+        assertFalse(activeWatchKey in toPrune)
+        assertFalse(recentDcaKey in toPrune)
+
+        assertTrue(deletedAlertKey in toPrune)
+        assertTrue(deletedWatchKey in toPrune)
+        assertTrue(expiredDcaKey in toPrune)
+        assertTrue(deletedPlanDcaKey in toPrune)
+        assertTrue("notified_alert_legacy" in toPrune)
+    }
 }

@@ -77,14 +77,15 @@ class _FireAndForecastEngine {
     for (int i = 0; i < nodes.length; i++) {
       final n = nodes[i];
       final buyAmt = alloc[i];
-      final postVal = n.actualValueBase + buyAmt;
+      final safeCurrentVal = max(0.0, n.actualValueBase);
+      final safePostVal = safeCurrentVal + buyAmt;
       items.add(
         CashFlowRebalanceItem(
           classification: n.classification,
           currentValueBase: n.actualValueBase,
           buyAmountBase: buyAmt,
-          currentWeightRatio: currentTotal > 1e-6 ? n.actualValueBase / currentTotal : 0.0,
-          postWeightRatio: postTotal > 1e-6 ? postVal / postTotal : 0.0,
+          currentWeightRatio: currentTotal > 1e-6 ? safeCurrentVal / currentTotal : 0.0,
+          postWeightRatio: postTotal > 1e-6 ? safePostVal / postTotal : 0.0,
           targetWeightRatio: normWeights[i],
         ),
       );

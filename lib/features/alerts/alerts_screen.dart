@@ -96,9 +96,17 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
         }
       }
       if (!mounted || raw == null || raw.isEmpty) return;
-      final list = (jsonDecode(raw) as List<dynamic>)
-          .map((e) => PriceAlertRule.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final decoded = jsonDecode(raw);
+      if (decoded is! List<dynamic>) return;
+      final list = <PriceAlertRule>[];
+      for (final item in decoded) {
+        if (item is! Map<String, dynamic>) continue;
+        try {
+          list.add(PriceAlertRule.fromJson(item));
+        } catch (_) {
+          // Skip malformed individual alert rules without dropping valid alerts.
+        }
+      }
       if (!mounted) return;
       state = list;
     } catch (_) {
