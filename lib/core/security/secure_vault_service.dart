@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../logging/app_logger.dart';
@@ -17,6 +18,17 @@ class SecureVaultService {
       synchronizable: false,
     ),
   );
+
+  static const _webDavBundleKey = 'webdav_credentials_v2';
+  static const _legacyWebDavUrlKey = 'webdav_url';
+  static const _legacyWebDavUserKey = 'webdav_user';
+  static const _legacyWebDavPassKey = 'webdav_pass';
+  static const _legacyWebDavKeys = [
+    _legacyWebDavUrlKey,
+    _legacyWebDavUserKey,
+    _legacyWebDavPassKey,
+  ];
+  static const _priceAlertsKey = 'pp_price_alerts_v1';
 
   final FlutterSecureStorage _storage;
 
@@ -48,22 +60,60 @@ class SecureVaultService {
     }
   }
 
+  /// Persists WebDAV `(url, username, password)` atomically as a single JSON
+  /// payload so a partial write or crash can never pair a new server URL with
+  /// an old server's password.
   Future<void> saveWebDavCredentials({
     required String url,
     required String username,
     required String password,
   }) async {
-    await _storage.write(key: 'webdav_url', value: url);
-    await _storage.write(key: 'webdav_user', value: username);
-    await _storage.write(key: 'webdav_pass', value: password);
+    final encoded = jsonEncode(<String, String>{
+      'url': url,
+      'username': username,
+      'password': password,
+    });
+    await _storage.write(key: _webDavBundleKey, value: encoded);
+    await _scrubLegacyWebDavKeysBestEffort();
   }
 
   Future<(String, String, String)?> readWebDavCredentials() async {
     try {
-      final url = await _storage.read(key: 'webdav_url');
-      final user = await _storage.read(key: 'webdav_user');
-      final pass = await _storage.read(key: 'webdav_pass');
+      final rawBundle = await _storage.read(key: _webDavBundleKey);
+      if (rawBundle != null) {
+        if (rawBundle.isEmpty) return null;
+        final decoded = jsonDecode(rawBundle);
+        if (decoded is! Map) {
+          AppLogger.warn('SecureVault', 'Malformed atomic WebDAV credentials bundle');
+          return null;
+        }
+        final url = decoded['url'];
+        final user = decoded['username'];
+        final pass = decoded['password'];
+        if (url is! String || url.isEmpty || user is! String || pass is! String) {
+          AppLogger.warn('SecureVault', 'Incomplete atomic WebDAV credentials bundle');
+          return null;
+        }
+        return (url, user, pass);
+      }
+
+      // Backward-compatible migration from legacy 3-key format.
+      final url = await _storage.read(key: _legacyWebDavUrlKey);
+      final user = await _storage.read(key: _legacyWebDavUserKey);
+      final pass = await _storage.read(key: _legacyWebDavPassKey);
       if (url == null || url.isEmpty || user == null || pass == null) return null;
+
+      try {
+        final migrated = jsonEncode(<String, String>{
+          'url': url,
+          'username': user,
+          'password': pass,
+        });
+        await _storage.write(key: _webDavBundleKey, value: migrated);
+        await _scrubLegacyWebDavKeysBestEffort();
+      } catch (e) {
+        AppLogger.warn('SecureVault', 'Failed to migrate legacy WebDAV credentials to atomic bundle', e);
+      }
       return (url, user, pass);
     } catch (e) {
       AppLogger.warn('SecureVault', 'Failed to read WebDAV credentials', e);
@@ -71,10 +121,22 @@ class SecureVaultService {
     }
   }
 
+  Future<void> _scrubLegacyWebDavKeysBestEffort() async {
+    for (final key in _legacyWebDavKeys) {
+      try {
+        await _storage.delete(key: key);
+      } catch (e) {
+        AppLogger.warn('SecureVault', 'Failed to clean up legacy WebDAV key ($key)', e);
+      }
+    }
+  }
+
   Future<void> clearWebDavCredentials() async {
     Object? firstError;
     StackTrace? firstStack;
-    for (final key in const ['webdav_url', 'webdav_user', 'webdav_pass']) {
+    // Delete legacy keys BEFORE the atomic v2 bundle so a partial failure can
+    // never leave stale legacy keys behind to be re-migrated on the next read.
+    for (final key in const [..._legacyWebDavKeys, _webDavBundleKey]) {
       try {
         await _storage.delete(key: key);
       } catch (e, st) {
@@ -87,8 +149,6 @@ class SecureVaultService {
       Error.throwWithStackTrace(firstError, firstStack!);
     }
   }
-
-  static const _priceAlertsKey = 'pp_price_alerts_v1';
 
   Future<void> savePriceAlertsJson(String rawJson) async {
     await _storage.write(key: _priceAlertsKey, value: rawJson);
@@ -107,7 +167,8 @@ class SecureVaultService {
     try {
       await _storage.delete(key: _priceAlertsKey);
     } catch (e) {
-      AppLogger.warn('SecureVault', 'Failed to clear price alerts', e);
+      AppLogger.error('SecureVault', 'Failed to clear price alerts', e);
+      rethrow;
     }
   }
 }

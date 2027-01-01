@@ -1,126 +1,18 @@
 import Flutter
 import UIKit
 
-/// Manages native iOS app-switcher and screen-capture privacy protection so sensitive
-/// financial balances are veiled synchronously before iOS takes a background snapshot
-/// or while screen recording / AirPlay mirroring is active.
-final class PrivacyOverlayManager {
-  static let shared = PrivacyOverlayManager()
+/// Full-screen opaque privacy veil view controller rendered inside a dedicated
+/// high-Z-order [UIWindow] per [UIWindowScene].
+private final class PrivacyOverlayViewController: UIViewController {
+  override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
-  private static let defaultsKey = "portfolio_pulse_privacy_protection_enabled"
-  private static let overlayTag = 0x5050564C // "PPVL"
-
-  private init() {}
-
-  var isEnabled: Bool {
-    if UserDefaults.standard.object(forKey: Self.defaultsKey) == nil {
-      return true
-    }
-    return UserDefaults.standard.bool(forKey: Self.defaultsKey)
-  }
-
-  func setEnabled(_ enabled: Bool) {
-    UserDefaults.standard.set(enabled, forKey: Self.defaultsKey)
-    DispatchQueue.main.async {
-      for scene in UIApplication.shared.connectedScenes {
-        guard let windowScene = scene as? UIWindowScene else { continue }
-        for window in windowScene.windows {
-          if !enabled {
-            self.removeOverlay(from: window)
-          } else if windowScene.activationState != .foregroundActive || windowScene.screen.isCaptured {
-            self.showOverlay(on: window)
-          } else {
-            self.removeOverlay(from: window)
-          }
-        }
-      }
-    }
-  }
-
-  func showOverlay(on window: UIWindow?) {
-    guard isEnabled, let window else { return }
-    let attach = {
-      if let existing = window.viewWithTag(Self.overlayTag) {
-        existing.frame = window.bounds
-        window.bringSubviewToFront(existing)
-        return
-      }
-      let overlay = self.buildOverlayView(frame: window.bounds)
-      window.addSubview(overlay)
-      window.bringSubviewToFront(overlay)
-      window.layoutIfNeeded()
-    }
-    if Thread.isMainThread {
-      attach()
-    } else {
-      DispatchQueue.main.sync(execute: attach)
-    }
-  }
-
-  func hideOverlay(on window: UIWindow?) {
-    guard let window else { return }
-    let detach = {
-      if self.isEnabled && (window.windowScene?.screen.isCaptured ?? window.screen.isCaptured) {
-        self.showOverlay(on: window)
-        return
-      }
-      self.removeOverlay(from: window)
-    }
-    if Thread.isMainThread {
-      detach()
-    } else {
-      DispatchQueue.main.async(execute: detach)
-    }
-  }
-
-  func updateForScreenCapture(window: UIWindow?) {
-    guard let window else { return }
-    let update = {
-      let captured = window.windowScene?.screen.isCaptured ?? window.screen.isCaptured
-      if self.isEnabled && captured {
-        self.showOverlay(on: window)
-      } else if window.windowScene?.activationState == .foregroundActive {
-        self.removeOverlay(from: window)
-      }
-    }
-    if Thread.isMainThread {
-      update()
-    } else {
-      DispatchQueue.main.async(execute: update)
-    }
-  }
-
-  func showOverlayOnAllScenes() {
-    for scene in UIApplication.shared.connectedScenes {
-      guard let windowScene = scene as? UIWindowScene else { continue }
-      for window in windowScene.windows {
-        showOverlay(on: window)
-      }
-    }
-  }
-
-  func hideOverlayOnAllScenes() {
-    for scene in UIApplication.shared.connectedScenes {
-      guard let windowScene = scene as? UIWindowScene else { continue }
-      for window in windowScene.windows {
-        hideOverlay(on: window)
-      }
-    }
-  }
-
-  private func removeOverlay(from window: UIWindow) {
-    window.viewWithTag(Self.overlayTag)?.removeFromSuperview()
-  }
-
-  private func buildOverlayView(frame: CGRect) -> UIView {
-    let container = UIView(frame: frame)
-    container.tag = Self.overlayTag
-    container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+  override func viewDidLoad() {
+    super.viewDidLoad()
     // Matches AppColors.darkBg (#0B1120) — fully opaque so zero financial digits bleed through snapshots.
-    container.backgroundColor = UIColor(red: 11.0 / 255.0, green: 17.0 / 255.0, blue: 32.0 / 255.0, alpha: 1.0)
-    container.isAccessibilityElement = true
-    container.accessibilityViewIsModal = true
-    container.accessibilityLabel = "Portfolio Pulse"
+    view.backgroundColor = UIColor(red: 11.0 / 255.0, green: 17.0 / 255.0, blue: 32.0 / 255.0, alpha: 1.0)
+    view.isAccessibilityElement = true
+    view.accessibilityViewIsModal = true
+    view.accessibilityLabel = "Portfolio Pulse"
 
     let stack = UIStackView()
     stack.axis = .vertical
@@ -139,14 +31,231 @@ final class PrivacyOverlayManager {
 
     stack.addArrangedSubview(iconView)
     stack.addArrangedSubview(titleLabel)
-    container.addSubview(stack)
+    view.addSubview(stack)
 
     NSLayoutConstraint.activate([
-      stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
     ])
+  }
+}
 
-    return container
+/// Manages native iOS app-switcher and screen-capture privacy protection so sensitive
+/// financial balances are veiled synchronously before iOS takes a background snapshot
+/// or while screen recording / AirPlay mirroring is active across all connected scenes.
+///
+/// Uses a dedicated high-Z-order [UIWindow] (`.alert + 1`) per [UIWindowScene] so sheets,
+/// alerts, keyboards, and secondary scenes cannot render above the privacy veil.
+final class PrivacyOverlayManager {
+  static let shared = PrivacyOverlayManager()
+
+  private static let defaultsKey = "portfolio_pulse_privacy_protection_enabled"
+  private static let flutterScreenshotProtectionKey = "flutter.app_screenshot_protection"
+  private static let flutterBiometricLockKey = "flutter.app_biometric_lock"
+
+  private var overlayWindows: [ObjectIdentifier: UIWindow] = [:]
+
+  private init() {
+    NotificationCenter.default.addObserver(
+      forName: UIScene.didDisconnectNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      if let scene = notification.object as? UIScene {
+        self?.removeOverlay(for: scene)
+      }
+    }
+  }
+
+  /// Whether the user's iOS privacy shield toggle (app-switcher veil + screen-recording shield)
+  /// is enabled. Defaults fail-closed to `true` before any explicit preference is persisted.
+  var isEnabled: Bool {
+    if UserDefaults.standard.object(forKey: Self.defaultsKey) != nil {
+      return UserDefaults.standard.bool(forKey: Self.defaultsKey)
+    }
+    if UserDefaults.standard.object(forKey: Self.flutterScreenshotProtectionKey) != nil {
+      return UserDefaults.standard.bool(forKey: Self.flutterScreenshotProtectionKey)
+    }
+    return true
+  }
+
+  /// Whether biometric app lock is enabled (synced via Flutter SharedPreferences in UserDefaults).
+  var isBiometricLockEnabled: Bool {
+    UserDefaults.standard.bool(forKey: Self.flutterBiometricLockKey)
+  }
+
+  /// App-switcher privacy veil MUST activate whenever biometric lock is enabled,
+  /// even if the capture/screenshot protection toggle is turned OFF.
+  var shouldVeilAppSwitcher: Bool {
+    isEnabled || isBiometricLockEnabled
+  }
+
+  /// Screen-recording / AirPlay capture shield follows the privacy shield toggle.
+  var shouldShieldScreenCapture: Bool {
+    isEnabled
+  }
+
+  func setEnabled(_ enabled: Bool) {
+    UserDefaults.standard.set(enabled, forKey: Self.defaultsKey)
+    refreshAllScenes(sync: false)
+  }
+
+  func setBiometricLockEnabled(_ enabled: Bool) {
+    UserDefaults.standard.set(enabled, forKey: Self.flutterBiometricLockKey)
+    refreshAllScenes(sync: false)
+  }
+
+  func showOverlay(on window: UIWindow?) {
+    guard shouldVeilAppSwitcher else { return }
+    runOnMain(sync: true) {
+      if let windowScene = window?.windowScene {
+        self.presentOverlayWindow(for: windowScene)
+      } else {
+        for scene in UIApplication.shared.connectedScenes {
+          guard let windowScene = scene as? UIWindowScene else { continue }
+          self.presentOverlayWindow(for: windowScene)
+        }
+      }
+    }
+  }
+
+  func showOverlay(for scene: UIWindowScene) {
+    guard shouldVeilAppSwitcher else { return }
+    runOnMain(sync: true) {
+      self.presentOverlayWindow(for: scene)
+    }
+  }
+
+  func hideOverlay(on window: UIWindow?) {
+    runOnMain(sync: false) {
+      if let windowScene = window?.windowScene {
+        self.reconcileOverlay(for: windowScene)
+      } else {
+        self.reconcileAllConnectedScenes()
+      }
+    }
+  }
+
+  func hideOverlay(for scene: UIWindowScene) {
+    runOnMain(sync: false) {
+      self.reconcileOverlay(for: scene)
+    }
+  }
+
+  func updateForScreenCapture(window: UIWindow?) {
+    runOnMain(sync: false) {
+      if let windowScene = window?.windowScene {
+        self.reconcileOverlay(for: windowScene)
+      } else {
+        self.reconcileAllConnectedScenes()
+      }
+    }
+  }
+
+  func updateForScreenCaptureOnAllScenes() {
+    refreshAllScenes(sync: false)
+  }
+
+  func showOverlayOnAllScenes() {
+    guard shouldVeilAppSwitcher else { return }
+    runOnMain(sync: true) {
+      for scene in UIApplication.shared.connectedScenes {
+        guard let windowScene = scene as? UIWindowScene else { continue }
+        self.presentOverlayWindow(for: windowScene)
+      }
+    }
+  }
+
+  func hideOverlayOnAllScenes() {
+    refreshAllScenes(sync: false)
+  }
+
+  func removeOverlay(for scene: UIScene) {
+    guard let windowScene = scene as? UIWindowScene else { return }
+    runOnMain(sync: false) {
+      self.dismissOverlayWindow(for: windowScene)
+    }
+  }
+
+  private func refreshAllScenes(sync: Bool) {
+    runOnMain(sync: sync) {
+      self.reconcileAllConnectedScenes()
+    }
+  }
+
+  private func reconcileAllConnectedScenes() {
+    let connectedKeys = Set(
+      UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .map { ObjectIdentifier($0) }
+    )
+    // Prune any disconnected scene overlay windows (e.g. non-SceneDelegate external displays).
+    for staleKey in overlayWindows.keys where !connectedKeys.contains(staleKey) {
+      if let staleWindow = overlayWindows.removeValue(forKey: staleKey) {
+        staleWindow.isHidden = true
+        staleWindow.rootViewController = nil
+      }
+    }
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      reconcileOverlay(for: windowScene)
+    }
+  }
+
+  private func reconcileOverlay(for windowScene: UIWindowScene) {
+    let captured = isAnyScreenCaptured(in: windowScene)
+    let isInactiveOrBackground = windowScene.activationState != .foregroundActive
+    let mustShow = (shouldShieldScreenCapture && captured) ||
+      (shouldVeilAppSwitcher && isInactiveOrBackground)
+    if mustShow {
+      presentOverlayWindow(for: windowScene)
+    } else {
+      dismissOverlayWindow(for: windowScene)
+    }
+  }
+
+  private func isAnyScreenCaptured(in windowScene: UIWindowScene) -> Bool {
+    if windowScene.screen.isCaptured {
+      return true
+    }
+    return UIScreen.screens.contains(where: { $0.isCaptured })
+  }
+
+  private func presentOverlayWindow(for windowScene: UIWindowScene) {
+    let key = ObjectIdentifier(windowScene)
+    if let existing = overlayWindows[key] {
+      existing.windowLevel = .alert + 1
+      existing.frame = windowScene.coordinateSpace.bounds
+      existing.isHidden = false
+      existing.rootViewController?.view.setNeedsLayout()
+      existing.rootViewController?.view.layoutIfNeeded()
+      return
+    }
+    let overlayWindow = UIWindow(windowScene: windowScene)
+    overlayWindow.frame = windowScene.coordinateSpace.bounds
+    overlayWindow.windowLevel = .alert + 1
+    overlayWindow.rootViewController = PrivacyOverlayViewController()
+    overlayWindow.isHidden = false
+    overlayWindow.rootViewController?.view.layoutIfNeeded()
+    overlayWindows[key] = overlayWindow
+  }
+
+  private func dismissOverlayWindow(for windowScene: UIWindowScene) {
+    let key = ObjectIdentifier(windowScene)
+    if let overlayWindow = overlayWindows.removeValue(forKey: key) {
+      overlayWindow.isHidden = true
+      overlayWindow.rootViewController = nil
+    }
+  }
+
+  private func runOnMain(sync: Bool, _ block: @escaping () -> Void) {
+    if Thread.isMainThread {
+      block()
+    } else if sync {
+      DispatchQueue.main.sync(execute: block)
+    } else {
+      DispatchQueue.main.async(execute: block)
+    }
   }
 }
 
@@ -188,6 +297,14 @@ final class PrivacyOverlayManager {
           return
         }
         PrivacyOverlayManager.shared.setEnabled(enabled)
+        result(true)
+      case "setBiometricLockEnabled":
+        guard let args = call.arguments as? [String: Any],
+              let enabled = args["enabled"] as? Bool else {
+          result(FlutterError(code: "INVALID_ARGS", message: "Missing enabled flag", details: nil))
+          return
+        }
+        PrivacyOverlayManager.shared.setBiometricLockEnabled(enabled)
         result(true)
       case "isGoogleSignInConfigured":
         result(self?.isGoogleSignInConfigured() ?? false)

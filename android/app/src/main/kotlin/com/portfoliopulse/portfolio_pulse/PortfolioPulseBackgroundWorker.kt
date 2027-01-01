@@ -48,6 +48,62 @@ class PortfolioPulseBackgroundWorker(
     params: WorkerParameters
 ) : Worker(context, params) {
 
+    internal data class PendingAlert(
+        val resolvedId: String,
+        val json: JSONObject
+    )
+
+    internal sealed class YahooQuoteFetchResult {
+        data class Success(val rawPrice: Double, val yahooCurrency: String?) : YahooQuoteFetchResult()
+        object NoQuote : YahooQuoteFetchResult()
+        object TransientError : YahooQuoteFetchResult()
+    }
+
+    internal data class ResolvedQuote(
+        val price: Double?,
+        val transientError: Boolean
+    )
+
+    /**
+     * Per-run Yahoo Finance quote cache that deduplicates identical ticker fetches
+     * (case/whitespace-insensitive) within a single WorkManager execution while
+     * scaling each alert's currency unit independently and rejecting non-finite quotes.
+     */
+    internal class YahooRunQuoteCache(
+        private val fetcher: (String) -> YahooQuoteFetchResult
+    ) {
+        private val cache = HashMap<String, YahooQuoteFetchResult>()
+
+        fun getPrice(ticker: String, securityCurrency: String): ResolvedQuote {
+            val normalizedTicker = ticker.trim().uppercase(Locale.US)
+            if (normalizedTicker.isEmpty()) {
+                return ResolvedQuote(price = null, transientError = false)
+            }
+            val result = cache.getOrPut(normalizedTicker) {
+                fetcher(normalizedTicker)
+            }
+            return when (result) {
+                is YahooQuoteFetchResult.TransientError ->
+                    ResolvedQuote(price = null, transientError = true)
+                is YahooQuoteFetchResult.NoQuote ->
+                    ResolvedQuote(price = null, transientError = false)
+                is YahooQuoteFetchResult.Success -> {
+                    if (!result.rawPrice.isFinite() || result.rawPrice <= 0.0) {
+                        return ResolvedQuote(price = null, transientError = false)
+                    }
+                    val scale = resolveYahooCurrencyScale(result.yahooCurrency, securityCurrency)
+                        ?: return ResolvedQuote(price = null, transientError = false)
+                    val scaled = result.rawPrice * scale
+                    if (!scaled.isFinite() || scaled <= 0.0) {
+                        ResolvedQuote(price = null, transientError = false)
+                    } else {
+                        ResolvedQuote(price = scaled, transientError = false)
+                    }
+                }
+            }
+        }
+    }
+
     companion object {
         const val PREFS_NAME = "portfolio_pulse_bg_alerts_prefs"
         const val KEY_PAYLOAD_ENC = "bg_payload_enc_v1"
@@ -225,10 +281,37 @@ class PortfolioPulseBackgroundWorker(
          * Scales a CoinGecko spot price (always returned in major currency units) into
          * [securityCurrency] units (e.g. multiplying by 100 for `GBp`/`USc`/`EUc`).
          */
+        /**
+         * Collects eligible non-cooldown price alerts while preserving each alert's
+         * original array index [i] as its fallback ID whenever `"id"` is absent or empty.
+         */
+        internal fun collectPendingAlerts(
+            alerts: JSONArray,
+            nowMs: Long,
+            cooldownMs: Long,
+            lastNotifiedLookup: (String) -> Long
+        ): List<PendingAlert> {
+            val out = mutableListOf<PendingAlert>()
+            for (i in 0 until alerts.length()) {
+                val a = alerts.optJSONObject(i) ?: continue
+                val id = a.optString("id", "").ifEmpty { i.toString() }
+                val ticker = a.optString("ticker", "").trim()
+                val targetPrice = a.optDouble("targetPrice", Double.NaN)
+                if (ticker.isEmpty() || !targetPrice.isFinite() || targetPrice <= 0.0) continue
+
+                val lastNotified = lastNotifiedLookup(id)
+                if (lastNotified > 0L && nowMs - lastNotified < cooldownMs) continue
+
+                out.add(PendingAlert(resolvedId = id, json = a))
+            }
+            return out
+        }
+
         internal fun scaleCoinGeckoPrice(majorPrice: Double?, securityCurrency: String): Double? {
-            if (majorPrice == null || majorPrice.isNaN() || majorPrice <= 0.0) return null
+            if (majorPrice == null || !majorPrice.isFinite() || majorPrice <= 0.0) return null
             val (_, divisor) = resolveCurrencyUnit(securityCurrency)
-            return majorPrice * divisor
+            val scaled = majorPrice * divisor
+            return if (!scaled.isFinite() || scaled <= 0.0) null else scaled
         }
 
         /**
@@ -374,23 +457,33 @@ class PortfolioPulseBackgroundWorker(
             targetPrice: Double,
             triggerAbove: Boolean
         ): Boolean {
-            if (price == null || price.isNaN() || price <= 0.0 || targetPrice <= 0.0) return false
+            if (price == null || !price.isFinite() || price <= 0.0 ||
+                !targetPrice.isFinite() || targetPrice <= 0.0
+            ) {
+                return false
+            }
             return if (triggerAbove) price >= targetPrice else price <= targetPrice
         }
 
-        internal fun parseYahooPriceJson(body: String, securityCurrency: String): Double? {
+        internal fun parseYahooQuoteMeta(body: String): Pair<Double, String?>? {
             return try {
                 val json = JSONObject(body)
                 val results = json.optJSONObject("chart")?.optJSONArray("result") ?: return null
                 if (results.length() == 0) return null
                 val meta = results.optJSONObject(0)?.optJSONObject("meta") ?: return null
                 val yahooCurrency = meta.optString("currency", "").ifEmpty { null }
-                val scale = resolveYahooCurrencyScale(yahooCurrency, securityCurrency) ?: return null
                 val price = meta.optDouble("regularMarketPrice", Double.NaN)
-                if (price.isNaN() || price <= 0.0) null else price * scale
+                if (!price.isFinite() || price <= 0.0) null else (price to yahooCurrency)
             } catch (_: Exception) {
                 null
             }
+        }
+
+        internal fun parseYahooPriceJson(body: String, securityCurrency: String): Double? {
+            val (price, yahooCurrency) = parseYahooQuoteMeta(body) ?: return null
+            val scale = resolveYahooCurrencyScale(yahooCurrency, securityCurrency) ?: return null
+            val scaled = price * scale
+            return if (!scaled.isFinite() || scaled <= 0.0) null else scaled
         }
 
         internal fun parseCoinGeckoBatchJson(
@@ -405,7 +498,7 @@ class PortfolioPulseBackgroundWorker(
                 for (coinId in coinIds) {
                     val coinObj = json.optJSONObject(coinId) ?: continue
                     val p = coinObj.optDouble(vsCurrency, Double.NaN)
-                    if (!p.isNaN() && p > 0.0) out[coinId] = p
+                    if (p.isFinite() && p > 0.0) out[coinId] = p
                 }
                 out
             } catch (_: Exception) {
@@ -438,7 +531,7 @@ class PortfolioPulseBackgroundWorker(
             if (!hasAlerts && !hasDca) {
                 // Wipe all encrypted payloads, legacy plaintext keys, and cooldown state
                 // whenever alerts/DCA are cleared, deleted, or switched to a locked/blank state.
-                prefs.edit().clear().apply()
+                prefs.edit().clear().commit()
                 wm.cancelUniqueWork(WORK_NAME_ALERTS)
                 wm.cancelUniqueWork(WORK_NAME_DCA)
                 return
@@ -450,10 +543,10 @@ class PortfolioPulseBackgroundWorker(
                 put("lang", lang)
             }
             val encrypted = try {
-                NativeEncryptedStore.encrypt(payload.toString())
+                NativeEncryptedStore.encrypt(payload.toString(), aadContext = KEY_PAYLOAD_ENC)
             } catch (e: Exception) {
                 // Fail-closed: never fall back to persisting plaintext financial alerts/DCA.
-                prefs.edit().clear().apply()
+                prefs.edit().clear().commit()
                 wm.cancelUniqueWork(WORK_NAME_ALERTS)
                 wm.cancelUniqueWork(WORK_NAME_DCA)
                 throw e
@@ -462,7 +555,7 @@ class PortfolioPulseBackgroundWorker(
             val activeAlertIds = mutableSetOf<String>()
             for (i in 0 until alertsArray.length()) {
                 val item = alertsArray.optJSONObject(i) ?: continue
-                val id = item.optString("id", i.toString())
+                val id = item.optString("id", "").ifEmpty { i.toString() }
                 if (id.isNotEmpty()) activeAlertIds.add(id)
             }
             val activePlanKeys = mutableSetOf<String>()
@@ -494,7 +587,7 @@ class PortfolioPulseBackgroundWorker(
                     editor.putString(watchKey, todayKey)
                 }
             }
-            editor.putString(KEY_PAYLOAD_ENC, encrypted).apply()
+            editor.putString(KEY_PAYLOAD_ENC, encrypted).commit()
 
             // 1. Local DCA reminders: NO network and NO battery-not-low requirements!
             if (hasDca) {
@@ -534,13 +627,32 @@ class PortfolioPulseBackgroundWorker(
 
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val decrypted = NativeEncryptedStore.getEncryptedString(prefs, KEY_PAYLOAD_ENC)
-        if (decrypted == null) {
-            // Scrub any legacy plaintext entries if present without an encrypted payload.
-            if (prefs.contains(LEGACY_KEY_ALERTS_JSON) || prefs.contains(LEGACY_KEY_DCA_JSON)) {
-                prefs.edit().clear().apply()
+        val decryptResult = NativeEncryptedStore.getEncryptedStringDetailed(prefs, KEY_PAYLOAD_ENC)
+        val decrypted = when (decryptResult) {
+            is NativeEncryptedStore.DecryptResult.Success -> decryptResult.plaintext
+            is NativeEncryptedStore.DecryptResult.TransientError -> {
+                // Preserve KEY_PAYLOAD_ENC across transient Keystore lock / direct-boot;
+                // scrub only legacy plaintext keys if present.
+                if (prefs.contains(LEGACY_KEY_ALERTS_JSON) || prefs.contains(LEGACY_KEY_DCA_JSON)) {
+                    prefs.edit()
+                        .remove(LEGACY_KEY_ALERTS_JSON)
+                        .remove(LEGACY_KEY_DCA_JSON)
+                        .remove(LEGACY_KEY_LANG)
+                        .commit()
+                }
+                return Result.retry()
             }
-            return Result.success()
+            else -> {
+                // Scrub any legacy plaintext entries if present without a valid encrypted payload.
+                if (prefs.contains(LEGACY_KEY_ALERTS_JSON) || prefs.contains(LEGACY_KEY_DCA_JSON)) {
+                    prefs.edit()
+                        .remove(LEGACY_KEY_ALERTS_JSON)
+                        .remove(LEGACY_KEY_DCA_JSON)
+                        .remove(LEGACY_KEY_LANG)
+                        .commit()
+                }
+                return Result.success()
+            }
         }
         val payload = try {
             JSONObject(decrypted)
@@ -611,7 +723,7 @@ class PortfolioPulseBackgroundWorker(
                             }
                             val notifId = stableNotificationId("dca_reminder", "$planKey|$dueDateKey")
                             if (postNotification(id = notifId, title = title, body = body, lang = lang)) {
-                                prefs.edit().putBoolean(cooldownKey, true).apply()
+                                prefs.edit().putBoolean(cooldownKey, true).commit()
                             }
                         }
                     }
@@ -621,24 +733,21 @@ class PortfolioPulseBackgroundWorker(
             }
         }
 
-        // 2. Check price alerts over HTTPS (batched CoinGecko + Yahoo Finance)
+        // 2. Check price alerts over HTTPS (batched CoinGecko + deduplicated Yahoo Finance)
         if (mode == MODE_ALERTS || mode == MODE_ALL) {
             try {
                 val alerts = JSONArray(alertsRaw)
-                val pendingAlerts = mutableListOf<JSONObject>()
+                val pendingAlerts = collectPendingAlerts(
+                    alerts = alerts,
+                    nowMs = nowMs,
+                    cooldownMs = COOLDOWN_MS,
+                    lastNotifiedLookup = { id -> prefs.getLong(alertCooldownKey(id), 0L) }
+                )
                 val cgIdsByCurrency = mutableMapOf<String, MutableSet<String>>()
 
-                for (i in 0 until alerts.length()) {
-                    val a = alerts.optJSONObject(i) ?: continue
-                    val id = a.optString("id", i.toString())
-                    val ticker = a.optString("ticker", "")
-                    val targetPrice = a.optDouble("targetPrice", 0.0)
-                    if (ticker.isEmpty() || targetPrice <= 0.0) continue
-
-                    val lastNotified = prefs.getLong(alertCooldownKey(id), 0L)
-                    if (nowMs - lastNotified < COOLDOWN_MS) continue
-
-                    pendingAlerts.add(a)
+                for (pending in pendingAlerts) {
+                    val a = pending.json
+                    val ticker = a.optString("ticker", "").trim()
                     val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
                     if (feed == "COINGECKO") {
                         val vs = resolveCoinGeckoRequestCurrency(a.optString("currency", "EUR"))
@@ -664,15 +773,21 @@ class PortfolioPulseBackgroundWorker(
                     }
                 }
 
-                // Evaluate every pending alert
+                // Deduplicate identical Yahoo ticker fetches within this single worker run
+                val yahooCache = YahooRunQuoteCache { normalizedTicker ->
+                    fetchYahooRawQuote(normalizedTicker)
+                }
+
+                // Evaluate every pending alert using its original resolvedId (never re-indexed)
                 val triggerBucket = nowMs / COOLDOWN_MS
-                pendingAlerts.forEachIndexed { idx, a ->
-                    val id = a.optString("id", idx.toString())
+                for (pending in pendingAlerts) {
+                    val id = pending.resolvedId
+                    val a = pending.json
                     val name = a.optString("name", "Titre")
-                    val ticker = a.optString("ticker", "")
+                    val ticker = a.optString("ticker", "").trim()
                     val feed = a.optString("feed", "YAHOO").uppercase(Locale.US)
                     val currency = a.optString("currency", "EUR")
-                    val targetPrice = a.optDouble("targetPrice", 0.0)
+                    val targetPrice = a.optDouble("targetPrice", Double.NaN)
                     val triggerAbove = a.optBoolean("triggerAbove", true)
 
                     val price: Double? = if (feed == "COINGECKO") {
@@ -682,14 +797,11 @@ class PortfolioPulseBackgroundWorker(
                             currency
                         )
                     } else {
-                        try {
-                            fetchYahooPrice(ticker, currency)
-                        } catch (_: IOException) {
+                        val quote = yahooCache.getPrice(ticker, currency)
+                        if (quote.transientError) {
                             hadTransientNetworkError = true
-                            null
-                        } catch (_: ResponseTooLargeException) {
-                            null
                         }
+                        quote.price
                     }
 
                     if (shouldTriggerAlert(price, targetPrice, triggerAbove)) {
@@ -714,7 +826,7 @@ class PortfolioPulseBackgroundWorker(
                         }
                         val notifId = stableNotificationId("price_alert", "$id|$triggerBucket")
                         if (postNotification(id = notifId, title = title, body = body, lang = lang)) {
-                            prefs.edit().putLong(alertCooldownKey(id), nowMs).apply()
+                            prefs.edit().putLong(alertCooldownKey(id), nowMs).commit()
                         }
                     }
                 }
@@ -734,8 +846,7 @@ class PortfolioPulseBackgroundWorker(
     private fun contentLengthApi23(conn: HttpURLConnection): Long =
         conn.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
 
-    @Throws(IOException::class, ResponseTooLargeException::class)
-    private fun fetchYahooPrice(ticker: String, securityCurrency: String): Double? {
+    private fun fetchYahooRawQuote(ticker: String): YahooQuoteFetchResult {
         // Encode path segment properly (%20 instead of +)
         val enc = URLEncoder.encode(ticker, "UTF-8").replace("+", "%20")
         val url = URL("https://query1.finance.yahoo.com/v8/finance/chart/$enc?range=5d&interval=1d")
@@ -748,14 +859,19 @@ class PortfolioPulseBackgroundWorker(
         return try {
             val code = conn.responseCode
             if (code == 429 || code >= 500) {
-                throw IOException("Transient Yahoo HTTP $code")
+                return YahooQuoteFetchResult.TransientError
             }
-            if (code != 200) return null
+            if (code != 200) return YahooQuoteFetchResult.NoQuote
             if (contentLengthApi23(conn) > MAX_HTTP_RESPONSE_BYTES) {
-                throw ResponseTooLargeException("Yahoo response exceeded safety cap")
+                return YahooQuoteFetchResult.NoQuote
             }
             val body = conn.inputStream.use { readBoundedText(it, MAX_HTTP_RESPONSE_BYTES) }
-            parseYahooPriceJson(body, securityCurrency)
+            val parsed = parseYahooQuoteMeta(body) ?: return YahooQuoteFetchResult.NoQuote
+            YahooQuoteFetchResult.Success(rawPrice = parsed.first, yahooCurrency = parsed.second)
+        } catch (_: IOException) {
+            YahooQuoteFetchResult.TransientError
+        } catch (_: ResponseTooLargeException) {
+            YahooQuoteFetchResult.NoQuote
         } finally {
             conn.disconnect()
         }

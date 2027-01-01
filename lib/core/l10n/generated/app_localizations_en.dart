@@ -1735,6 +1735,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Enables Android FLAG_SECURE and background privacy screen';
 
   @override
+  String get setIosPrivacyShieldTitle =>
+      'App switcher & screen recording shield';
+
+  @override
+  String get setIosPrivacyShieldSubtitle =>
+      'Hides balances in the app switcher and during screen recording/AirPlay (iOS does not block still screenshots)';
+
+  @override
   String get setDiscreetModeSubtitle =>
       'Hides currency amounts (% remain visible)';
 

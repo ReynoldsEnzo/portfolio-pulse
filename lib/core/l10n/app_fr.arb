@@ -1211,6 +1211,8 @@
   },
   "setBlockScreenshotsTitle": "Bloquer captures & aperçu récent",
   "setBlockScreenshotsSubtitle": "Active Android FLAG_SECURE et le voile d'arrière-plan",
+  "setIosPrivacyShieldTitle": "Voile d'aperçu & enregistrement d'écran",
+  "setIosPrivacyShieldSubtitle": "Masque les soldes dans l'aperçu récent et l'enregistrement/AirPlay (iOS ne bloque pas les captures fixes)",
   "setDiscreetModeSubtitle": "Masque les montants (les % restent visibles)",
   "setDiscreetOnLaunchTitle": "Mode discret au démarrage",
   "setDiscreetOnLaunchSubtitle": "Démarre toujours l'application avec les montants masqués",

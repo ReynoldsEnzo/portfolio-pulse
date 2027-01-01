@@ -14,7 +14,7 @@ class SceneDelegate: FlutterSceneDelegate {
       name: UIScreen.capturedDidChangeNotification,
       object: nil
     )
-    PrivacyOverlayManager.shared.updateForScreenCapture(window: window)
+    PrivacyOverlayManager.shared.updateForScreenCaptureOnAllScenes()
   }
 
   override func sceneDidDisconnect(_ scene: UIScene) {
@@ -23,25 +23,43 @@ class SceneDelegate: FlutterSceneDelegate {
       name: UIScreen.capturedDidChangeNotification,
       object: nil
     )
+    PrivacyOverlayManager.shared.removeOverlay(for: scene)
     super.sceneDidDisconnect(scene)
   }
 
   override func sceneWillResignActive(_ scene: UIScene) {
-    PrivacyOverlayManager.shared.showOverlay(on: window)
+    if let windowScene = scene as? UIWindowScene {
+      PrivacyOverlayManager.shared.showOverlay(for: windowScene)
+    } else {
+      PrivacyOverlayManager.shared.showOverlay(on: window)
+    }
     super.sceneWillResignActive(scene)
   }
 
   override func sceneDidEnterBackground(_ scene: UIScene) {
-    PrivacyOverlayManager.shared.showOverlay(on: window)
+    if let windowScene = scene as? UIWindowScene {
+      PrivacyOverlayManager.shared.showOverlay(for: windowScene)
+    } else {
+      PrivacyOverlayManager.shared.showOverlay(on: window)
+    }
     super.sceneDidEnterBackground(scene)
+  }
+
+  override func sceneWillEnterForeground(_ scene: UIScene) {
+    super.sceneWillEnterForeground(scene)
+    PrivacyOverlayManager.shared.updateForScreenCaptureOnAllScenes()
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
-    PrivacyOverlayManager.shared.hideOverlay(on: window)
+    if let windowScene = scene as? UIWindowScene {
+      PrivacyOverlayManager.shared.hideOverlay(for: windowScene)
+    } else {
+      PrivacyOverlayManager.shared.hideOverlay(on: window)
+    }
   }
 
   @objc private func handleScreenCaptureChange() {
-    PrivacyOverlayManager.shared.updateForScreenCapture(window: window)
+    PrivacyOverlayManager.shared.updateForScreenCaptureOnAllScenes()
   }
 }
