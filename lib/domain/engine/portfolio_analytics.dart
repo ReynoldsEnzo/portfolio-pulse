@@ -137,8 +137,14 @@ class PortfolioAnalyticsEngine {
   static bool isSyntheticEnvelopeAccountUuid(String uuid) =>
       _EnvelopeFilterEngine.isSyntheticEnvelopeAccountUuid(uuid);
 
+  static bool isInTransitCashAccountUuid(String uuid) =>
+      uuid.startsWith('__in_transit_cash_');
+
   static double _solveIrr(List<(DateTime, double)> cashFlows) =>
       _RiskMetricsEngine._solveIrr(cashFlows);
+
+  static double? _solveIrrLogRate(List<(DateTime, double)> cashFlows) =>
+      _RiskMetricsEngine._solveIrrLogRate(cashFlows);
 
   static double _computeAnnualizedVolatility(
     List<double> dailyReturns, {
@@ -202,8 +208,8 @@ class PortfolioAnalyticsEngine {
     Map<int, double> taxesByYear,
     double totalFees,
     double totalTaxes,
-  }) computeFeesAndTaxesByYear(PortfolioClient client) =>
-      _RiskMetricsEngine.computeFeesAndTaxesByYear(client);
+  }) computeFeesAndTaxesByYear(PortfolioClient client, {DateTime? asOfDate}) =>
+      _RiskMetricsEngine.computeFeesAndTaxesByYear(client, asOfDate: asOfDate);
 
   static PortfolioClient createFilteredClient(
     PortfolioClient client, {
@@ -376,6 +382,261 @@ class PortfolioAnalyticsEngine {
       onFallbackCurrency?.call(PortfolioClient.resolveCurrencyUnit(rawTxCurr).major);
     }
     return amount * info.rate;
+  }
+
+  /// Converts a portfolio transaction's gross value (`tx.grossValue`) into the
+  /// security's own native currency (`sec.currencyCode`) on `tx.date`, honoring
+  /// broker-embedded `GROSS_VALUE` forex units when present so unquoted foreign
+  /// securities preserve their true native execution price and reflect subsequent FX moves.
+  static double? _txGrossInSecurityCurrency(
+    PortfolioClient client,
+    PortfolioTransaction tx,
+    Security? sec, {
+    void Function(String currency)? onFallbackCurrency,
+  }) {
+    if (sec == null) return null;
+    final grossNative = tx.grossValue;
+    if (grossNative <= 1e-9) return null;
+    final rawTxCurr = tx.currencyCode.trim();
+    final rawSecCurr = sec.currencyCode.trim();
+    if (rawTxCurr.isEmpty || rawSecCurr.isEmpty) return grossNative;
+    if (PortfolioClient.isSameCurrencyUnit(rawTxCurr, rawSecCurr)) {
+      return grossNative;
+    }
+
+    final secUnit = PortfolioClient.resolveCurrencyUnit(rawSecCurr);
+    for (final u in tx.units) {
+      if (u.type != TransactionUnitType.grossValue) continue;
+      if (u.currencyCode.trim().isNotEmpty &&
+          !PortfolioClient.isSameCurrencyUnit(u.currencyCode, rawTxCurr)) {
+        continue;
+      }
+      final forexRaw = u.forexCurrencyCode?.trim();
+      if (forexRaw != null && forexRaw.isNotEmpty) {
+        final forexUnit = PortfolioClient.resolveCurrencyUnit(forexRaw);
+        if (forexUnit.major == secUnit.major) {
+          final forexToSecScale = secUnit.divisor / forexUnit.divisor;
+          if (u.forexAmount != null && u.forexAmount! > 1e-9 && u.amount > 1e-9) {
+            return grossNative * (u.forexAmount! / u.amount) * forexToSecScale;
+          }
+          if (u.exchangeRate != null && u.exchangeRate! > 1e-9) {
+            return (grossNative / u.exchangeRate!) * forexToSecScale;
+          }
+        }
+      }
+    }
+
+    final info = client.getExchangeRateInfo(rawTxCurr, rawSecCurr, tx.date);
+    if (info.isFallback) {
+      final txMajor = PortfolioClient.resolveCurrencyUnit(rawTxCurr).major;
+      final baseMajor = PortfolioClient.resolveCurrencyUnit(client.baseCurrency).major;
+      onFallbackCurrency?.call(txMajor == baseMajor ? secUnit.major : txMajor);
+    }
+    return grossNative * info.rate;
+  }
+
+  /// Pairs internal portfolio transfers across [client] (both explicit crossEntry links
+  /// and unmatched same-security/same-shares transfers within 30 calendar days) so
+  /// performance, statements, savings estimation, and envelope transfer attribution
+  /// all agree on internal vs cross-envelope transfers.
+  static ({
+    Set<String> pairedTxUuids,
+    List<({Portfolio outPort, PortfolioTransaction outTx, Portfolio inPort, PortfolioTransaction inTx})>
+        pairs,
+  }) _pairInternalPortfolioTransfers(PortfolioClient client) {
+    final pairedTxUuids = <String>{};
+    final pairs =
+        <({Portfolio outPort, PortfolioTransaction outTx, Portfolio inPort, PortfolioTransaction inTx})>[];
+    if (client.portfolios.length < 2) {
+      return (pairedTxUuids: pairedTxUuids, pairs: pairs);
+    }
+
+    final portInByUuid = <String, (Portfolio port, PortfolioTransaction tx)>{};
+    final unmatchedOuts = <(Portfolio port, PortfolioTransaction tx)>[];
+    final unmatchedIns = <(Portfolio port, PortfolioTransaction tx)>[];
+    for (final port in client.portfolios) {
+      for (final tx in port.transactions) {
+        if (tx.type == PortfolioTransactionType.transferIn) {
+          portInByUuid[tx.uuid] = (port, tx);
+        }
+      }
+    }
+
+    void registerPair(
+      Portfolio outPort,
+      PortfolioTransaction outTx,
+      Portfolio inPort,
+      PortfolioTransaction inTx,
+    ) {
+      pairedTxUuids.add(outTx.uuid);
+      pairedTxUuids.add(inTx.uuid);
+      pairs.add((outPort: outPort, outTx: outTx, inPort: inPort, inTx: inTx));
+    }
+
+    for (final port in client.portfolios) {
+      for (final tx in port.transactions) {
+        if (tx.type == PortfolioTransactionType.transferOut) {
+          final toTxUuid = tx.crossEntry?.portfolioToTxUuid;
+          final target = toTxUuid != null ? portInByUuid[toTxUuid] : null;
+          if (target != null && target.$1.uuid != port.uuid) {
+            registerPair(port, tx, target.$1, target.$2);
+          } else {
+            unmatchedOuts.add((port, tx));
+          }
+        }
+      }
+    }
+    for (final entry in portInByUuid.values) {
+      if (!pairedTxUuids.contains(entry.$2.uuid)) {
+        unmatchedIns.add(entry);
+      }
+    }
+    unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+    unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+    final usedIns = <int>{};
+    for (final (outPort, outTx) in unmatchedOuts) {
+      int bestIdx = -1;
+      int bestScore = 1 << 30;
+      for (int i = 0; i < unmatchedIns.length; i++) {
+        if (usedIns.contains(i)) continue;
+        final (inPort, inTx) = unmatchedIns[i];
+        if (inPort.uuid == outPort.uuid) continue;
+        if (inTx.securityUuid != outTx.securityUuid) continue;
+        if ((inTx.shares - outTx.shares).abs() > 1e-6) continue;
+        final deltaDays = _calendarDaysBetween(outTx.date, inTx.date);
+        if (deltaDays.abs() > 30) continue;
+        final score = deltaDays >= 0 ? deltaDays : 100 + deltaDays.abs();
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        usedIns.add(bestIdx);
+        registerPair(outPort, outTx, unmatchedIns[bestIdx].$1, unmatchedIns[bestIdx].$2);
+      }
+    }
+
+    return (pairedTxUuids: pairedTxUuids, pairs: pairs);
+  }
+
+  /// Builds cumulative per-security share timelines and dividend payout day indices
+  /// so both `computeDividends` and `computeDividendForecast` scale per-depot or
+  /// multi-tranche dividends by total client shares on payout date (preventing Kx
+  /// forecast/YoC multiplication across K portfolios while preserving ex-date scaling).
+  static double Function(String secUuid, DateTime txDay, AccountTransaction tx)
+      _buildDividendPastSharesResolver(PortfolioClient client) {
+    final rawDeltasBySec = <String, List<(int dayKey, double delta)>>{};
+    for (final p in client.portfolios) {
+      for (final tx in p.transactions) {
+        rawDeltasBySec
+            .putIfAbsent(tx.securityUuid, () => [])
+            .add((_dayKey(tx.date), tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares));
+      }
+    }
+    final cumSharesBySec = <String, List<(int dayKey, double cumShares)>>{};
+    rawDeltasBySec.forEach((secUuid, deltas) {
+      deltas.sort((a, b) => a.$1.compareTo(b.$1));
+      final timeline = <(int, double)>[];
+      double running = 0.0;
+      for (final d in deltas) {
+        running += d.$2;
+        if (timeline.isNotEmpty && timeline.last.$1 == d.$1) {
+          timeline[timeline.length - 1] = (d.$1, running);
+        } else {
+          timeline.add((d.$1, running));
+        }
+      }
+      cumSharesBySec[secUuid] = timeline;
+    });
+
+    // Index all dividend transactions per security sorted by calendar date so sibling
+    // tranche/per-depot payouts within ±30 days are detected in O(log D).
+    final divDaysBySec = <String, List<(DateTime day, AccountTransaction tx)>>{};
+    for (final acc in client.accounts) {
+      for (final tx in acc.transactions) {
+        if (tx.type == AccountTransactionType.dividends && tx.securityUuid != null) {
+          divDaysBySec.putIfAbsent(tx.securityUuid!, () => []).add((_dayOnly(tx.date), tx));
+        }
+      }
+    }
+    for (final list in divDaysBySec.values) {
+      list.sort((a, b) => a.$1.compareTo(b.$1));
+    }
+
+    double sharesOnDate(String secUuid, DateTime date, {bool allowExDateLookback = true}) {
+      final tl = cumSharesBySec[secUuid];
+      if (tl == null || tl.isEmpty) return 0.0;
+      final target = _dayKey(date);
+      int lo = 0;
+      int hi = tl.length - 1;
+      int best = -1;
+      while (lo <= hi) {
+        final mid = (lo + hi) >> 1;
+        if (tl[mid].$1 <= target) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (best < 0) return 0.0;
+      if (tl[best].$2 > 1e-8) return tl[best].$2;
+      if (!allowExDateLookback) return 0.0;
+      final targetDay = _dayOnly(date);
+      for (int i = best - 1; i >= 0; i--) {
+        final endedKey = tl[i + 1].$1;
+        final endedDay = DateTime(endedKey ~/ 10000, (endedKey ~/ 100) % 100, endedKey % 100);
+        if (_calendarDaysBetween(endedDay, targetDay) > 90) {
+          break;
+        }
+        if (tl[i].$2 > 1e-8) return tl[i].$2;
+      }
+      return 0.0;
+    }
+
+    bool hasSiblingDividendWithin10Days(String secUuid, DateTime txDay, AccountTransaction tx) {
+      final list = divDaysBySec[secUuid];
+      if (list == null || list.length < 2) return false;
+      int lo = 0;
+      int hi = list.length - 1;
+      int firstIdx = list.length;
+      final minDay = DateTime(txDay.year, txDay.month, txDay.day - 10);
+      while (lo <= hi) {
+        final mid = (lo + hi) >> 1;
+        if (!list[mid].$1.isBefore(minDay)) {
+          firstIdx = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      final maxDay = DateTime(txDay.year, txDay.month, txDay.day + 10);
+      for (int i = firstIdx; i < list.length && !list[i].$1.isAfter(maxDay); i++) {
+        if (!identical(list[i].$2, tx)) return true;
+      }
+      return false;
+    }
+
+    return (String secUuid, DateTime txDay, AccountTransaction tx) {
+      final totalOnDate = sharesOnDate(secUuid, txDay);
+      if (tx.shares <= 1e-8) return totalOnDate;
+      if (totalOnDate <= 1e-8 || tx.shares >= totalOnDate - 1e-6) return tx.shares;
+      // tx.shares < totalOnDate: distinguish multi-depot / multi-tranche payouts
+      // (where scaling each depot by curShares / depotShares would multiply by K!)
+      // from a single-depot purchase made strictly between ex-date and pay-date.
+      // Use a ±10-day sibling window so monthly dividend payers (28-31 days apart)
+      // are never misclassified as multi-depot sibling tranches.
+      if (hasSiblingDividendWithin10Days(secUuid, txDay, tx)) {
+        return totalOnDate;
+      }
+      final priorDate = DateTime(txDay.year, txDay.month, txDay.day - 45);
+      final shares45DaysAgo = sharesOnDate(secUuid, priorDate, allowExDateLookback: false);
+      if (shares45DaysAgo > tx.shares + 1e-6) {
+        return totalOnDate;
+      }
+      return tx.shares;
+    };
   }
 
   /// Pairs internal account transfers across [client] (both explicit crossEntry links

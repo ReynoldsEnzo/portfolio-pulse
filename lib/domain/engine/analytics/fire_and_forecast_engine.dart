@@ -24,12 +24,10 @@ class _FireAndForecastEngine {
     final normWeights = [
       for (final n in nodes) max(0.0, n.targetWeightRatio) / totalTargetWeight,
     ];
-    final currentTotal = nodes.fold(0.0, (s, n) => s + max(0.0, n.actualValueBase));
-    final postTotal = currentTotal + cashToInvest;
 
-    // Iterative buy-only water-filling solver:
-    // Any category already overweight gets 0€; remaining cash is distributed so all
-    // funded categories reach the exact same proportion of their target weight.
+    // Iterative buy-only water-filling solver over actual signed category values
+    // (never clamping negative margin/short categories to 0 during target solving,
+    // so deficits receive the exact cash needed to reach their post-investment target).
     final active = List<bool>.generate(nodes.length, (i) => normWeights[i] > 1e-9);
     final alloc = List<double>.filled(nodes.length, 0.0);
 
@@ -38,13 +36,34 @@ class _FireAndForecastEngine {
       double activeWeightSum = 0.0;
       for (int i = 0; i < nodes.length; i++) {
         if (active[i]) {
-          activeCurrentSum += max(0.0, nodes[i].actualValueBase);
+          activeCurrentSum += nodes[i].actualValueBase;
           activeWeightSum += normWeights[i];
         }
       }
       if (activeWeightSum <= 1e-9) break;
 
       final targetTotalForActive = activeCurrentSum + cashToInvest;
+      if (targetTotalForActive <= 1e-9) {
+        // Never multiply a negative active total by target weights (which would invert
+        // weights by demanding a more negative balance for higher-weight categories).
+        // First evict any positive categories so cash prioritizes reducing deficits.
+        bool evictedPositive = false;
+        for (int i = 0; i < nodes.length; i++) {
+          if (active[i] && nodes[i].actualValueBase > 1e-6) {
+            active[i] = false;
+            alloc[i] = 0.0;
+            evictedPositive = true;
+          }
+        }
+        if (evictedPositive) continue;
+        // All remaining active categories are non-positive and net total stays <= 0:
+        // allocate cash proportionally to their target weights.
+        for (int i = 0; i < nodes.length; i++) {
+          alloc[i] = active[i] ? cashToInvest * (normWeights[i] / activeWeightSum) : 0.0;
+        }
+        break;
+      }
+
       bool removedAny = false;
       for (int i = 0; i < nodes.length; i++) {
         if (!active[i]) {
@@ -52,7 +71,7 @@ class _FireAndForecastEngine {
           continue;
         }
         final desired = targetTotalForActive * (normWeights[i] / activeWeightSum);
-        final need = desired - max(0.0, nodes[i].actualValueBase);
+        final need = desired - nodes[i].actualValueBase;
         if (need < -1e-6) {
           active[i] = false;
           alloc[i] = 0.0;
@@ -73,19 +92,25 @@ class _FireAndForecastEngine {
       }
     }
 
+    final safeCurrentTotal = nodes.fold(0.0, (s, n) => s + max(0.0, n.actualValueBase));
+    final safePostTotal = List<double>.generate(
+      nodes.length,
+      (i) => max(0.0, nodes[i].actualValueBase + alloc[i]),
+    ).fold(0.0, (s, v) => s + v);
+
     final items = <CashFlowRebalanceItem>[];
     for (int i = 0; i < nodes.length; i++) {
       final n = nodes[i];
       final buyAmt = alloc[i];
       final safeCurrentVal = max(0.0, n.actualValueBase);
-      final safePostVal = safeCurrentVal + buyAmt;
+      final safePostVal = max(0.0, n.actualValueBase + buyAmt);
       items.add(
         CashFlowRebalanceItem(
           classification: n.classification,
           currentValueBase: n.actualValueBase,
           buyAmountBase: buyAmt,
-          currentWeightRatio: currentTotal > 1e-6 ? safeCurrentVal / currentTotal : 0.0,
-          postWeightRatio: postTotal > 1e-6 ? safePostVal / postTotal : 0.0,
+          currentWeightRatio: safeCurrentTotal > 1e-6 ? safeCurrentVal / safeCurrentTotal : 0.0,
+          postWeightRatio: safePostTotal > 1e-6 ? safePostVal / safePostTotal : 0.0,
           targetWeightRatio: normWeights[i],
         ),
       );
@@ -94,8 +119,8 @@ class _FireAndForecastEngine {
     return CashFlowRebalancePlan(cashToInvest: cashToInvest, items: items);
   }
 
-  /// Estimates average monthly net savings (deposits + inbound deliveries) over the
-  /// trailing 12 months (or since first activity if shorter).
+  /// Estimates average monthly net savings (deposits + inbound deliveries + unpaired
+  /// external transfers) over the trailing 12 months (or since first activity if shorter).
   static double estimateAverageMonthlySavings(PortfolioClient client, {DateTime? asOfDate}) {
     final end = PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now());
     final first = PortfolioAnalyticsEngine.getFirstActivityDate(client, end);
@@ -103,12 +128,29 @@ class _FireAndForecastEngine {
     final oneYearAgo = DateTime(oneYearAgoBase.year, oneYearAgoBase.month, oneYearAgoBase.day + 1);
     final windowStart = first.isAfter(oneYearAgo) ? first : oneYearAgo;
 
+    final pairedAccTxUuids =
+        PortfolioAnalyticsEngine._pairInternalAccountTransfers(client).pairedTxUuids;
+    final pairedPortTxUuids =
+        PortfolioAnalyticsEngine._pairInternalPortfolioTransfers(client).pairedTxUuids;
+    final securityByUuid = {for (final s in client.securities) s.uuid: s};
+    final isStandaloneCashView = client.portfolios.isEmpty;
+
     double netFlows = 0.0;
     for (final acc in client.accounts) {
       for (final tx in acc.transactions) {
         if (tx.source == PortfolioAnalyticsEngine._envelopeDividendSweepSource) continue;
         final d = PortfolioAnalyticsEngine._dayOnly(tx.date);
         if (d.isBefore(windowStart) || d.isAfter(end)) continue;
+        // In a standalone cash-account filtered view, _EnvelopeFilterEngine rewrites
+        // security buys/sells/dividends into security-linked removals/deposits for
+        // cash-account TTWROR. Exclude those rewritten security legs so investing cash
+        // into securities does not cancel out the user's monthly deposits.
+        if (isStandaloneCashView &&
+            tx.securityUuid != null &&
+            (tx.type == AccountTransactionType.deposit ||
+                tx.type == AccountTransactionType.removal)) {
+          continue;
+        }
         final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
           client,
           tx.amount,
@@ -116,17 +158,36 @@ class _FireAndForecastEngine {
           d,
           tx.units,
         );
-        if (tx.type == AccountTransactionType.deposit) {
+        if (tx.type == AccountTransactionType.deposit ||
+            (tx.type == AccountTransactionType.transferIn &&
+                !pairedAccTxUuids.contains(tx.uuid))) {
           netFlows += baseAmt;
-        } else if (tx.type == AccountTransactionType.removal) {
+        } else if (tx.type == AccountTransactionType.removal ||
+            (tx.type == AccountTransactionType.transferOut &&
+                !pairedAccTxUuids.contains(tx.uuid))) {
           netFlows -= baseAmt;
         }
       }
     }
+    final lastTxPriceNativeBySec = <String, double>{};
     for (final port in client.portfolios) {
-      for (final tx in port.transactions) {
+      final sortedTxs = List<PortfolioTransaction>.of(port.transactions)
+        ..sort((a, b) => a.date.compareTo(b.date));
+      for (final tx in sortedTxs) {
         final d = PortfolioAnalyticsEngine._dayOnly(tx.date);
-        if (d.isBefore(windowStart) || d.isAfter(end)) continue;
+        if (d.isAfter(end)) continue;
+        final sec = securityByUuid[tx.securityUuid];
+        if (tx.shares > 1e-8 &&
+            (tx.type == PortfolioTransactionType.buy ||
+                tx.type == PortfolioTransactionType.deliveryInbound ||
+                tx.type == PortfolioTransactionType.sell ||
+                tx.type == PortfolioTransactionType.deliveryOutbound)) {
+          final grossInSec = PortfolioAnalyticsEngine._txGrossInSecurityCurrency(client, tx, sec);
+          if (grossInSec != null && grossInSec > 1e-9) {
+            lastTxPriceNativeBySec[tx.securityUuid] = grossInSec / tx.shares;
+          }
+        }
+        if (d.isBefore(windowStart)) continue;
         final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(
           client,
           tx.amount,
@@ -138,6 +199,38 @@ class _FireAndForecastEngine {
           netFlows += baseAmt;
         } else if (tx.type == PortfolioTransactionType.deliveryOutbound) {
           netFlows -= baseAmt;
+        } else if ((tx.type == PortfolioTransactionType.transferIn ||
+                tx.type == PortfolioTransactionType.transferOut) &&
+            !pairedPortTxUuids.contains(tx.uuid)) {
+          double transferFlowBase = 0.0;
+          final quotedNative = sec?.getPriceOnOrNull(d);
+          if (sec != null && quotedNative != null && quotedNative > 1e-9) {
+            transferFlowBase = client.convertCurrency(
+              tx.shares * quotedNative,
+              sec.currencyCode,
+              client.baseCurrency,
+              d,
+            );
+          } else if (baseAmt > 1e-9) {
+            transferFlowBase = baseAmt;
+          } else if (sec != null && lastTxPriceNativeBySec[tx.securityUuid] != null) {
+            transferFlowBase = client.convertCurrency(
+              tx.shares * lastTxPriceNativeBySec[tx.securityUuid]!,
+              sec.currencyCode,
+              client.baseCurrency,
+              d,
+            );
+          } else {
+            final carriedLots = client.transientTransferFifoLots[tx.uuid];
+            if (carriedLots != null && carriedLots.isNotEmpty) {
+              transferFlowBase = carriedLots.fold(0.0, (sum, lot) => sum + lot.costBasisBase);
+            }
+          }
+          if (tx.type == PortfolioTransactionType.transferIn) {
+            netFlows += transferFlowBase;
+          } else {
+            netFlows -= transferFlowBase;
+          }
         }
       }
     }
@@ -259,71 +352,65 @@ class _FireAndForecastEngine {
     final currentSharesBySec = {for (final p in stmt.positions) p.security.uuid: p.shares};
     final costBasisBySec = {for (final p in stmt.positions) p.security.uuid: p.fifoCostBasisBase};
 
-    // Pre-build cumulative share timelines per security in O(T log T) so each
-    // historical shares lookup is O(log T) instead of O(T) per dividend!
-    final rawDeltasBySec = <String, List<(int dayKey, double delta)>>{};
-    for (final p in client.portfolios) {
-      for (final tx in p.transactions) {
-        rawDeltasBySec
-            .putIfAbsent(tx.securityUuid, () => [])
-            .add((PortfolioAnalyticsEngine._dayKey(tx.date), tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares));
-      }
-    }
-    final cumSharesBySec = <String, List<(int dayKey, double cumShares)>>{};
-    rawDeltasBySec.forEach((secUuid, deltas) {
-      deltas.sort((a, b) => a.$1.compareTo(b.$1));
-      final timeline = <(int, double)>[];
-      double running = 0.0;
-      for (final d in deltas) {
-        running += d.$2;
-        if (timeline.isNotEmpty && timeline.last.$1 == d.$1) {
-          timeline[timeline.length - 1] = (d.$1, running);
-        } else {
-          timeline.add((d.$1, running));
-        }
-      }
-      cumSharesBySec[secUuid] = timeline;
-    });
-
-    double sharesOnDate(String secUuid, DateTime date) {
-      final tl = cumSharesBySec[secUuid];
-      if (tl == null || tl.isEmpty) return 0.0;
-      final target = PortfolioAnalyticsEngine._dayKey(date);
-      int lo = 0;
-      int hi = tl.length - 1;
-      int best = -1;
-      while (lo <= hi) {
-        final mid = (lo + hi) >> 1;
-        if (tl[mid].$1 <= target) {
-          best = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
-        }
-      }
-      if (best < 0) return 0.0;
-      if (tl[best].$2 > 1e-8) return tl[best].$2;
-      // Position sold between ex-date and pay-date -> look back to the most recent
-      // positive holding that ended within 90 days of pay-date so we scale by ex-date
-      // shares rather than projecting an unscaled payout onto a small rebought lot.
-      final targetDay = PortfolioAnalyticsEngine._dayOnly(date);
-      for (int i = best - 1; i >= 0; i--) {
-        final endedKey = tl[i + 1].$1;
-        final endedDay = DateTime(endedKey ~/ 10000, (endedKey ~/ 100) % 100, endedKey % 100);
-        if (PortfolioAnalyticsEngine._calendarDaysBetween(endedDay, targetDay) > 90) {
-          break;
-        }
-        if (tl[i].$2 > 1e-8) return tl[i].$2;
-      }
-      return 0.0;
-    }
+    final resolvePastShares = PortfolioAnalyticsEngine._buildDividendPastSharesResolver(client);
 
     // Aggregate projected amounts by calendar month (1..12) and share-scaled TTM by security
     final projectedByMonthOfYear = <int, double>{for (int m = 1; m <= 12; m++) m: 0.0};
     final scaledTtmBySec = <String, double>{};
+    final nowKey = PortfolioAnalyticsEngine._dayKey(now);
 
     for (final acc in client.accounts) {
-      final currentAccBalance = acc.balanceOn(now);
+      // Pre-build cumulative cash balance timeline for this account in O(T log T)
+      // so every historical interest / interestCharge balance lookup is O(log T)
+      // instead of O(T^2) via acc.balanceOn(d) inside the loop!
+      final balDeltas = <(int dayKey, double delta)>[
+        for (final tx in acc.transactions)
+          (PortfolioAnalyticsEngine._dayKey(tx.date), tx.type.isCredit ? tx.amount : -tx.amount),
+      ]..sort((a, b) => a.$1.compareTo(b.$1));
+      final balTimeline = <(int dayKey, double cumBal)>[];
+      double runningBal = 0.0;
+      for (final item in balDeltas) {
+        runningBal += item.$2;
+        if (balTimeline.isNotEmpty && balTimeline.last.$1 == item.$1) {
+          balTimeline[balTimeline.length - 1] = (item.$1, runningBal);
+        } else {
+          balTimeline.add((item.$1, runningBal));
+        }
+      }
+
+      double balanceAtOrBeforeKey(int targetKey) {
+        int lo = 0;
+        int hi = balTimeline.length - 1;
+        int best = -1;
+        while (lo <= hi) {
+          final mid = (lo + hi) >> 1;
+          if (balTimeline[mid].$1 <= targetKey) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return best >= 0 ? balTimeline[best].$2 : 0.0;
+      }
+
+      double balanceStrictlyBeforeKey(int targetKey) {
+        int lo = 0;
+        int hi = balTimeline.length - 1;
+        int best = -1;
+        while (lo <= hi) {
+          final mid = (lo + hi) >> 1;
+          if (balTimeline[mid].$1 < targetKey) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return best >= 0 ? balTimeline[best].$2 : 0.0;
+      }
+
+      final currentAccBalance = balanceAtOrBeforeKey(nowKey);
       for (final tx in acc.transactions) {
         final d = PortfolioAnalyticsEngine._dayOnly(tx.date);
         if (d.isBefore(ttmStart) || d.isAfter(now)) continue;
@@ -346,7 +433,7 @@ class _FireAndForecastEngine {
           if (curShares <= 1e-8) {
             projectedAmt = 0.0; // Position fully sold -> don't project future dividend
           } else {
-            final pastShares = tx.shares > 1e-8 ? tx.shares : sharesOnDate(tx.securityUuid!, d);
+            final pastShares = resolvePastShares(tx.securityUuid!, d, tx);
             if (pastShares > 1e-8) {
               final scale = curShares / pastShares;
               projectedAmt = (scale.isFinite && scale > 0) ? baseAmt * scale : 0.0;
@@ -367,7 +454,12 @@ class _FireAndForecastEngine {
           if (acc.isRetired || currentAccBalance <= 1e-6) {
             projectedAmt = 0.0;
           } else {
-            final pastAccBalance = acc.balanceOn(d);
+            final dKey = PortfolioAnalyticsEngine._dayKey(d);
+            // Prefer the start-of-day balance (before same-day withdrawals or large deposits)
+            // when positive, falling back to end-of-day balance only if opened on day [d].
+            final beforeBal = balanceStrictlyBeforeKey(dKey);
+            final pastAccBalance =
+                beforeBal > 1e-6 ? beforeBal : balanceAtOrBeforeKey(dKey);
             if (pastAccBalance > 1e-6 && currentAccBalance < pastAccBalance) {
               projectedAmt = baseAmt * (currentAccBalance / pastAccBalance);
             }
@@ -378,7 +470,12 @@ class _FireAndForecastEngine {
           if (acc.isRetired || currentAccBalance >= -1e-6) {
             projectedAmt = 0.0;
           } else {
-            final pastAccBalance = acc.balanceOn(d);
+            final dKey = PortfolioAnalyticsEngine._dayKey(d);
+            // Prefer the start-of-day debt balance (before same-day paydown or new borrow)
+            // when negative, falling back to end-of-day debt only if debt started on day [d].
+            final beforeBal = balanceStrictlyBeforeKey(dKey);
+            final pastAccBalance =
+                beforeBal < -1e-6 ? beforeBal : balanceAtOrBeforeKey(dKey);
             if (pastAccBalance < -1e-6 && currentAccBalance > pastAccBalance) {
               projectedAmt = -baseAmt * (currentAccBalance / pastAccBalance);
             }

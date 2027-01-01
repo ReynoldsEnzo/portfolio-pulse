@@ -333,9 +333,8 @@ class _EnvelopeFilterEngine {
       ins.sort(compareEntry);
       sells.sort(compareEntry);
 
-      orderedEntries.addAll(buys);
-
       if (outs.isEmpty && ins.isEmpty) {
+        orderedEntries.addAll(buys);
         orderedEntries.addAll(sells);
         continue;
       }
@@ -373,29 +372,56 @@ class _EnvelopeFilterEngine {
         pairs.add((outEntry: outItem, inEntry: matchedIn));
       }
 
-      // Any unpaired same-day transferIn arrives before outgoing transfers (e.g. external
-      // inbound transfer followed by a same-day transferOut from that portfolio).
-      for (final inItem in ins) {
-        if (!consumedInUuids.contains(inItem.$2.uuid)) {
-          orderedEntries.add(inItem);
+      // Separate buys whose (portUuid, secUuid) also receives a same-day paired
+      // transferIn so we preserve exact (timestamp, uuid) ordering between transferIn
+      // and buy (matching _StatementEngine's inbound sort), while still keeping buys
+      // ahead of same-day sells/transferOuts on that (portUuid, secUuid).
+      final pairedDestKeys = <(String, String)>{
+        for (final p in pairs)
+          if (p.inEntry != null) (p.inEntry!.$1, p.inEntry!.$2.securityUuid),
+      };
+      final phase1Inbounds = <(String, PortfolioTransaction)>[];
+      final deferredBuys = <(String, PortfolioTransaction)>[];
+      for (final b in buys) {
+        if (pairedDestKeys.contains((b.$1, b.$2.securityUuid))) {
+          deferredBuys.add(b);
+        } else {
+          phase1Inbounds.add(b);
         }
       }
+      for (final inItem in ins) {
+        if (!consumedInUuids.contains(inItem.$2.uuid)) {
+          phase1Inbounds.add(inItem);
+        }
+      }
+      phase1Inbounds.sort(compareEntry);
+      orderedEntries.addAll(phase1Inbounds);
 
-      // Kahn's topological sort over same-day transfer pairs:
-      // pair i precedes pair j if i delivers security S into port P and j transfers S out of P.
-      final n = pairs.length;
-      if (n <= 1) {
+      // Kahn's topological sort over same-day Phase 2 events (transfer pairs + deferred buys + sells):
+      // - transfer pair i precedes transfer pair j if i delivers S into P and j transfers S out of P
+      // - transfer pair i precedes sell k if i delivers S into P and k sells S from P
+      // - deferred buy b precedes sell k or transferOut j on the same (P, S)
+      // Independent same-day events (e.g. a 09:00 sell and a 14:00 transferOut in P1, or a
+      // 09:00 transferIn and a 14:00 buy in P2) have no dependency edge and are emitted in
+      // exact (timestamp, uuid) order, matching _StatementEngine's FIFO lot order identically!
+      final buyOffset = pairs.length;
+      final sellOffset = pairs.length + deferredBuys.length;
+      final totalNodes = sellOffset + sells.length;
+      if (totalNodes <= 1) {
         for (final pair in pairs) {
           orderedEntries.add(pair.outEntry);
           if (pair.inEntry != null) orderedEntries.add(pair.inEntry!);
         }
+        orderedEntries.addAll(deferredBuys);
+        orderedEntries.addAll(sells);
       } else {
-        final adj = List<List<int>>.generate(n, (_) => []);
-        final inDeg = List<int>.filled(n, 0);
-        for (int i = 0; i < n; i++) {
+        final adj = List<List<int>>.generate(totalNodes, (_) => []);
+        final inDeg = List<int>.filled(totalNodes, 0);
+        for (int i = 0; i < pairs.length; i++) {
           final dest = pairs[i].inEntry;
           if (dest == null) continue;
-          for (int j = 0; j < n; j++) {
+          // Pair -> Pair dependency (chained transfers P1 -> P2 -> P3)
+          for (int j = 0; j < pairs.length; j++) {
             if (i == j) continue;
             if (pairs[j].outEntry.$1 == dest.$1 &&
                 pairs[j].outEntry.$2.securityUuid == dest.$2.securityUuid) {
@@ -403,19 +429,63 @@ class _EnvelopeFilterEngine {
               inDeg[j]++;
             }
           }
+          // Pair -> Sell dependency (transferIn into P precedes sell in P on same day)
+          for (int s = 0; s < sells.length; s++) {
+            if (sells[s].$1 == dest.$1 && sells[s].$2.securityUuid == dest.$2.securityUuid) {
+              final sellNode = sellOffset + s;
+              adj[i].add(sellNode);
+              inDeg[sellNode]++;
+            }
+          }
+        }
+        // Deferred Buy -> same-(P, S) outflows (transferOut & sell)
+        for (int b = 0; b < deferredBuys.length; b++) {
+          final buyNode = buyOffset + b;
+          final buyEntry = deferredBuys[b];
+          for (int j = 0; j < pairs.length; j++) {
+            if (pairs[j].outEntry.$1 == buyEntry.$1 &&
+                pairs[j].outEntry.$2.securityUuid == buyEntry.$2.securityUuid) {
+              adj[buyNode].add(j);
+              inDeg[j]++;
+            }
+          }
+          for (int s = 0; s < sells.length; s++) {
+            if (sells[s].$1 == buyEntry.$1 &&
+                sells[s].$2.securityUuid == buyEntry.$2.securityUuid) {
+              final sellNode = sellOffset + s;
+              adj[buyNode].add(sellNode);
+              inDeg[sellNode]++;
+            }
+          }
+        }
+
+        (String, PortfolioTransaction) nodeSortKey(int node) {
+          if (node < buyOffset) return pairs[node].outEntry;
+          if (node < sellOffset) return deferredBuys[node - buyOffset];
+          return sells[node - sellOffset];
+        }
+
+        void emitNode(int node) {
+          if (node < buyOffset) {
+            orderedEntries.add(pairs[node].outEntry);
+            if (pairs[node].inEntry != null) orderedEntries.add(pairs[node].inEntry!);
+          } else if (node < sellOffset) {
+            orderedEntries.add(deferredBuys[node - buyOffset]);
+          } else {
+            orderedEntries.add(sells[node - sellOffset]);
+          }
         }
 
         final ready = <int>[
-          for (int i = 0; i < n; i++)
+          for (int i = 0; i < totalNodes; i++)
             if (inDeg[i] == 0) i,
         ];
-        final emitted = List<bool>.filled(n, false);
+        final emitted = List<bool>.filled(totalNodes, false);
         while (ready.isNotEmpty) {
-          ready.sort((a, b) => compareEntry(pairs[a].outEntry, pairs[b].outEntry));
+          ready.sort((a, b) => compareEntry(nodeSortKey(a), nodeSortKey(b)));
           final cur = ready.removeAt(0);
           emitted[cur] = true;
-          orderedEntries.add(pairs[cur].outEntry);
-          if (pairs[cur].inEntry != null) orderedEntries.add(pairs[cur].inEntry!);
+          emitNode(cur);
           for (final next in adj[cur]) {
             inDeg[next]--;
             if (inDeg[next] == 0 && !emitted[next]) {
@@ -423,20 +493,26 @@ class _EnvelopeFilterEngine {
             }
           }
         }
-        // Fallback for any cyclic same-day transfers (e.g. P1->P2 and P2->P1): preserve time order.
-        for (int i = 0; i < n; i++) {
-          if (!emitted[i]) {
-            orderedEntries.add(pairs[i].outEntry);
-            if (pairs[i].inEntry != null) orderedEntries.add(pairs[i].inEntry!);
-          }
+        // Fallback for any cyclic same-day transfers (e.g. P1->P2 and P2->P1): emit
+        // transfer pairs & deferred buys before sells, preserving timestamp order within each.
+        final remaining = <int>[
+          for (int i = 0; i < totalNodes; i++)
+            if (!emitted[i]) i,
+        ]..sort((a, b) {
+            final aIsSell = a >= sellOffset ? 1 : 0;
+            final bIsSell = b >= sellOffset ? 1 : 0;
+            if (aIsSell != bIsSell) return aIsSell.compareTo(bIsSell);
+            return compareEntry(nodeSortKey(a), nodeSortKey(b));
+          });
+        for (final node in remaining) {
+          emitNode(node);
         }
       }
-
-      orderedEntries.addAll(sells);
     }
 
     final secByUuid = {for (final s in client.securities) s.uuid: s};
     final lotsByPortSec = <String, Map<String, List<_FifoLot>>>{};
+    final shortLotsByPortSec = <String, Map<String, List<_FifoLot>>>{};
     final pendingByToTxUuid = <String, List<TransferredFifoLot>>{};
     final pendingFallbackBySec =
         <String, List<(double shares, List<TransferredFifoLot> lots)>>{};
@@ -468,6 +544,8 @@ class _EnvelopeFilterEngine {
       if (tx.shares <= 1e-9) continue;
       final portLots = lotsByPortSec.putIfAbsent(portUuid, () => {});
       final lots = portLots.putIfAbsent(tx.securityUuid, () => []);
+      final portShortLots = shortLotsByPortSec.putIfAbsent(portUuid, () => {});
+      final shortLots = portShortLots.putIfAbsent(tx.securityUuid, () => []);
 
       switch (tx.type) {
         case PortfolioTransactionType.buy:
@@ -479,10 +557,38 @@ class _EnvelopeFilterEngine {
             tx.date,
             tx.units,
           );
-          lots.add(_FifoLot(tx.shares, amountBase));
+          double remainingToBuy = tx.shares;
+          double remainingCost = amountBase;
+          // Mirror _StatementEngine: cover open short lots in FIFO order first so
+          // short-cover buys never create phantom long lots!
+          while (remainingToBuy > 1e-9 && shortLots.isNotEmpty) {
+            final sLot = shortLots.first;
+            if (sLot.shares <= remainingToBuy + 1e-9) {
+              final coverCost = remainingCost * (sLot.shares / remainingToBuy);
+              remainingToBuy -= sLot.shares;
+              remainingCost -= coverCost;
+              shortLots.removeAt(0);
+            } else {
+              final ratio = remainingToBuy / sLot.shares;
+              sLot.costBasisBase -= sLot.costBasisBase * ratio;
+              sLot.shares -= remainingToBuy;
+              remainingToBuy = 0.0;
+              remainingCost = 0.0;
+            }
+          }
+          if (remainingToBuy > 1e-9) {
+            lots.add(_FifoLot(remainingToBuy, remainingCost));
+          }
 
         case PortfolioTransactionType.sell:
         case PortfolioTransactionType.deliveryOutbound:
+          final amountBase = PortfolioAnalyticsEngine._txAmountInBase(
+            client,
+            tx.amount,
+            tx.currencyCode,
+            tx.date,
+            tx.units,
+          );
           double remaining = tx.shares;
           while (remaining > 1e-9 && lots.isNotEmpty) {
             final lot = lots.first;
@@ -495,6 +601,10 @@ class _EnvelopeFilterEngine {
               lot.shares -= remaining;
               remaining = 0.0;
             }
+          }
+          if (remaining > 1e-9) {
+            final shortProceeds = amountBase * (remaining / tx.shares);
+            shortLots.add(_FifoLot(remaining, shortProceeds));
           }
 
         case PortfolioTransactionType.transferOut:
@@ -523,10 +633,12 @@ class _EnvelopeFilterEngine {
           }
           if (remaining > 1e-9) {
             final fallbackUnit = fallbackCostBase(tx) / tx.shares;
+            final fallbackBasis = fallbackUnit * remaining;
             popped.add(TransferredFifoLot(
               shares: remaining,
-              costBasisBase: fallbackUnit * remaining,
+              costBasisBase: fallbackBasis,
             ));
+            shortLots.add(_FifoLot(remaining, fallbackBasis, fromTransfer: true));
           }
           final toTxUuid = tx.crossEntry?.portfolioToTxUuid;
           if (toTxUuid != null && toTxUuid.isNotEmpty) {
@@ -555,7 +667,26 @@ class _EnvelopeFilterEngine {
             ),
           ];
           for (final l in incoming) {
-            lots.add(_FifoLot(l.shares, l.costBasisBase));
+            double remainingIn = l.shares;
+            double remainingCost = l.costBasisBase;
+            while (remainingIn > 1e-9 && shortLots.isNotEmpty) {
+              final sLot = shortLots.first;
+              if (sLot.shares <= remainingIn + 1e-9) {
+                final coverCost = remainingCost * (sLot.shares / remainingIn);
+                remainingIn -= sLot.shares;
+                remainingCost -= coverCost;
+                shortLots.removeAt(0);
+              } else {
+                final ratio = remainingIn / sLot.shares;
+                sLot.costBasisBase -= sLot.costBasisBase * ratio;
+                sLot.shares -= remainingIn;
+                remainingIn = 0.0;
+                remainingCost = 0.0;
+              }
+            }
+            if (remainingIn > 1e-9) {
+              lots.add(_FifoLot(remainingIn, remainingCost));
+            }
           }
           if (portUuid == targetPort.uuid) {
             result[tx.uuid] = List<TransferredFifoLot>.unmodifiable(incoming);
@@ -613,6 +744,50 @@ class _EnvelopeFilterEngine {
     }
 
     if (portSecUuids.isEmpty) return const [];
+
+    // Build per-security depot transfer graph (P_from -> P_to) so portfolios that
+    // received transferred shares inherit dividend/tax/fee eligibility on unreferenced
+    // accounts instead of permanently attributing post-transfer payouts to the sender!
+    final transferTargetsBySec = <String, Map<String, Set<String>>>{};
+    final portTransfers = PortfolioAnalyticsEngine._pairInternalPortfolioTransfers(client);
+    for (final pair in portTransfers.pairs) {
+      transferTargetsBySec
+          .putIfAbsent(pair.outTx.securityUuid, () => {})
+          .putIfAbsent(pair.outPort.uuid, () => <String>{})
+          .add(pair.inPort.uuid);
+    }
+    final exclusiveRefAccByPort = <String, String>{};
+    for (final p in client.portfolios) {
+      final refUuid = p.referenceAccountUuid;
+      if (refUuid != null && refOwnersByAcc[refUuid]?.length == 1) {
+        exclusiveRefAccByPort[p.uuid] = refUuid;
+      }
+    }
+
+    Set<String> expandWithTransfers(
+      Set<String> seeds,
+      String secUuid, {
+      bool skipExclusiveRefTargets = false,
+    }) {
+      final graph = transferTargetsBySec[secUuid];
+      if (graph == null || graph.isEmpty) return seeds;
+      final visited = <String>{...seeds};
+      final queue = <String>[...seeds];
+      while (queue.isNotEmpty) {
+        final cur = queue.removeLast();
+        final nexts = graph[cur];
+        if (nexts == null) continue;
+        for (final next in nexts) {
+          if (skipExclusiveRefTargets && exclusiveRefAccByPort.containsKey(next)) {
+            continue;
+          }
+          if (visited.add(next)) {
+            queue.add(next);
+          }
+        }
+      }
+      return visited;
+    }
 
     Map<String, List<(int, double)>> buildTimelines(
       Map<String, List<(int, double)>> raw,
@@ -709,18 +884,26 @@ class _EnvelopeFilterEngine {
 
         // Partition income/costs strictly among the portfolios eligible for (acc, secUuid):
         // - Shared reference account (refCount > 1): its referencing portfolios (plus any
-        //   portfolio with a direct buy/sell cross-entry for this security on this account).
-        // - Unreferenced secondary account (refCount == 0): portfolios with a direct buy/sell
-        //   cross-entry for this security on this account, or all portfolios if none.
+        //   portfolio with a direct buy/sell cross-entry for this security on this account,
+        //   and any transfer recipients that lack their own exclusive reference account).
+        // - Unreferenced secondary account (refCount == 0): transitive transfer closure of
+        //   portfolios with a direct buy/sell cross-entry for this security on this account,
+        //   or all portfolios if none.
         final directOwners = crossEntryOwnersByAccSec[(acc.uuid, secUuid)];
         final Set<String> eligiblePorts;
         if (refOwners != null && refOwners.length > 1) {
-          eligiblePorts = directOwners == null || directOwners.isEmpty
+          final basePorts = directOwners == null || directOwners.isEmpty
               ? refOwners
               : {...refOwners, ...directOwners};
+          eligiblePorts = expandWithTransfers(
+            basePorts,
+            secUuid,
+            skipExclusiveRefTargets: true,
+          );
         } else {
-          eligiblePorts =
-              (directOwners != null && directOwners.isNotEmpty) ? directOwners : allPortUuids;
+          eligiblePorts = (directOwners != null && directOwners.isNotEmpty)
+              ? expandWithTransfers(directOwners, secUuid)
+              : allPortUuids;
         }
         if (!eligiblePorts.contains(port.uuid)) continue;
 

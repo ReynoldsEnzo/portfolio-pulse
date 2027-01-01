@@ -64,6 +64,20 @@ class PortfolioClient {
   /// controlled methods that invalidate the affected pair.
   final Map<String, List<(int, double)>> _fxSortedCache = {};
 
+  /// Lazily built currency-graph adjacency list for O(1) reuse in [_triangulateRate].
+  Map<String, List<({String neighbor, String pairKey, bool inverted, double majorScale})>>?
+      _fxGraphCache;
+
+  /// Bounded per-day resolved FX rate cache keyed by `(fromMajor, toMajor, dayKey)`.
+  /// Invalidated whenever any FX rate is added, modified, or removed.
+  final Map<(String, String, int), ({double rate, bool isFallback})> _fxResolvedDayCache = {};
+  static const int _maxFxResolvedCacheEntries = 8192;
+
+  void _invalidateFxDerivedCaches() {
+    _fxGraphCache = null;
+    _fxResolvedDayCache.clear();
+  }
+
   /// Normalizes an FX pair key (e.g. `" usd / eur "` -> `"USD/EUR"`) while
   /// preserving case-sensitive minor-unit codes (`"GBp/EUR"`, `"EUR/GBp"`).
   static String normalizeFxPairKey(String pair) {
@@ -105,6 +119,7 @@ class PortfolioClient {
       invSeries[day] = 1.0 / rate;
       _fxSortedCache.remove(invKey);
     }
+    _invalidateFxDerivedCaches();
   }
 
   /// Merges [rates] into [pair], overwriting matching dates without discarding
@@ -132,6 +147,7 @@ class PortfolioClient {
     }
     if (updated) _fxSortedCache.remove(key);
     if (inverseUpdated && invKey != null) _fxSortedCache.remove(invKey);
+    if (updated || inverseUpdated) _invalidateFxDerivedCaches();
   }
 
   /// Replaces or merges a full FX [rates] series for [pair] and invalidates its sorted cache.
@@ -176,6 +192,7 @@ class PortfolioClient {
     if (inverseUpdated && invKey != null) {
       _fxSortedCache.remove(invKey);
     }
+    _invalidateFxDerivedCaches();
   }
 
   /// Merges multiple FX pair series into [_exchangeRates] and invalidates affected caches.
@@ -196,11 +213,13 @@ class PortfolioClient {
     final key = normalizeFxPairKey(pair);
     _exchangeRates.remove(key);
     _fxSortedCache.remove(key);
+    _invalidateFxDerivedCaches();
   }
 
   void clearExchangeRates() {
     _exchangeRates.clear();
     _fxSortedCache.clear();
+    _invalidateFxDerivedCaches();
   }
 
   void invalidateFxCache([String? pair]) {
@@ -209,6 +228,7 @@ class PortfolioClient {
     } else {
       _fxSortedCache.remove(normalizeFxPairKey(pair));
     }
+    _invalidateFxDerivedCaches();
   }
 
   static Map<String, Map<DateTime, double>> _initExchangeRates(
@@ -558,12 +578,27 @@ class PortfolioClient {
     final unitScale = toUnit.divisor / fromUnit.divisor;
     if (from == to) return (rate: unitScale, isFallback: false);
 
+    final dayKey = _dayKeyOf(date);
+    final cacheKey = (from, to, dayKey);
+    final cached = _fxResolvedDayCache[cacheKey];
+    if (cached != null) {
+      return (rate: cached.rate * unitScale, isFallback: cached.isFallback);
+    }
+
+    ({double rate, bool isFallback}) cacheAndReturn(double majorRate, bool isFallback) {
+      if (_fxResolvedDayCache.length >= _maxFxResolvedCacheEntries) {
+        _fxResolvedDayCache.clear();
+      }
+      _fxResolvedDayCache[cacheKey] = (rate: majorRate, isFallback: isFallback);
+      return (rate: majorRate * unitScale, isFallback: isFallback);
+    }
+
     // 1. Direct or inverse pair in stored exchangeRates
     ({double rate, int dayKey, bool isFutureBackfill})? backfilledCandidate;
     final directOrInv = _lookupDirectOrInverse(from, to, date);
     if (directOrInv != null) {
       if (!directOrInv.isFutureBackfill) {
-        return (rate: directOrInv.rate * unitScale, isFallback: false);
+        return cacheAndReturn(directOrInv.rate, false);
       }
       backfilledCandidate = directOrInv;
     }
@@ -599,13 +634,13 @@ class PortfolioClient {
         }
       }
       if (bestExactPivot != null) {
-        return (rate: bestExactPivot.rate * unitScale, isFallback: false);
+        return cacheAndReturn(bestExactPivot.rate, false);
       }
 
       // General BFS triangulation (up to 4 hops) for any connected currency graph
       final triangulatedExact = _triangulateRate(from, to, date, allowFutureBackfill: false);
       if (triangulatedExact != null) {
-        return (rate: triangulatedExact.rate * unitScale, isFallback: false);
+        return cacheAndReturn(triangulatedExact.rate, false);
       }
       if (backfilledCandidate == null) {
         final triangulatedBackfilled =
@@ -624,7 +659,7 @@ class PortfolioClient {
     // earliest stored rate while explicitly flagging `isFallback: true` so the UI
     // warns the user instead of silently presenting a future rate as historical truth.
     if (backfilledCandidate != null) {
-      return (rate: backfilledCandidate.rate * unitScale, isFallback: true);
+      return cacheAndReturn(backfilledCandidate.rate, true);
     }
 
     // 3. Offline static approximations when no live/cached rate series can reach the pair
@@ -673,9 +708,9 @@ class PortfolioClient {
     final fromEur = eurPerUnit[from];
     final toEur = eurPerUnit[to];
     if (fromEur != null && toEur != null) {
-      return (rate: (fromEur / toEur) * unitScale, isFallback: true);
+      return cacheAndReturn(fromEur / toEur, true);
     }
-    return (rate: 1.0 * unitScale, isFallback: true);
+    return cacheAndReturn(1.0, true);
   }
 
   ({double rate, int dayKey, bool isFutureBackfill})? _lookupDirectOrInverse(
@@ -718,13 +753,10 @@ class PortfolioClient {
     }
   }
 
-  ({double rate, bool isFutureBackfill})? _triangulateRate(
-    String from,
-    String to,
-    DateTime date, {
-    int maxHops = 4,
-    bool allowFutureBackfill = true,
-  }) {
+  Map<String, List<({String neighbor, String pairKey, bool inverted, double majorScale})>>
+      _getOrBuildFxGraph() {
+    final existing = _fxGraphCache;
+    if (existing != null) return existing;
     final adj =
         <String, List<({String neighbor, String pairKey, bool inverted, double majorScale})>>{};
     for (final entry in _exchangeRates.entries) {
@@ -751,6 +783,18 @@ class PortfolioClient {
         majorScale: majorScale,
       ));
     }
+    _fxGraphCache = adj;
+    return adj;
+  }
+
+  ({double rate, bool isFutureBackfill})? _triangulateRate(
+    String from,
+    String to,
+    DateTime date, {
+    int maxHops = 4,
+    bool allowFutureBackfill = true,
+  }) {
+    final adj = _getOrBuildFxGraph();
     if (!adj.containsKey(from) || !adj.containsKey(to)) return null;
 
     final visited = <String>{from};

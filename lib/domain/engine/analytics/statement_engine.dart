@@ -21,63 +21,8 @@ class _StatementEngine {
     //    (so transfers between two in-scope portfolios cancel out in the global FIFO pool,
     //    while cross-envelope transfers in a filtered single-portfolio view preserve FIFO
     //    cost basis and never book fake realized capital gains).
-    final internalTransferTxUuids = <String>{};
-    if (client.portfolios.length >= 2) {
-      final transferInByUuid = <String, (String portUuid, PortfolioTransaction tx)>{};
-      final unmatchedOuts = <(String portUuid, PortfolioTransaction tx)>[];
-      final unmatchedIns = <(String portUuid, PortfolioTransaction tx)>[];
-      for (final p in client.portfolios) {
-        for (final tx in p.transactions) {
-          if (tx.type == PortfolioTransactionType.transferIn) {
-            transferInByUuid[tx.uuid] = (p.uuid, tx);
-          }
-        }
-      }
-      for (final p in client.portfolios) {
-        for (final tx in p.transactions) {
-          if (tx.type == PortfolioTransactionType.transferOut) {
-            final toTxUuid = tx.crossEntry?.portfolioToTxUuid;
-            final target = toTxUuid != null ? transferInByUuid[toTxUuid] : null;
-            if (target != null && target.$1 != p.uuid) {
-              internalTransferTxUuids.add(tx.uuid);
-              internalTransferTxUuids.add(target.$2.uuid);
-            } else {
-              unmatchedOuts.add((p.uuid, tx));
-            }
-          }
-        }
-      }
-      for (final entry in transferInByUuid.values) {
-        if (!internalTransferTxUuids.contains(entry.$2.uuid)) {
-          unmatchedIns.add(entry);
-        }
-      }
-      unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
-      unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
-      final usedIns = <int>{};
-      for (final (outPortUuid, outTx) in unmatchedOuts) {
-        int bestIdx = -1;
-        int bestDayDiff = 1 << 30;
-        for (int i = 0; i < unmatchedIns.length; i++) {
-          if (usedIns.contains(i)) continue;
-          final (inPortUuid, inTx) = unmatchedIns[i];
-          if (inPortUuid == outPortUuid) continue;
-          if (inTx.securityUuid != outTx.securityUuid) continue;
-          if ((inTx.shares - outTx.shares).abs() > 1e-6) continue;
-          final dayDiff =
-              PortfolioAnalyticsEngine._calendarDaysBetween(outTx.date, inTx.date).abs();
-          if (dayDiff <= 30 && dayDiff < bestDayDiff) {
-            bestDayDiff = dayDiff;
-            bestIdx = i;
-          }
-        }
-        if (bestIdx >= 0) {
-          usedIns.add(bestIdx);
-          internalTransferTxUuids.add(outTx.uuid);
-          internalTransferTxUuids.add(unmatchedIns[bestIdx].$2.uuid);
-        }
-      }
-    }
+    final internalTransferTxUuids =
+        PortfolioAnalyticsEngine._pairInternalPortfolioTransfers(client).pairedTxUuids;
 
     // Collect all portfolio transactions chronologically for FIFO lots
     final allPortTxs = <PortfolioTransaction>[];
@@ -110,7 +55,8 @@ class _StatementEngine {
     final taxesBySec = <String, double>{};
     final standaloneChargesBySec = <String, double>{};
     final firstTxBySec = <String, DateTime>{};
-    final lastTxPriceBaseBySec = <String, double>{};
+    final lastTxPriceNativeBySec = <String, double>{};
+    final lastTxPriceFallbackCurrBySec = <String, String?>{};
 
     double totalFees = 0.0;
     double totalTaxes = 0.0;
@@ -148,17 +94,16 @@ class _StatementEngine {
               tx.type == PortfolioTransactionType.deliveryInbound ||
               tx.type == PortfolioTransactionType.sell ||
               tx.type == PortfolioTransactionType.deliveryOutbound)) {
-        final grossNative = tx.grossValue;
-        if (grossNative > 1e-9) {
-          final grossBase = PortfolioAnalyticsEngine._txAmountInBase(
-            client,
-            grossNative,
-            tx.currencyCode,
-            tx.date,
-            tx.units,
-            onFallbackCurrency: fallbackFxCurrencies.add,
-          );
-          lastTxPriceBaseBySec[secUuid] = grossBase / tx.shares;
+        String? grossFallbackCurr;
+        final grossInSec = PortfolioAnalyticsEngine._txGrossInSecurityCurrency(
+          client,
+          tx,
+          secByUuid[secUuid],
+          onFallbackCurrency: (curr) => grossFallbackCurr = curr,
+        );
+        if (grossInSec != null && grossInSec > 1e-9) {
+          lastTxPriceNativeBySec[secUuid] = grossInSec / tx.shares;
+          lastTxPriceFallbackCurrBySec[secUuid] = grossFallbackCurr;
         }
       }
       final feeBase = PortfolioAnalyticsEngine._txUnitTotalInBase(
@@ -195,16 +140,20 @@ class _StatementEngine {
               final sLot = shortLots.first;
               if (sLot.shares <= remainingToBuy + 1e-9) {
                 final coverCost = remainingCost * (sLot.shares / remainingToBuy);
-                realizedBySec[secUuid] =
-                    (realizedBySec[secUuid] ?? 0.0) + (sLot.costBasisBase - coverCost);
+                if (!sLot.fromTransfer) {
+                  realizedBySec[secUuid] =
+                      (realizedBySec[secUuid] ?? 0.0) + (sLot.costBasisBase - coverCost);
+                }
                 remainingToBuy -= sLot.shares;
                 remainingCost -= coverCost;
                 shortLots.removeAt(0);
               } else {
                 final ratio = remainingToBuy / sLot.shares;
                 final proceedsPart = sLot.costBasisBase * ratio;
-                realizedBySec[secUuid] =
-                    (realizedBySec[secUuid] ?? 0.0) + (proceedsPart - remainingCost);
+                if (!sLot.fromTransfer) {
+                  realizedBySec[secUuid] =
+                      (realizedBySec[secUuid] ?? 0.0) + (proceedsPart - remainingCost);
+                }
                 sLot.shares -= remainingToBuy;
                 sLot.costBasisBase -= proceedsPart;
                 remainingToBuy = 0.0;
@@ -311,8 +260,23 @@ class _StatementEngine {
                 lots.add(_FifoLot(remainingIn, remainingCost));
               }
             }
-            if (transferTotalBase > 1e-9 && lastTxPriceBaseBySec[secUuid] == null) {
-              lastTxPriceBaseBySec[secUuid] = transferTotalBase / tx.shares;
+            final priceBasisBase = amountBase > 1e-9 ? amountBase : transferTotalBase;
+            if (priceBasisBase > 1e-9 && lastTxPriceNativeBySec[secUuid] == null) {
+              final sec = secByUuid[secUuid];
+              if (sec != null) {
+                final info = client.getExchangeRateInfo(
+                  client.baseCurrency,
+                  sec.currencyCode,
+                  tx.date,
+                );
+                final unitNative = (priceBasisBase / tx.shares) * info.rate;
+                if (unitNative > 1e-9) {
+                  lastTxPriceNativeBySec[secUuid] = unitNative;
+                  lastTxPriceFallbackCurrBySec[secUuid] = info.isFallback
+                      ? PortfolioClient.resolveCurrencyUnit(sec.currencyCode).major
+                      : null;
+                }
+              }
             }
           }
         case PortfolioTransactionType.transferOut:
@@ -456,32 +420,49 @@ class _StatementEngine {
       }
     }
 
-    // 3. Cash account balances (plus delayed in-transit cash between paired accounts
-    //    so totalCashBase matches PerformanceReport.endWealth on mid-transit dates)
+    // 3. Cash account balances (plus explicit in-transit cash buckets for delayed
+    //    paired account transfers so sum(cashAccounts) == totalCashBase AND
+    //    sum(currencyExposure) == totalWealthBase even on mid-transit dates)
     double totalCashBase = 0.0;
     final rawCash = <(Account, double, double)>[];
     for (final acc in client.accounts) {
       final nativeBal = acc.balanceOn(end);
       final baseBal = convertTracked(nativeBal, acc.currencyCode, end);
       totalCashBase += baseBal;
-      if (!acc.isRetired || baseBal.abs() > 0.01) {
+      if (!acc.isRetired || baseBal.abs() > 1e-6) {
         rawCash.add((acc, nativeBal, baseBal));
       }
     }
+    final inTransitByCurrency = <String, double>{};
     final accTransferInfo = PortfolioAnalyticsEngine._pairInternalAccountTransfers(client);
     for (final (outTx, inTx) in accTransferInfo.pairs) {
       final outDay = PortfolioAnalyticsEngine._dayKey(outTx.date);
       final inDay = PortfolioAnalyticsEngine._dayKey(inTx.date);
       if (outDay <= endKey && inDay > endKey) {
-        totalCashBase += convertTracked(outTx.amount, outTx.currencyCode, end);
+        final curr = PortfolioClient.normalizeCurrencyCode(outTx.currencyCode);
+        inTransitByCurrency[curr] = (inTransitByCurrency[curr] ?? 0.0) + outTx.amount;
       } else if (inDay <= endKey && outDay > endKey) {
-        totalCashBase -= convertTracked(inTx.amount, inTx.currencyCode, end);
+        final curr = PortfolioClient.normalizeCurrencyCode(inTx.currencyCode);
+        inTransitByCurrency[curr] = (inTransitByCurrency[curr] ?? 0.0) - inTx.amount;
       }
     }
+    inTransitByCurrency.forEach((curr, nativeAmt) {
+      if (nativeAmt.abs() <= 1e-6) return;
+      final baseAmt = convertTracked(nativeAmt, curr, end);
+      totalCashBase += baseAmt;
+      final transitAcc = Account(
+        uuid: '__in_transit_cash_${curr}__',
+        name: 'In-Transit ($curr)',
+        currencyCode: curr,
+        isRetired: true,
+      );
+      rawCash.add((transitAcc, nativeAmt, baseAmt));
+    });
 
     // 4. Security positions
     double totalSecBase = 0.0;
     double totalCostBasis = 0.0;
+    double totalUnrealizedGain = 0.0;
     double totalRealized = 0.0;
     final tempPositions = <SecurityPosition>[];
 
@@ -504,13 +485,16 @@ class _StatementEngine {
       if (quotedPriceNative != null) {
         priceNative = quotedPriceNative;
         valueBase = convertTracked(shares * priceNative, sec.currencyCode, end);
-      } else if (lastTxPriceBaseBySec[sec.uuid] != null) {
-        // No quote on or before asOfDate: value at last execution price (excluding
-        // fees/taxes) to match PerformanceReport instead of inflating by buy fees.
-        final unitBase = lastTxPriceBaseBySec[sec.uuid]!;
-        valueBase = shares * unitBase;
-        final rateToBase = convertTracked(1.0, sec.currencyCode, end);
-        priceNative = rateToBase > 1e-9 ? unitBase / rateToBase : 0.0;
+      } else if (lastTxPriceNativeBySec[sec.uuid] != null) {
+        // No quote on or before asOfDate: value at last execution price in the security's
+        // native currency (excluding fees/taxes), converted at [end]'s FX rate so FX
+        // moves are preserved without fabricating a native price drop.
+        final txFallbackCurr = lastTxPriceFallbackCurrBySec[sec.uuid];
+        if (txFallbackCurr != null) {
+          fallbackFxCurrencies.add(txFallbackCurr);
+        }
+        priceNative = lastTxPriceNativeBySec[sec.uuid]!;
+        valueBase = convertTracked(shares * priceNative, sec.currencyCode, end);
       } else if (costBasis.abs() > 1e-8) {
         valueBase = costBasis;
         final rateToBase = convertTracked(1.0, sec.currencyCode, end);
@@ -534,7 +518,11 @@ class _StatementEngine {
           : 0.0;
 
       totalSecBase += valueBase;
-      totalCostBasis += costBasis;
+      // Sum gross deployed FIFO cost basis (`costBasis.abs()`) so coexisting long and
+      // short positions never cancel each other out to near-zero or flip sign, while
+      // `totalUnrealizedGain` sums each position's exact algebraic `valueBase - costBasis`.
+      totalCostBasis += costBasis.abs();
+      totalUnrealizedGain += (valueBase - costBasis);
 
       tempPositions.add(
         SecurityPosition(
@@ -603,7 +591,7 @@ class _StatementEngine {
       totalSecuritiesBase: totalSecBase,
       totalCashBase: totalCashBase,
       totalCostBasisBase: totalCostBasis,
-      totalUnrealizedGainBase: totalSecBase - totalCostBasis,
+      totalUnrealizedGainBase: totalUnrealizedGain,
       totalRealizedGainBase: totalRealized,
       totalDividendsBase: totalDividends,
       totalInterestBase: totalInterest,
