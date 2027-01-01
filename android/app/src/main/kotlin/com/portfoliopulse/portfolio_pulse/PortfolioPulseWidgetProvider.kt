@@ -173,7 +173,8 @@ class PortfolioPulseWidgetProvider : AppWidgetProvider() {
                     prefs = prefs,
                     key = KEY_PAYLOAD_ENC,
                     plaintext = payload.toString(),
-                    clearAllOtherKeys = true
+                    clearAllOtherKeys = true,
+                    synchronous = true
                 )
             } catch (e: Exception) {
                 // Fail-closed: never fall back to writing plaintext net worth/sparklines,
@@ -182,7 +183,7 @@ class PortfolioPulseWidgetProvider : AppWidgetProvider() {
                 if (legacyKeys.isNotEmpty()) {
                     val editor = prefs.edit()
                     for (k in legacyKeys) editor.remove(k)
-                    editor.apply()
+                    editor.commit()
                 }
                 throw e
             }
@@ -190,7 +191,7 @@ class PortfolioPulseWidgetProvider : AppWidgetProvider() {
         }
 
         fun clearWidgetState(context: Context) {
-            NativeEncryptedStore.clearPrefs(context, PREFS_NAME)
+            NativeEncryptedStore.clearPrefs(context, PREFS_NAME, synchronous = true)
             broadcastWidgetUpdate(context)
         }
 

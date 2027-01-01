@@ -925,6 +925,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                           .read(appSettingsProvider.notifier)
                           .setLocale(code == 'sys' ? null : Locale(code));
                       if (!mounted) return;
+                      ref.invalidate(unifiedTransactionsProvider);
                       final live = ref.read(portfolioProvider);
                       final c = live.client;
                       if (c != null) {

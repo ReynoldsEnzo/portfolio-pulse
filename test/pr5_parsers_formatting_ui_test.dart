@@ -1416,6 +1416,112 @@ Montant net : 625,00 €
       expect(deUnified.title, 'Unbekanntes Wertpapier');
       expect(deResolved.title, 'Unbekanntes Wertpapier');
     });
+
+    test('Cross-PR seam: WebDavSyncService.isValidHttpsWebDavUrl rejects query strings and fragments', () {
+      expect(WebDavSyncService.isValidHttpsWebDavUrl('https://cloud.example.com/dav/?a=1'), isFalse);
+      expect(WebDavSyncService.isValidHttpsWebDavUrl('https://cloud.example.com/dav/#frag'), isFalse);
+    });
+
+    test('Cross-PR seam: updateSecurity and saveSecurity sync background alerts and prevent stale resurrection', () async {
+      final tmp = await Directory.systemTemp.createTemp('pp_seam_sec_alert_');
+      addTearDown(() => tmp.delete(recursive: true));
+      final storage = PortfolioStorageRepository(baseDirOverride: tmp);
+      final vault = _Pr5MemVault();
+      final prefs = _Pr5MemPrefs();
+      final bridge = _Pr5SpyPlatformBridge();
+      final homeWidget = HomeWidgetSyncService(
+        platform: bridge,
+        preferences: prefs,
+        vault: vault,
+      );
+      final controller = PortfolioController.withServices(
+        storage: storage,
+        vault: vault,
+        preferences: prefs,
+        homeWidget: homeWidget,
+        autoInit: false,
+      );
+
+      final secA = Security(
+        uuid: 'sec-a',
+        name: 'Apple',
+        currencyCode: 'USD',
+        tickerSymbol: 'AAPL',
+        feed: 'YAHOO',
+      );
+      final clientA = PortfolioClient(baseCurrency: 'EUR', securities: [secA]);
+      final clientB = PortfolioClient(baseCurrency: 'EUR', securities: const []);
+      final (entryA, _) = await storage.importBytes(
+        displayName: 'PortA',
+        bytes: PortfolioXmlCodec.encodeBytes(clientA, format: PortfolioFileFormat.xml),
+      );
+      final (entryB, _) = await storage.importBytes(
+        displayName: 'PortB',
+        bytes: PortfolioXmlCodec.encodeBytes(clientB, format: PortfolioFileFormat.xml),
+      );
+      controller.applyLoadedSession(
+        client: clientA,
+        entry: entryA,
+        entries: [entryA, entryB],
+      );
+
+      // Seed an active alert for sec-a in PortA with cached YAHOO/AAPL metadata
+      final seededRule = PriceAlertRule(
+        id: 'rule-a',
+        securityUuid: 'sec-a',
+        targetPrice: 200.0,
+        triggerAbove: true,
+        enabled: true,
+        portfolioEntryId: entryA.id,
+        securityName: 'Apple',
+        currencyCode: 'USD',
+        ticker: 'AAPL',
+        feed: 'YAHOO',
+      );
+      await vault.savePriceAlertsJson(jsonEncode([seededRule.toJson()]));
+
+      final crud = PortfolioCrudService(controller.mutateClient);
+      // 1. Editing ticker via saveSecurity must refresh cached worker metadata
+      await crud.saveSecurity(
+        uuid: 'sec-a',
+        name: 'Apple Renamed',
+        tickerSymbol: 'AAPL.DE',
+        feed: 'YAHOO',
+      );
+      final afterSaveJson = await vault.readPriceAlertsJson();
+      final afterSaveRule = PriceAlertRule.fromJson(
+        (jsonDecode(afterSaveJson!) as List).single as Map<String, dynamic>,
+      );
+      expect(afterSaveRule.ticker, 'AAPL.DE');
+      expect(afterSaveRule.securityName, 'Apple Renamed');
+      final afterSaveWorker = jsonDecode(bridge.lastAlertsJson!) as List;
+      expect(afterSaveWorker, hasLength(1));
+      expect((afterSaveWorker.single as Map)['ticker'], 'AAPL.DE');
+
+      // 2. Retiring security via updateSecurity must strip cached feed/ticker immediately
+      await crud.updateSecurity(
+        uuid: 'sec-a',
+        name: 'Apple Renamed',
+        isRetired: true,
+      );
+      final afterRetireJson = await vault.readPriceAlertsJson();
+      final afterRetireRule = PriceAlertRule.fromJson(
+        (jsonDecode(afterRetireJson!) as List).single as Map<String, dynamic>,
+      );
+      expect(afterRetireRule.feed, isNull);
+      expect(afterRetireRule.ticker, isNull);
+      expect(jsonDecode(bridge.lastAlertsJson!) as List, isEmpty);
+
+      // 3. Switching to PortB must NOT resurrect the retired PortA alert in WorkManager
+      bridge.lastAlertsJson = null;
+      await BackgroundAlertsScheduler.syncForClient(
+        clientB,
+        portfolioEntryId: entryB.id,
+        vault: vault,
+        platform: bridge,
+      );
+      expect(jsonDecode(bridge.lastAlertsJson!) as List, isEmpty);
+    });
   });
 }
 

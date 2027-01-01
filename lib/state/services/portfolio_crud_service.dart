@@ -1424,6 +1424,7 @@ class PortfolioCrudService {
           return _append(client.securities, created);
         },
         persist: persist,
+        syncBackgroundAlerts: true,
       );
 
   Future<void> updateSecurity({
@@ -1491,6 +1492,7 @@ class PortfolioCrudService {
           return _replaceAt(client.securities, idx, updated);
         },
         persist: persist,
+        syncBackgroundAlerts: true,
       );
 
   Future<void> saveSecurity({
@@ -1584,6 +1586,7 @@ class PortfolioCrudService {
           return _append(client.securities, created);
         },
         persist: persist,
+        syncBackgroundAlerts: true,
       );
 
   Future<void> upsertSecurityPrice(

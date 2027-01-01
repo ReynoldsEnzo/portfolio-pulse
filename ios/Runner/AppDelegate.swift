@@ -56,7 +56,7 @@ final class PrivacyOverlayManager {
   private var overlayWindows: [ObjectIdentifier: UIWindow] = [:]
 
   private init() {
-    NotificationCenter.default.addObserver(
+    _ = NotificationCenter.default.addObserver(
       forName: UIScene.didDisconnectNotification,
       object: nil,
       queue: .main
