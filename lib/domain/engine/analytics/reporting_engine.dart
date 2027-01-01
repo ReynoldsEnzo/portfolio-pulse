@@ -14,64 +14,7 @@ class _ReportingEngine {
     final stmt = statement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: end);
     final currentSharesBySec = {for (final p in stmt.positions) p.security.uuid: p.shares};
 
-    // Build cumulative share timelines per security so portfolio-level YoC scales
-    // TTM dividends by current held shares (consistent with per-security YoC).
-    final rawDeltasBySec = <String, List<(int dayKey, double delta)>>{};
-    for (final p in client.portfolios) {
-      for (final tx in p.transactions) {
-        rawDeltasBySec
-            .putIfAbsent(tx.securityUuid, () => [])
-            .add((PortfolioAnalyticsEngine._dayKey(tx.date), tx.type.isPurchaseOrInbound ? tx.shares : -tx.shares));
-      }
-    }
-    final cumSharesBySec = <String, List<(int dayKey, double cumShares)>>{};
-    rawDeltasBySec.forEach((secUuid, deltas) {
-      deltas.sort((a, b) => a.$1.compareTo(b.$1));
-      final timeline = <(int, double)>[];
-      double running = 0.0;
-      for (final d in deltas) {
-        running += d.$2;
-        if (timeline.isNotEmpty && timeline.last.$1 == d.$1) {
-          timeline[timeline.length - 1] = (d.$1, running);
-        } else {
-          timeline.add((d.$1, running));
-        }
-      }
-      cumSharesBySec[secUuid] = timeline;
-    });
-
-    double sharesOnDate(String secUuid, DateTime date) {
-      final tl = cumSharesBySec[secUuid];
-      if (tl == null || tl.isEmpty) return 0.0;
-      final target = PortfolioAnalyticsEngine._dayKey(date);
-      int lo = 0;
-      int hi = tl.length - 1;
-      int best = -1;
-      while (lo <= hi) {
-        final mid = (lo + hi) >> 1;
-        if (tl[mid].$1 <= target) {
-          best = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
-        }
-      }
-      if (best < 0) return 0.0;
-      if (tl[best].$2 > 1e-8) return tl[best].$2;
-      // Position sold between ex-date and pay-date -> look back to the most recent
-      // positive holding that ended within 90 days of pay-date so we scale by ex-date
-      // shares rather than projecting an unscaled payout onto a small rebought lot.
-      final targetDay = PortfolioAnalyticsEngine._dayOnly(date);
-      for (int i = best - 1; i >= 0; i--) {
-        final endedKey = tl[i + 1].$1;
-        final endedDay = DateTime(endedKey ~/ 10000, (endedKey ~/ 100) % 100, endedKey % 100);
-        if (PortfolioAnalyticsEngine._calendarDaysBetween(endedDay, targetDay) > 90) {
-          break;
-        }
-        if (tl[i].$2 > 1e-8) return tl[i].$2;
-      }
-      return 0.0;
-    }
+    final resolvePastShares = PortfolioAnalyticsEngine._buildDividendPastSharesResolver(client);
 
     double totalAll = 0.0;
     double ttm = 0.0;
@@ -105,7 +48,7 @@ class _ReportingEngine {
           if (tx.type == AccountTransactionType.dividends && tx.securityUuid != null) {
             final curShares = currentSharesBySec[tx.securityUuid!] ?? 0.0;
             if (curShares > 1e-8) {
-              final pastShares = tx.shares > 1e-8 ? tx.shares : sharesOnDate(tx.securityUuid!, txDay);
+              final pastShares = resolvePastShares(tx.securityUuid!, txDay, tx);
               final scaledAmt = (pastShares > 1e-8 && (curShares / pastShares).isFinite)
                   ? baseAmt * (curShares / pastShares)
                   : 0.0;
@@ -236,6 +179,15 @@ class _ReportingEngine {
     final result = <UnifiedTransaction>[];
     final linkedAccountTxUuids = <String>{};
 
+    // Pre-index securities, accounts, and per-account transactions in O(N) so
+    // building the unified feed stays O(N log N) instead of O(N^2) on large portfolios.
+    final securityByUuid = {for (final s in client.securities) s.uuid: s};
+    final accountByUuid = {for (final a in client.accounts) a.uuid: a};
+    final accTxByAccAndUuid = <String, Map<String, AccountTransaction>>{
+      for (final a in client.accounts)
+        a.uuid: {for (final atx in a.transactions) atx.uuid: atx},
+    };
+
     // 1. Portfolio transactions first (and track linked account tx so Buy/Sell isn't duplicated)
     for (final port in client.portfolios) {
       for (final tx in port.transactions) {
@@ -243,18 +195,15 @@ class _ReportingEngine {
         AccountTransaction? linkedAccTx;
         if (tx.crossEntry?.type == CrossEntryType.buySell &&
             tx.crossEntry?.accountTransactionUuid != null) {
-          linkedAccountTxUuids.add(tx.crossEntry!.accountTransactionUuid!);
-          linkedAcc = client.findAccountByUuid(tx.crossEntry!.accountUuid);
-          if (linkedAcc != null) {
-            for (final atx in linkedAcc.transactions) {
-              if (atx.uuid == tx.crossEntry!.accountTransactionUuid) {
-                linkedAccTx = atx;
-                break;
-              }
-            }
+          final accTxUuid = tx.crossEntry!.accountTransactionUuid!;
+          linkedAccountTxUuids.add(accTxUuid);
+          final accUuid = tx.crossEntry!.accountUuid;
+          if (accUuid != null) {
+            linkedAcc = accountByUuid[accUuid];
+            linkedAccTx = accTxByAccAndUuid[accUuid]?[accTxUuid];
           }
         }
-        final sec = client.findSecurityByUuid(tx.securityUuid);
+        final sec = securityByUuid[tx.securityUuid];
         final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(client, tx.amount, tx.currencyCode, tx.date, tx.units);
         result.add(
           UnifiedTransaction(
@@ -285,7 +234,7 @@ class _ReportingEngine {
       for (final tx in acc.transactions) {
         if (linkedAccountTxUuids.contains(tx.uuid)) continue;
         if (tx.source == PortfolioAnalyticsEngine._envelopeDividendSweepSource) continue;
-        final sec = client.findSecurityByUuid(tx.securityUuid);
+        final sec = tx.securityUuid != null ? securityByUuid[tx.securityUuid!] : null;
         final baseAmt = PortfolioAnalyticsEngine._txAmountInBase(client, tx.amount, tx.currencyCode, tx.date, tx.units);
         result.add(
           UnifiedTransaction(

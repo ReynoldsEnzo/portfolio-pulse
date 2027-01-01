@@ -292,6 +292,92 @@ void main() {
         expect(pt.cumulativeIrr, inInclusiveRange(-0.99, 10.0));
       }
     });
+
+    test('analyticsBundleProvider invalidates cached StatementOfAssets on calendar-day rollover and shares filteredClientProvider instance', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('pp_rollover_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final repo = PortfolioStorageRepository(baseDirOverride: tempDir);
+      final acc = Account(
+        uuid: 'acc-roll',
+        name: 'Cash',
+        currencyCode: 'EUR',
+        transactions: [
+          AccountTransaction(
+            date: DateTime(2026, 6, 10),
+            currencyCode: 'EUR',
+            amountRaw: PpScale.doubleToAmount(1000.0),
+            type: AccountTransactionType.deposit,
+          ),
+          AccountTransaction(
+            date: DateTime(2026, 6, 11),
+            currencyCode: 'EUR',
+            amountRaw: PpScale.doubleToAmount(500.0),
+            type: AccountTransactionType.deposit,
+          ),
+        ],
+      );
+      final port = Portfolio(uuid: 'port-roll', name: 'Depot', referenceAccountUuid: acc.uuid);
+      final client = PortfolioClient(baseCurrency: 'EUR', accounts: [acc], portfolios: [port]);
+      final bytes = PortfolioXmlCodec.encodeBytes(client, format: PortfolioFileFormat.zip);
+      final (entry, _) = await repo.importBytes(displayName: 'Rollover', bytes: bytes);
+
+      DateTime fakeNow = DateTime(2026, 6, 10, 23, 55);
+      final container = ProviderContainer(
+        overrides: [
+          storageRepositoryProvider.overrideWithValue(repo),
+          useIsolateAnalyticsProvider.overrideWithValue(false),
+          analyticsClockProvider.overrideWithValue(() => fakeNow),
+          portfolioProvider.overrideWith((ref) {
+            return PortfolioController(
+              storage: repo,
+              autoInit: false,
+            );
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final sub = container.listen(analyticsBundleProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      final ctrl = container.read(portfolioProvider.notifier);
+      await ctrl.switchPortfolio(entry);
+      ctrl.setScopeFilter(portfolioUuid: port.uuid);
+
+      final stmtDay1 = container.read(statementOfAssetsProvider);
+      expect(stmtDay1, isNotNull);
+      expect(stmtDay1!.asOfDate, DateTime(2026, 6, 10));
+      expect(stmtDay1.totalCashBase, closeTo(1000.0, 1e-4));
+
+      // Same day period switch reuses cached StatementOfAssets instance
+      ctrl.setPeriod(ReportingPeriod.p3M);
+      expect(identical(container.read(statementOfAssetsProvider), stmtDay1), isTrue);
+
+      // Advance clock past midnight: downstream providers stay non-null while idle
+      // (using the consistent Day-1 statement) and refresh cleanly once analytics recomputes!
+      fakeNow = DateTime(2026, 6, 11, 0, 5);
+      expect(container.read(dividendAnalyticsProvider), isNotNull);
+      expect(container.read(dividendForecastProvider), isNotNull);
+
+      ctrl.setPeriod(ReportingPeriod.p6M);
+      final stmtDay2 = container.read(statementOfAssetsProvider);
+      expect(stmtDay2, isNotNull);
+      expect(identical(stmtDay2, stmtDay1), isFalse);
+      expect(stmtDay2!.asOfDate, DateTime(2026, 6, 11));
+      expect(stmtDay2.totalCashBase, closeTo(1500.0, 1e-4));
+      expect(container.read(dividendAnalyticsProvider), isNotNull);
+      expect(container.read(dividendForecastProvider), isNotNull);
+
+      // filteredClientProvider returns the exact cached scoped instance without rebuilding
+      final scoped1 = container.read(filteredClientProvider);
+      final scoped2 = container.read(filteredClientProvider);
+      expect(scoped1, isNotNull);
+      expect(identical(scoped1, scoped2), isTrue);
+    });
   });
 }
 

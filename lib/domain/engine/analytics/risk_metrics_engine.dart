@@ -8,20 +8,47 @@ class _RiskMetricsEngine {
   /// Solving in `u = x * maxT` eliminates arbitrary rate ceilings on short-period
   /// moves (e.g. > +14.7% or < -12.8% over 1 day) while keeping every `exp(-u * tau)`
   /// strictly bounded inside IEEE-754 double range. Total wipeouts (negative capital
-  /// inflows with zero/non-positive terminal wealth and no positive payouts) return `-1.0`.
+  /// inflows with zero/non-positive terminal wealth and no positive payouts, or strictly
+  /// negative NPV for all finite rates) return `-1.0`.
   static double _solveIrr(List<(DateTime, double)> cashFlows) {
-    if (cashFlows.length < 2) return 0.0;
-    final hasPos = cashFlows.any((e) => e.$2 > 1e-12);
-    final hasNeg = cashFlows.any((e) => e.$2 < -1e-12);
+    final x = _solveIrrLogRate(cashFlows);
+    if (x == null) return 0.0;
+    if (x == double.negativeInfinity) return -1.0;
+    if (!x.isFinite) return 0.0;
+    // Cap extreme positive annualized exponent at 690 (~4.6e299, finite even after *100%)
+    // instead of letting exp(x) overflow to infinity and silently collapse to 0.0%.
+    if (x > 690.0) return exp(690.0) - 1.0;
+    final r = exp(x) - 1.0;
+    return r.isFinite ? r : (x > 0 ? exp(690.0) - 1.0 : -1.0);
+  }
+
+  /// Solves directly for the continuous annualized log-return `x = ln(1 + r)` without
+  /// round-tripping through `exp(x) - 1` (preventing IEEE-754 cancellation to `-1.0` on
+  /// sharp short-period losses such as -10% on Day 1). Returns `double.negativeInfinity`
+  /// for total/margin wipeouts (`r == -1.0`) and `null` when IRR is undefined (`0.0`).
+  static double? _solveIrrLogRate(List<(DateTime, double)> cashFlows) {
+    if (cashFlows.length < 2) return null;
+
+    // Aggregate same-calendar-day cash flows so opposing same-day legs (e.g. withdrawal
+    // + negative margin terminal wealth on the same day) net cleanly before sign checks.
+    final byDayKey = <int, (DateTime date, double sum)>{};
+    for (final (dt, amt) in cashFlows) {
+      if (amt.abs() <= 1e-12) continue;
+      final d = PortfolioAnalyticsEngine._dayOnly(dt);
+      final k = PortfolioAnalyticsEngine._dayKey(d);
+      final prev = byDayKey[k];
+      byDayKey[k] = prev == null ? (d, amt) : (prev.$1, prev.$2 + amt);
+    }
+    final active = byDayKey.values.where((e) => e.$2.abs() > 1e-12).toList();
+    if (active.isEmpty) return null;
+
+    final hasPos = active.any((e) => e.$2 > 1e-12);
+    final hasNeg = active.any((e) => e.$2 < -1e-12);
     // Total wipeout: capital was invested (negative flows) with zero/negative
     // recovery and no positive cash outflows -> exact -100% return.
-    if (!hasPos && hasNeg) return -1.0;
-    if (!hasPos || !hasNeg) return 0.0;
-
-    // Exclude zero-amount flows (e.g. trailing (end, 0.0) markers) before computing
-    // the active time span so idle zero-wealth tails never distort maxT.
-    final active = cashFlows.where((e) => e.$2.abs() > 1e-12).toList();
-    if (active.length < 2) return 0.0;
+    if (!hasPos && hasNeg) return double.negativeInfinity;
+    if (!hasPos || !hasNeg) return null;
+    if (active.length < 2) return null;
 
     DateTime t0 = active.first.$1;
     for (int i = 1; i < active.length; i++) {
@@ -38,7 +65,7 @@ class _RiskMetricsEngine {
       final a = active[i].$2.abs();
       if (a > maxAbsAmt) maxAbsAmt = a;
     }
-    if (maxT <= 1e-6 || maxAbsAmt <= 1e-12) return 0.0;
+    if (maxT <= 1e-6 || maxAbsAmt <= 1e-12) return null;
 
     final amounts = active.map((e) => e.$2 / maxAbsAmt).toList();
     final taus = times.map((t) => t / maxT).toList();
@@ -65,14 +92,9 @@ class _RiskMetricsEngine {
       return sum;
     }
 
-    // Cap extreme positive annualized exponent at 690 (~4.6e299, finite even after *100%)
-    // instead of letting exp(x) overflow to infinity and silently collapse to 0.0%.
-    double toRate(double u) {
+    double? toLogRate(double u) {
       final x = u / maxT;
-      if (!x.isFinite) return 0.0;
-      if (x > 690.0) return exp(690.0) - 1.0;
-      final r = exp(x) - 1.0;
-      return r.isFinite ? r : (x > 0 ? exp(690.0) - 1.0 : -1.0);
+      return x.isFinite ? x : null;
     }
 
     // 1. Damped Newton-Raphson in dimensionless u-space starting from u = 0 (r = 0%)
@@ -96,7 +118,7 @@ class _RiskMetricsEngine {
     }
 
     final newtonRoot = tryNewton(0.0);
-    if (newtonRoot != null) return toRate(newtonRoot);
+    if (newtonRoot != null) return toLogRate(newtonRoot);
 
     double? bisect(double low, double high, double fLow, double fHigh) {
       if (fLow.abs() < 1e-12) return low;
@@ -167,12 +189,15 @@ class _RiskMetricsEngine {
       }
     }
 
+    bool allProbeNpvNegative = true;
     double prevU = probePoints.first;
     double prevF = npv(prevU);
+    if (!prevF.isFinite || prevF >= 0.0) allProbeNpvNegative = false;
     if (prevF.isFinite && prevF.abs() < 1e-12) considerRoot(prevU);
     for (int i = 1; i < probePoints.length; i++) {
       final curU = probePoints[i];
       final curF = npv(curU);
+      if (!curF.isFinite || curF >= 0.0) allProbeNpvNegative = false;
       if (curF.isFinite && curF.abs() < 1e-12) {
         considerRoot(curU);
       } else if (prevF.isFinite && curF.isFinite && prevF * curF < 0) {
@@ -182,14 +207,19 @@ class _RiskMetricsEngine {
       prevU = curU;
       prevF = curF;
     }
-    if (bestRoot != null) return toRate(bestRoot!);
+    if (bestRoot != null) return toLogRate(bestRoot!);
 
     // 3. Secondary shifted Newton fallback (catches tangent / tightly-spaced roots)
     for (final seed in const [-2.0, -0.5, 0.5, 2.0, -8.0, 8.0]) {
       final root = tryNewton(seed);
       if (root != null) considerRoot(root);
     }
-    return bestRoot != null ? toRate(bestRoot!) : 0.0;
+    if (bestRoot != null) return toLogRate(bestRoot!);
+
+    // Strictly negative NPV across all finite rates (e.g. margin wipeout to negative
+    // terminal wealth even after a prior partial withdrawal) -> -100% wipeout.
+    if (allProbeNpvNegative) return double.negativeInfinity;
+    return null;
   }
 
   static double _computeAnnualizedVolatility(
@@ -395,9 +425,13 @@ class _RiskMetricsEngine {
     return (securities: topSecs, matrix: matrix);
   }
 
-  /// Computes cumulative fees & taxes grouped by year.
+  /// Computes cumulative fees & taxes grouped by year (strictly matching
+  /// [StatementOfAssets] transaction filtering and [asOfDate] cutoff).
   static ({Map<int, double> feesByYear, Map<int, double> taxesByYear, double totalFees, double totalTaxes})
-      computeFeesAndTaxesByYear(PortfolioClient client) {
+      computeFeesAndTaxesByYear(PortfolioClient client, {DateTime? asOfDate}) {
+    final endKey = PortfolioAnalyticsEngine._dayKey(
+      PortfolioAnalyticsEngine._dayOnly(asOfDate ?? DateTime.now()),
+    );
     final feesByYear = <int, double>{};
     final taxesByYear = <int, double>{};
     double totalFees = 0.0;
@@ -405,6 +439,7 @@ class _RiskMetricsEngine {
 
     for (final p in client.portfolios) {
       for (final tx in p.transactions) {
+        if (PortfolioAnalyticsEngine._dayKey(tx.date) > endKey) continue;
         final f = PortfolioAnalyticsEngine._txUnitTotalInBase(
           client,
           tx.units,
@@ -432,6 +467,16 @@ class _RiskMetricsEngine {
 
     for (final a in client.accounts) {
       for (final tx in a.transactions) {
+        if (PortfolioAnalyticsEngine._dayKey(tx.date) > endKey) continue;
+        if (tx.type != AccountTransactionType.dividends &&
+            tx.type != AccountTransactionType.interest &&
+            tx.type != AccountTransactionType.interestCharge &&
+            tx.type != AccountTransactionType.fees &&
+            tx.type != AccountTransactionType.feesRefund &&
+            tx.type != AccountTransactionType.taxes &&
+            tx.type != AccountTransactionType.taxRefund) {
+          continue;
+        }
         final amt = PortfolioAnalyticsEngine._txAmountInBase(
           client,
           tx.amount,
@@ -440,19 +485,26 @@ class _RiskMetricsEngine {
           tx.units,
         );
         if (tx.type == AccountTransactionType.fees) {
-          feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + amt;
-          totalFees += amt;
+          if (amt > 0) {
+            feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) + amt;
+            totalFees += amt;
+          }
         } else if (tx.type == AccountTransactionType.feesRefund) {
-          feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) - amt;
-          totalFees -= amt;
+          if (amt > 0) {
+            feesByYear[tx.date.year] = (feesByYear[tx.date.year] ?? 0.0) - amt;
+            totalFees -= amt;
+          }
         } else if (tx.type == AccountTransactionType.taxes) {
-          taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + amt;
-          totalTaxes += amt;
+          if (amt > 0) {
+            taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) + amt;
+            totalTaxes += amt;
+          }
         } else if (tx.type == AccountTransactionType.taxRefund) {
-          taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) - amt;
-          totalTaxes -= amt;
-        } else if (tx.type != AccountTransactionType.buy &&
-            tx.type != AccountTransactionType.sell) {
+          if (amt > 0) {
+            taxesByYear[tx.date.year] = (taxesByYear[tx.date.year] ?? 0.0) - amt;
+            totalTaxes -= amt;
+          }
+        } else {
           final uFee = PortfolioAnalyticsEngine._txUnitTotalInBase(
             client,
             tx.units,

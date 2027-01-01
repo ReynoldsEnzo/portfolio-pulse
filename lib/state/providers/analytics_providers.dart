@@ -15,8 +15,32 @@ import '../portfolio_providers.dart';
 /// Enabled by default in production; can be overridden to `false` in synchronous widget tests.
 final useIsolateAnalyticsProvider = Provider<bool>((ref) => true);
 
+/// Clock source for analytics statement/performance evaluation; overridable in tests
+/// to verify calendar-day rollover invalidates cached `StatementOfAssets` snapshots.
+final analyticsClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+int _analyticsDayKey(DateTime dt) => dt.year * 10000 + dt.month * 100 + dt.day;
+
+Object _buildScopeKey({
+  required String? entryId,
+  required int revision,
+  required String? portfolioUuid,
+  required String? accountUuid,
+}) =>
+    (entryId, revision, portfolioUuid, accountUuid);
+
+Object _buildStatementKey({
+  required String? entryId,
+  required int revision,
+  required String? portfolioUuid,
+  required String? accountUuid,
+  required DateTime now,
+}) =>
+    (entryId, revision, portfolioUuid, accountUuid, _analyticsDayKey(now));
+
 class AnalyticsComputeState {
   final String? entryId;
+  final Object? scopeKey;
   final Object? statementKey;
   final StatementOfAssets? statement;
   final PerformanceReport? performance;
@@ -25,6 +49,7 @@ class AnalyticsComputeState {
 
   const AnalyticsComputeState({
     this.entryId,
+    this.scopeKey,
     this.statementKey,
     this.statement,
     this.performance,
@@ -34,6 +59,7 @@ class AnalyticsComputeState {
 
   AnalyticsComputeState copyWith({
     String? entryId,
+    Object? scopeKey,
     Object? statementKey,
     StatementOfAssets? statement,
     PerformanceReport? performance,
@@ -43,6 +69,7 @@ class AnalyticsComputeState {
   }) {
     return AnalyticsComputeState(
       entryId: entryId ?? this.entryId,
+      scopeKey: scopeKey ?? this.scopeKey,
       statementKey: statementKey ?? this.statementKey,
       statement: statement ?? this.statement,
       performance: performance ?? this.performance,
@@ -81,11 +108,14 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
     PortfolioFileEntry? activeEntry,
     int revision = 0,
     bool isScopeFiltered = false,
+    Object? scopeKey,
     required Object statementKey,
     required ReportingPeriod period,
     required DateTime? customStartDate,
+    DateTime? asOfDate,
   }) {
     final resolvedEntryId = entryId ?? activeEntry?.id;
+    final resolvedScopeKey = scopeKey ?? statementKey;
     final reqId = ++_requestId;
     if (client == null) {
       _lastStatementKey = null;
@@ -98,9 +128,10 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
         isSamePortfolio && _lastStatementKey == statementKey && state.statement != null;
     final reusedStatement = canReuseStatement ? state.statement : null;
 
-    final now = DateTime.now();
+    final now = asOfDate ?? DateTime.now();
     if (!useIsolate) {
-      final stmt = reusedStatement ?? PortfolioAnalyticsEngine.computeStatementOfAssets(client);
+      final stmt = reusedStatement ??
+          PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: now);
       final start = PortfolioAnalyticsEngine.resolvePeriodStart(
         client,
         period,
@@ -115,6 +146,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       _lastStatementKey = statementKey;
       state = AnalyticsComputeState(
         entryId: resolvedEntryId,
+        scopeKey: resolvedScopeKey,
         statementKey: statementKey,
         statement: stmt,
         performance: perf,
@@ -148,6 +180,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       activeEntry: activeEntry,
       revision: revision,
       isScopeFiltered: isScopeFiltered,
+      scopeKey: resolvedScopeKey,
       statementKey: statementKey,
       client: client,
       reusedStatement: reusedStatement,
@@ -163,6 +196,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
     required PortfolioFileEntry? activeEntry,
     required int revision,
     required bool isScopeFiltered,
+    required Object scopeKey,
     required Object statementKey,
     required PortfolioClient client,
     required StatementOfAssets? reusedStatement,
@@ -197,6 +231,7 @@ class AsyncAnalyticsNotifier extends StateNotifier<AnalyticsComputeState> {
       _lastStatementKey = statementKey;
       state = AnalyticsComputeState(
         entryId: entryId,
+        scopeKey: scopeKey,
         statementKey: statementKey,
         statement: stmt,
         performance: perf,
@@ -227,7 +262,7 @@ Future<(StatementOfAssets, PerformanceReport)> _computeAnalyticsInIsolate(
   DateTime now,
 ) {
   return Isolate.run(() {
-    final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(client);
+    final stmt = PortfolioAnalyticsEngine.computeStatementOfAssets(client, asOfDate: now);
     final start = PortfolioAnalyticsEngine.resolvePeriodStart(
       client,
       period,
@@ -265,6 +300,45 @@ Future<PerformanceReport> _computePerformanceOnlyInIsolate(
   });
 }
 
+/// Per-container single-entry memo cache shared between [filteredClientProvider]
+/// and [analyticsBundleProvider] so `createFilteredClient` runs strictly once per
+/// `(client, revision, scope)` tuple while keeping [analyticsBundleProvider]'s
+/// dispatch synchronous on [portfolioProvider] mutations.
+class _ScopedClientCache {
+  PortfolioClient? _rawClient;
+  (int, String?, String?)? _meta;
+  PortfolioClient? _scoped;
+
+  PortfolioClient? getOrBuild({
+    required PortfolioClient? rawClient,
+    required int revision,
+    required String? portfolioUuid,
+    required String? accountUuid,
+  }) {
+    if (rawClient == null) {
+      _rawClient = null;
+      _meta = null;
+      _scoped = null;
+      return null;
+    }
+    final meta = (revision, portfolioUuid, accountUuid);
+    if (!identical(rawClient, _rawClient) || meta != _meta || _scoped == null) {
+      _scoped = PortfolioAnalyticsEngine.createFilteredClient(
+        rawClient,
+        portfolioUuid: portfolioUuid,
+        accountUuid: accountUuid,
+      );
+      _rawClient = rawClient;
+      _meta = meta;
+    }
+    return _scoped;
+  }
+}
+
+final _scopedClientCacheProvider = Provider<_ScopedClientCache>(
+  (ref) => _ScopedClientCache(),
+);
+
 final filteredClientProvider = Provider<PortfolioClient?>((ref) {
   final key = ref.watch(
     portfolioProvider.select((s) => (
@@ -274,13 +348,12 @@ final filteredClientProvider = Provider<PortfolioClient?>((ref) {
           s.selectedAccountUuid,
         )),
   );
-  final client = key.$1;
-  if (client == null) return null;
-  return PortfolioAnalyticsEngine.createFilteredClient(
-    client,
-    portfolioUuid: key.$3,
-    accountUuid: key.$4,
-  );
+  return ref.read(_scopedClientCacheProvider).getOrBuild(
+        rawClient: key.$1,
+        revision: key.$2,
+        portfolioUuid: key.$3,
+        accountUuid: key.$4,
+      );
 });
 
 final analyticsBundleProvider =
@@ -316,53 +389,40 @@ final analyticsBundleProvider =
     },
   );
 
-  PortfolioClient? cachedRawClient;
-  (int, String?, String?)? cachedScopeMeta;
-  PortfolioClient? cachedScopedClient;
-
   void schedule() {
     final pState = ref.read(portfolioProvider);
-    final rawClient = pState.client;
-    PortfolioClient? client;
-    if (rawClient == null) {
-      cachedRawClient = null;
-      cachedScopeMeta = null;
-      cachedScopedClient = null;
-    } else {
-      final scopeMeta = (
-        pState.revision,
-        pState.selectedPortfolioUuid,
-        pState.selectedAccountUuid,
-      );
-      if (!identical(rawClient, cachedRawClient) ||
-          scopeMeta != cachedScopeMeta ||
-          cachedScopedClient == null) {
-        cachedScopedClient = PortfolioAnalyticsEngine.createFilteredClient(
-          rawClient,
+    final client = ref.read(_scopedClientCacheProvider).getOrBuild(
+          rawClient: pState.client,
+          revision: pState.revision,
           portfolioUuid: pState.selectedPortfolioUuid,
           accountUuid: pState.selectedAccountUuid,
         );
-        cachedRawClient = rawClient;
-        cachedScopeMeta = scopeMeta;
-      }
-      client = cachedScopedClient;
-    }
     final activeEntry = pState.activeEntry;
     final entryId = activeEntry?.id;
-    final statementKey = (
-      entryId,
-      pState.revision,
-      pState.selectedPortfolioUuid,
-      pState.selectedAccountUuid,
+    final now = ref.read(analyticsClockProvider)();
+    final scopeKey = _buildScopeKey(
+      entryId: entryId,
+      revision: pState.revision,
+      portfolioUuid: pState.selectedPortfolioUuid,
+      accountUuid: pState.selectedAccountUuid,
+    );
+    final statementKey = _buildStatementKey(
+      entryId: entryId,
+      revision: pState.revision,
+      portfolioUuid: pState.selectedPortfolioUuid,
+      accountUuid: pState.selectedAccountUuid,
+      now: now,
     );
     notifier.compute(
       client: client,
       activeEntry: activeEntry,
       revision: pState.revision,
       isScopeFiltered: pState.hasScopeFilter,
+      scopeKey: scopeKey,
       statementKey: statementKey,
       period: pState.period,
       customStartDate: pState.customStartDate,
+      asOfDate: now,
     );
   }
 
@@ -379,6 +439,7 @@ final analyticsBundleProvider =
         )),
     (_, _) => schedule(),
   );
+  ref.listen(analyticsClockProvider, (_, _) => schedule());
   schedule();
   return notifier;
 });
@@ -402,41 +463,50 @@ final performanceReportProvider = Provider<PerformanceReport?>(
 final dividendAnalyticsProvider = Provider<DividendAnalytics?>((ref) {
   final client = ref.watch(filteredClientProvider);
   if (client == null) return null;
-  final expectedKey = ref.watch(
-    portfolioProvider.select((s) => (
-          s.activeEntry?.id,
-          s.revision,
-          s.selectedPortfolioUuid,
-          s.selectedAccountUuid,
+  final expectedScopeKey = ref.watch(
+    portfolioProvider.select((s) => _buildScopeKey(
+          entryId: s.activeEntry?.id,
+          revision: s.revision,
+          portfolioUuid: s.selectedPortfolioUuid,
+          accountUuid: s.selectedAccountUuid,
         )),
   );
   final stmtState = ref.watch(
-    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+    analyticsBundleProvider.select((s) => (s.statement, s.scopeKey)),
   );
   final stmt = stmtState.$1;
-  // Never combine a newly-filtered client with a stale StatementOfAssets while the Isolate runs
-  if (stmt == null || stmtState.$2 != expectedKey) return null;
-  return PortfolioAnalyticsEngine.computeDividends(client, statement: stmt);
+  // Never combine a newly-filtered client with a stale StatementOfAssets while the Isolate runs,
+  // while keeping valid data visible across midnight until analyticsBundleProvider refreshes.
+  if (stmt == null || stmtState.$2 != expectedScopeKey) return null;
+  return PortfolioAnalyticsEngine.computeDividends(
+    client,
+    asOfDate: stmt.asOfDate,
+    statement: stmt,
+  );
 });
 
 final dividendForecastProvider = Provider<DividendForecastReport?>((ref) {
   final client = ref.watch(filteredClientProvider);
   if (client == null) return null;
-  final expectedKey = ref.watch(
-    portfolioProvider.select((s) => (
-          s.activeEntry?.id,
-          s.revision,
-          s.selectedPortfolioUuid,
-          s.selectedAccountUuid,
+  final expectedScopeKey = ref.watch(
+    portfolioProvider.select((s) => _buildScopeKey(
+          entryId: s.activeEntry?.id,
+          revision: s.revision,
+          portfolioUuid: s.selectedPortfolioUuid,
+          accountUuid: s.selectedAccountUuid,
         )),
   );
   final stmtState = ref.watch(
-    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+    analyticsBundleProvider.select((s) => (s.statement, s.scopeKey)),
   );
   final stmt = stmtState.$1;
   // Never combine a newly-filtered client with a stale StatementOfAssets while the Isolate runs
-  if (stmt == null || stmtState.$2 != expectedKey) return null;
-  return PortfolioAnalyticsEngine.computeDividendForecast(client, statement: stmt);
+  if (stmt == null || stmtState.$2 != expectedScopeKey) return null;
+  return PortfolioAnalyticsEngine.computeDividendForecast(
+    client,
+    asOfDate: stmt.asOfDate,
+    statement: stmt,
+  );
 });
 
 final unifiedTransactionsProvider = Provider<List<UnifiedTransaction>>((ref) {
@@ -486,19 +556,19 @@ class RiskAndFeesAnalytics {
 final taxonomyReportProvider = Provider.family<TaxonomyReport?, String>((ref, taxonomyId) {
   final client = ref.watch(portfolioProvider.select((s) => s.client));
   if (client == null) return null;
-  final expectedKey = ref.watch(
-    portfolioProvider.select((s) => (
-          s.activeEntry?.id,
-          s.revision,
-          s.selectedPortfolioUuid,
-          s.selectedAccountUuid,
+  final expectedScopeKey = ref.watch(
+    portfolioProvider.select((s) => _buildScopeKey(
+          entryId: s.activeEntry?.id,
+          revision: s.revision,
+          portfolioUuid: s.selectedPortfolioUuid,
+          accountUuid: s.selectedAccountUuid,
         )),
   );
   final stmtState = ref.watch(
-    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+    analyticsBundleProvider.select((s) => (s.statement, s.scopeKey)),
   );
   final stmt = stmtState.$1;
-  if (stmt == null || stmtState.$2 != expectedKey) return null;
+  if (stmt == null || stmtState.$2 != expectedScopeKey) return null;
   final tax = client.taxonomies.where((t) => t.id == taxonomyId).firstOrNull;
   if (tax == null) return null;
   return PortfolioAnalyticsEngine.computeTaxonomyReport(client, tax, statement: stmt);
@@ -608,7 +678,10 @@ RiskAndFeesAnalytics _computeRiskAndFeesSync(
   final fxExposure = PortfolioAnalyticsEngine.computeCurrencyExposure(client, statement: stmt);
   final fxEntries = fxExposure.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
   final correlation = PortfolioAnalyticsEngine.computeCorrelationMatrix(client, statement: stmt);
-  final feesReport = PortfolioAnalyticsEngine.computeFeesAndTaxesByYear(client);
+  final feesReport = PortfolioAnalyticsEngine.computeFeesAndTaxesByYear(
+    client,
+    asOfDate: stmt.asOfDate,
+  );
   final allYears = {...feesReport.feesByYear.keys, ...feesReport.taxesByYear.keys}.toList()
     ..sort((a, b) => b.compareTo(a));
 
@@ -639,15 +712,15 @@ final riskAndFeesBundleProvider =
   void schedule() {
     final client = ref.read(filteredClientProvider);
     final pState = ref.read(portfolioProvider);
-    final expectedKey = (
-      pState.activeEntry?.id,
-      pState.revision,
-      pState.selectedPortfolioUuid,
-      pState.selectedAccountUuid,
+    final expectedScopeKey = _buildScopeKey(
+      entryId: pState.activeEntry?.id,
+      revision: pState.revision,
+      portfolioUuid: pState.selectedPortfolioUuid,
+      accountUuid: pState.selectedAccountUuid,
     );
     final bundle = ref.read(analyticsBundleProvider);
     final stmt = bundle.statement;
-    if (client == null || stmt == null || bundle.statementKey != expectedKey) {
+    if (client == null || stmt == null || bundle.scopeKey != expectedScopeKey) {
       notifier.compute(
         client: null,
         statement: null,
@@ -660,13 +733,13 @@ final riskAndFeesBundleProvider =
       client: client,
       statement: stmt,
       entryId: pState.activeEntry?.id,
-      statementKey: expectedKey,
+      statementKey: bundle.statementKey,
     );
   }
 
   ref.listen(filteredClientProvider, (_, _) => schedule());
   ref.listen(
-    analyticsBundleProvider.select((s) => (s.statement, s.statementKey)),
+    analyticsBundleProvider.select((s) => (s.statement, s.scopeKey, s.statementKey)),
     (_, _) => schedule(),
   );
   schedule();

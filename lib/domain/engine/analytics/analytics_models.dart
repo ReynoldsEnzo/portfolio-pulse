@@ -119,7 +119,9 @@ class StatementOfAssets {
   double get totalDailyChangeBase =>
       positions.fold(0.0, (sum, p) => sum + p.dailyChangeBase);
   double get totalDailyChangeRatio {
-    final prevSecurities = totalSecuritiesBase - totalDailyChangeBase;
+    final prevSecurities = positions.isNotEmpty
+        ? positions.fold(0.0, (sum, p) => sum + (p.marketValueBase - p.dailyChangeBase).abs())
+        : (totalSecuritiesBase - totalDailyChangeBase).abs();
     return prevSecurities > 1e-6 ? totalDailyChangeBase / prevSecurities : 0.0;
   }
 }
