@@ -625,5 +625,8 @@
   "dataDriveDisabledInFoss": "Google Drive sync is disabled in FOSS builds.",
   "dataDriveIosNotConfigured": "Google Sign-In is not configured on this iOS device (missing GIDClientID / CFBundleURLTypes).",
   "setAndroidOnlyHint": "{subtitle} (Android only)",
-  "alertAndroidOnlyBanner": "Native push & background alerts are only supported on Android. Alerts remain visible in-app on this platform."
+  "alertAndroidOnlyBanner": "Native push & background alerts are only supported on Android. Alerts remain visible in-app on this platform.",
+  "diagEmptyLogPlaceholder": "No events logged.",
+  "unknownSecurity": "Unknown security",
+  "setLocalSnapshotFailedSnack": "Unable to create local snapshot."
 }

@@ -625,5 +625,8 @@
   "dataDriveDisabledInFoss": "Die Google Drive-Synchronisierung ist in FOSS-Builds deaktiviert.",
   "dataDriveIosNotConfigured": "Google Sign-In ist auf diesem iOS-Gerät nicht konfiguriert (GIDClientID / CFBundleURLTypes fehlt).",
   "setAndroidOnlyHint": "{subtitle} (nur Android)",
-  "alertAndroidOnlyBanner": "Native Push- und Hintergrund-Benachrichtigungen werden nur unter Android unterstützt. Alarme bleiben auf dieser Plattform in der App sichtbar."
+  "alertAndroidOnlyBanner": "Native Push- und Hintergrund-Benachrichtigungen werden nur unter Android unterstützt. Alarme bleiben auf dieser Plattform in der App sichtbar.",
+  "diagEmptyLogPlaceholder": "Keine protokollierten Ereignisse.",
+  "unknownSecurity": "Unbekanntes Wertpapier",
+  "setLocalSnapshotFailedSnack": "Lokale Sicherung konnte nicht erstellt werden."
 }

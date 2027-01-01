@@ -75,12 +75,10 @@ class AppFormatters {
   static String shares(double value, {bool discreet = false, String? locale}) {
     if (discreet) return '••••';
     if (!value.isFinite) return '—';
-    final normalized = value.abs() < 1e-6 ? 0.0 : value;
-    final decimals = (normalized - normalized.roundToDouble()).abs() < 1e-6 ? 0 : 4;
-    final fmt = NumberFormat.decimalPatternDigits(
-      locale: locale ?? defaultLocale,
-      decimalDigits: decimals,
-    );
+    final normalized = _normalizeZero(value, 8);
+    final fmt = NumberFormat.decimalPattern(locale ?? defaultLocale)
+      ..minimumFractionDigits = 0
+      ..maximumFractionDigits = 8;
     return fmt.format(normalized);
   }
 
@@ -220,19 +218,32 @@ class AppFormatters {
     return parsed;
   }
 
-  /// Formats a unit price for editable text fields without truncating sub-cent
-  /// precision (e.g. `0.0042` -> `"0.0042"`, `150.0` -> `"150.00"`).
-  static String editablePrice(double value, {int minDecimals = 2, int maxDecimals = 8}) {
-    if (!value.isFinite) return '0.00';
-    final fixed = value.toStringAsFixed(maxDecimals);
+  /// Formats a numeric value (e.g. shares or amounts) for editable text fields
+  /// without scientific notation (e.g. `5e-7` -> `"0.0000005"`, `10.0` -> `"10"`),
+  /// preserving up to [maxDecimals] decimal places while trimming trailing zeros.
+  static String editableNumber(double value, {int minDecimals = 0, int maxDecimals = 8}) {
+    if (!value.isFinite) {
+      return minDecimals > 0 ? '0.${'0' * minDecimals}' : '0';
+    }
+    final normalized = _normalizeZero(value, maxDecimals);
+    final fixed = normalized.toStringAsFixed(maxDecimals);
     final dotIdx = fixed.indexOf('.');
     if (dotIdx < 0) return fixed;
     int end = fixed.length;
-    final minEnd = dotIdx + 1 + minDecimals;
+    final minEnd = minDecimals > 0 ? dotIdx + 1 + minDecimals : dotIdx;
     while (end > minEnd && fixed.codeUnitAt(end - 1) == 0x30) {
       end--;
     }
+    if (end == dotIdx + 1 && minDecimals == 0) {
+      end = dotIdx;
+    }
     return fixed.substring(0, end);
+  }
+
+  /// Formats a unit price for editable text fields without truncating sub-cent
+  /// precision (e.g. `0.0042` -> `"0.0042"`, `150.0` -> `"150.00"`).
+  static String editablePrice(double value, {int minDecimals = 2, int maxDecimals = 8}) {
+    return editableNumber(value, minDecimals: minDecimals, maxDecimals: maxDecimals);
   }
 
   static String currencySymbol(String code) {

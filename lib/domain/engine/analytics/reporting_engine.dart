@@ -209,7 +209,7 @@ class _ReportingEngine {
           UnifiedTransaction(
             id: tx.uuid,
             date: tx.date,
-            title: sec?.name ?? 'Unknown security',
+            title: sec?.name ?? currentAppL10n.unknownSecurity,
             typeLabelKey: tx.type.xmlName,
             amountNative: tx.amount,
             currencyCode: tx.currencyCode,
@@ -423,7 +423,7 @@ class _ReportingEngine {
     return UnifiedTransaction(
       id: tx.uuid,
       date: tx.date,
-      title: sec?.name ?? 'Titre inconnu',
+      title: sec?.name ?? currentAppL10n.unknownSecurity,
       typeLabelKey: tx.type.xmlName,
       amountNative: tx.amount,
       currencyCode: tx.currencyCode,

@@ -90,11 +90,13 @@ class PortfolioProtobufCodec {
         PortfolioTransaction? pairedTransferIn;
         if (tx.crossEntry?.type == CrossEntryType.buySell &&
             tx.crossEntry?.accountTransactionUuid != null) {
-          emittedAccountTx.add(tx.crossEntry!.accountTransactionUuid!);
           final acc = client.findAccountByUuid(tx.crossEntry!.accountUuid);
           paired = acc?.transactions
               .where((t) => t.uuid == tx.crossEntry!.accountTransactionUuid)
               .firstOrNull;
+          if (paired != null) {
+            emittedAccountTx.add(paired.uuid);
+          }
         } else if (tx.type == PortfolioTransactionType.transferOut &&
             tx.crossEntry?.type == CrossEntryType.portfolioTransfer &&
             tx.crossEntry?.portfolioToUuid != null &&

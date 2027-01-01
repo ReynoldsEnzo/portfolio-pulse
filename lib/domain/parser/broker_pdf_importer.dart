@@ -655,19 +655,20 @@ class BrokerPdfImporter {
 
   /// Matches a single formatted monetary number strictly on ONE line (never crosses `\n` or `\t`):
   /// - Apostrophe thousands (Swiss): `1'234.56`, `1’234,56`
-  /// - Single-space thousands (French/EU): `1 234 567,89`, `1 234` (never dot-decimal like `10 250.00`)
+  /// - Single-space thousands (French/EU/Swiss/SI): `1 234 567,89`, `1 234.56`, `1 234`
   /// - Dot thousands: `1.234.567,89`, `1.234.567`
   /// - Comma thousands: `1,234,567.89`, `1,234,567`
   /// - Plain / decimal numbers: `1234,56`, `1234.56`, `1234`
   static const String _moneyNumberPattern =
-      r"(\d{1,3}(?:['’]\d{3})+(?!\d)(?:[.,]\d+)?|\d{1,3}(?: \d{3})+(?!\d)(?:,\d+)?|\d{1,3}(?:\.\d{3})+(?!\d)(?:,\d+)?|\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:[.,]\d+)?)";
+      r"(\d{1,3}(?:['’]\d{3})+(?:[.,]\d+)?(?!(?:\d|[.,]\d))|\d{1,3}(?: \d{3})+(?:[.,]\d+)?(?!(?:\d|[.,]\d))|\d{1,3}(?:\.\d{3})+(?:,\d+)?(?!(?:\d|,\d))|\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!(?:\d|\.\d))|\d+(?:[.,]\d+)?(?!(?:\d|[.,]\d)))";
 
   /// Share count pattern: same as [_moneyNumberPattern] except space-thousands cannot glue
-  /// a share quantity with a following currency-tagged price column (e.g. `Quantité 10 250,00 €`).
+  /// a share quantity with a following dot-decimal or currency-tagged price column
+  /// (e.g. `Quantité 10 250.00 USD`, `Quantité 10 250,00 €`, `Quantité 10 250 EUR`).
   static const String _shareNumberPattern =
-      r"(\d{1,3}(?:['’]\d{3})+(?!\d)(?:[.,]\d+)?|\d{1,3}(?: \d{3})+(?!\d)(?:,\d+)?(?![ \t]*" +
+      r"(\d{1,3}(?:['’]\d{3})+(?:[.,]\d+)?(?!(?:\d|[.,]\d))|\d{1,3}(?: \d{3})+(?:,\d+)?(?!(?:\d|[.,]\d|[ \t]*" +
       _currencyTokenCore +
-      r")|\d{1,3}(?:\.\d{3})+(?!\d)(?:,\d+)?|\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:[.,]\d+)?)";
+      r"))|\d{1,3}(?:\.\d{3})+(?:,\d+)?(?!(?:\d|,\d))|\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!(?:\d|\.\d))|\d+(?:[.,]\d+)?(?!(?:\d|[.,]\d)))";
 
   /// Optional leading sign and/or currency prefix before a labeled monetary amount
   /// (handles `Frais : -1,99 €`, `Frais : -$1.99`, `Frais : EUR -1,99`, `CA$100.00`, etc.).
@@ -1116,7 +1117,7 @@ class BrokerPdfImporter {
 
   static ParsedBrokerMode _detectMode(String normalized) {
     final buyLine = RegExp(
-      r"^(?:(?:ordre|avis|confirmation|bordereau)\s+d['’]|ex[ée]cution\s+d['’]un\s+ordre\s+d['’])?(?:achat(?:\s+(?:au\s+comptant|srd|titres?|en\s+bourse))?|acquisition|souscription|kauf(?:\s+order)?|wertpapierkauf|buy(?:\s+order)?|purchase)\b",
+      r"^(?:(?:(?:ordre|avis|confirmation|bordereau)\s+d['’]|ex[ée]cution\s+d['’]un\s+ordre\s+d['’])(?:achat(?:\s+(?:au\s+comptant|srd|titres?|en\s+bourse))?|acquisition|souscription)\b|(?:achat(?:\s+(?:au\s+comptant|srd|titres?|en\s+bourse))?|souscription|kauf(?:\s+order)?|wertpapierkauf|buy(?:\s+order)?|purchase)\b|acquisition\b(?![ \t]*:))",
       caseSensitive: false,
     );
     final buyField = RegExp(
@@ -1463,28 +1464,41 @@ class BrokerPdfImporter {
       final line = rawLine.trim();
       if (line.isEmpty || _isBoilerplateLine(line)) continue;
 
-      bool matchedSummary = false;
+      final summarySpans = <(int, int)>[];
       for (final rx in summaryRegexes) {
-        final m = rx.firstMatch(line);
-        if (m != null && m.group(1) != null) {
-          final v = _parseEuropeanNumber(m.group(1)!, style: style, preferTripleDigitThousands: false);
+        for (final m in rx.allMatches(line)) {
+          if (m.group(1) == null) continue;
+          summarySpans.add((m.start, m.end));
+          final v = _parseEuropeanNumber(
+            m.group(1)!,
+            style: style,
+            preferTripleDigitThousands: false,
+          );
           if (v != null && v > 0) {
             summaryMax = summaryMax == null ? v : (v > summaryMax ? v : summaryMax);
           }
-          matchedSummary = true;
-          break;
         }
       }
-      if (matchedSummary) continue;
 
+      final matchedItemSpans = <(int, int)>[];
       for (final rx in itemRegexes) {
-        final m = rx.firstMatch(line);
-        if (m != null && m.group(1) != null) {
-          final v = _parseEuropeanNumber(m.group(1)!, style: style, preferTripleDigitThousands: false);
+        for (final m in rx.allMatches(line)) {
+          if (m.group(1) == null) continue;
+          final overlapsSummary =
+              summarySpans.any((s) => m.start < s.$2 && m.end > s.$1);
+          if (overlapsSummary) continue;
+          final overlapsItem =
+              matchedItemSpans.any((s) => m.start < s.$2 && m.end > s.$1);
+          if (overlapsItem) continue;
+          matchedItemSpans.add((m.start, m.end));
+          final v = _parseEuropeanNumber(
+            m.group(1)!,
+            style: style,
+            preferTripleDigitThousands: false,
+          );
           if (v != null && v > 0) {
             individualSum += v;
           }
-          break;
         }
       }
     }

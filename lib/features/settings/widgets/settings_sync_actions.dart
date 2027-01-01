@@ -4,10 +4,16 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
   Future<void> _uploadToWebDav({bool ignoreEtag = false, String? password}) async {
     final l10n = context.l10n;
     final sync = ref.read(syncCoordinatorProvider);
-    final res = await sync.syncWithWebDav(
-      forceOverwriteRemote: ignoreEtag,
-      password: password,
-    );
+    final SyncTransportResult res;
+    try {
+      res = await sync.syncWithWebDav(
+        forceOverwriteRemote: ignoreEtag,
+        password: password,
+      );
+    } catch (e) {
+      _snack(l10n.setWebDavErrorSnack('$e'));
+      return;
+    }
     if (!mounted) return;
 
     if (res.requiresPassword) {
@@ -107,123 +113,135 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
 
   Future<void> _toggleBiometricLock(bool enable) async {
     final l10n = context.l10n;
-    final bio = ref.read(biometricLockServiceProvider);
-    final settings = ref.read(appSettingsProvider);
-    if (!enable) {
-      // Fintech security: fail-closed — ALWAYS require re-authentication on supported
-      // platforms before disabling biometric lock, honoring biometricStrictOnly.
-      // Never gate auth on isBiometricAvailable(), which catches transient errors.
-      if (bio.isPlatformSupported) {
-        final verified = await bio.authenticate(
-          reason: l10n.setBiometricDisableReason,
-          biometricOnly: settings.biometricStrictOnly,
-        );
+    try {
+      final bio = ref.read(biometricLockServiceProvider);
+      final settings = ref.read(appSettingsProvider);
+      if (!enable) {
+        // Fintech security: fail-closed — ALWAYS require re-authentication on supported
+        // platforms before disabling biometric lock, honoring biometricStrictOnly.
+        // Never gate auth on isBiometricAvailable(), which catches transient errors.
+        if (bio.isPlatformSupported) {
+          final verified = await bio.authenticate(
+            reason: l10n.setBiometricDisableReason,
+            biometricOnly: settings.biometricStrictOnly,
+          );
+          if (!mounted) return;
+          if (!verified) {
+            _snack(l10n.setBiometricDisableCancelledSnack);
+            return;
+          }
+        }
         if (!mounted) return;
-        if (!verified) {
-          _snack(l10n.setBiometricDisableCancelledSnack);
+        await ref.read(appSettingsProvider.notifier).setBiometricLockEnabled(false);
+        _snack(l10n.setBiometricDisabledSnack);
+        return;
+      }
+      if (!bio.isPlatformSupported) {
+        _snack(l10n.setBiometricPlatformOnlySnack);
+        return;
+      }
+      var useStrict = settings.biometricStrictOnly;
+      final available = useStrict
+          ? await bio.hasEnrolledBiometrics()
+          : await bio.isBiometricAvailable();
+      if (!mounted) return;
+      if (!available) {
+        if (useStrict && await bio.isBiometricAvailable()) {
+          if (!mounted) return;
+          useStrict = false;
+          await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(false);
+          if (!mounted) return;
+        } else {
+          _snack(l10n.setBiometricNotConfiguredSnack);
           return;
         }
       }
+      final verified = await bio.authenticate(
+        reason: l10n.setBiometricEnableReason,
+        biometricOnly: useStrict,
+      );
       if (!mounted) return;
-      await ref.read(appSettingsProvider.notifier).setBiometricLockEnabled(false);
-      _snack(l10n.setBiometricDisabledSnack);
-      return;
-    }
-    if (!bio.isPlatformSupported) {
-      _snack(l10n.setBiometricPlatformOnlySnack);
-      return;
-    }
-    var useStrict = settings.biometricStrictOnly;
-    final available = useStrict
-        ? await bio.hasEnrolledBiometrics()
-        : await bio.isBiometricAvailable();
-    if (!mounted) return;
-    if (!available) {
-      if (useStrict && await bio.isBiometricAvailable()) {
-        if (!mounted) return;
-        useStrict = false;
-        await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(false);
-        if (!mounted) return;
+      if (verified) {
+        await ref.read(appSettingsProvider.notifier).setBiometricLockEnabled(true);
+        _snack(l10n.setBiometricEnabledSnack);
       } else {
-        _snack(l10n.setBiometricNotConfiguredSnack);
-        return;
+        _snack(l10n.setBiometricEnableCancelledSnack);
       }
-    }
-    final verified = await bio.authenticate(
-      reason: l10n.setBiometricEnableReason,
-      biometricOnly: useStrict,
-    );
-    if (!mounted) return;
-    if (verified) {
-      await ref.read(appSettingsProvider.notifier).setBiometricLockEnabled(true);
-      _snack(l10n.setBiometricEnabledSnack);
-    } else {
-      _snack(l10n.setBiometricEnableCancelledSnack);
+    } catch (e) {
+      _snack('$e');
     }
   }
 
   Future<void> _toggleBiometricStrictOnly(bool enable) async {
     final l10n = context.l10n;
-    final bio = ref.read(biometricLockServiceProvider);
-    if (!bio.isPlatformSupported) {
-      _snack(l10n.setBiometricPlatformOnlySnack);
-      return;
-    }
-    if (enable) {
-      // Prevent permanent lockout for PIN-only users: require enrolled biometric
-      // hardware AND a live strict biometric verification before enabling.
-      final hasEnrolled = await bio.hasEnrolledBiometrics();
-      if (!mounted) return;
-      if (!hasEnrolled) {
-        _snack(l10n.setBiometricNotConfiguredSnack);
+    try {
+      final bio = ref.read(biometricLockServiceProvider);
+      if (!bio.isPlatformSupported) {
+        _snack(l10n.setBiometricPlatformOnlySnack);
         return;
       }
+      if (enable) {
+        // Prevent permanent lockout for PIN-only users: require enrolled biometric
+        // hardware AND a live strict biometric verification before enabling.
+        final hasEnrolled = await bio.hasEnrolledBiometrics();
+        if (!mounted) return;
+        if (!hasEnrolled) {
+          _snack(l10n.setBiometricNotConfiguredSnack);
+          return;
+        }
+        final verified = await bio.authenticate(
+          reason: l10n.setBiometricEnableReason,
+          biometricOnly: true,
+        );
+        if (!mounted) return;
+        if (!verified) {
+          _snack(l10n.setBiometricEnableCancelledSnack);
+          return;
+        }
+        await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(true);
+        return;
+      }
+
+      // Disabling strict-biometric mode weakens the lock policy (re-enables PIN fallback):
+      // fail-closed and require strict biometric authentication first.
       final verified = await bio.authenticate(
-        reason: l10n.setBiometricEnableReason,
+        reason: l10n.setBiometricDisableReason,
         biometricOnly: true,
       );
       if (!mounted) return;
       if (!verified) {
-        _snack(l10n.setBiometricEnableCancelledSnack);
+        _snack(l10n.setBiometricDisableCancelledSnack);
         return;
       }
-      await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(true);
-      return;
+      await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(false);
+    } catch (e) {
+      _snack('$e');
     }
-
-    // Disabling strict-biometric mode weakens the lock policy (re-enables PIN fallback):
-    // fail-closed and require strict biometric authentication first.
-    final verified = await bio.authenticate(
-      reason: l10n.setBiometricDisableReason,
-      biometricOnly: true,
-    );
-    if (!mounted) return;
-    if (!verified) {
-      _snack(l10n.setBiometricDisableCancelledSnack);
-      return;
-    }
-    await ref.read(appSettingsProvider.notifier).setBiometricStrictOnly(false);
   }
 
   Future<void> _connectGoogleDrive() async {
     final l10n = context.l10n;
-    final drive = ref.read(driveSyncServiceProvider);
-    if (!drive.isPlatformSupported) {
-      _snack(l10n.setDrivePlatformOnlySnack);
-      return;
-    }
-    if (!await drive.isConfigurationReady()) {
+    try {
+      final drive = ref.read(driveSyncServiceProvider);
+      if (!drive.isPlatformSupported) {
+        _snack(l10n.setDrivePlatformOnlySnack);
+        return;
+      }
+      if (!await drive.isConfigurationReady()) {
+        if (!mounted) return;
+        _snack(l10n.dataDriveIosNotConfigured);
+        return;
+      }
+      final user = await drive.signIn();
       if (!mounted) return;
-      _snack(l10n.dataDriveIosNotConfigured);
-      return;
-    }
-    final user = await drive.signIn();
-    if (!mounted) return;
-    if (user != null) {
-      _updateUi(() => _driveUserEmail = user.email);
-      _snack(l10n.setDriveConnectedSnack(user.email));
-    } else {
-      _snack(l10n.setDriveSignInCancelledSnack);
+      if (user != null) {
+        _updateUi(() => _driveUserEmail = user.email);
+        _snack(l10n.setDriveConnectedSnack(user.email));
+      } else {
+        _snack(l10n.setDriveSignInCancelledSnack);
+      }
+    } catch (e) {
+      _snack(l10n.setDriveErrorSnack('$e'));
     }
   }
 
@@ -273,10 +291,16 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
 
   Future<void> _runSync({bool forceOverwriteRemote = false, String? password}) async {
     final l10n = context.l10n;
-    final res = await ref.read(syncCoordinatorProvider).syncWithGoogleDrive(
-          forceOverwriteRemote: forceOverwriteRemote,
-          password: password,
-        );
+    final SyncResult res;
+    try {
+      res = await ref.read(syncCoordinatorProvider).syncWithGoogleDrive(
+            forceOverwriteRemote: forceOverwriteRemote,
+            password: password,
+          );
+    } catch (e) {
+      _snack(l10n.setDriveErrorSnack('$e'));
+      return;
+    }
 
     if (!mounted) return;
     if (res.requiresPassword) {
@@ -353,35 +377,44 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
 
   Future<void> _importLocalFile() async {
     final l10n = context.l10n;
-    // Use FileType.any because Android has no registered MIME type for `.portfolio`,
-    // which causes FileType.custom(allowedExtensions: ['portfolio']) to gray out .portfolio files!
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.any,
-      withData: true,
-    );
-    if (!mounted || result == null || result.files.isEmpty) return;
-    final picked = result.files.first;
-    final bytes = picked.bytes ??
-        (picked.path != null ? await File(picked.path!).readAsBytes() : null);
-    if (!mounted) return;
-    if (bytes == null) {
-      _snack(l10n.setImportReadErrorSnack);
-      return;
-    }
+    try {
+      // Use FileType.any because Android has no registered MIME type for `.portfolio`,
+      // which causes FileType.custom(allowedExtensions: ['portfolio']) to gray out .portfolio files!
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        withData: true,
+      );
+      if (!mounted || result == null || result.files.isEmpty) return;
+      final picked = result.files.first;
+      final bytes = picked.bytes ??
+          (picked.path != null ? await File(picked.path!).readAsBytes() : null);
+      if (!mounted) return;
+      if (bytes == null) {
+        _snack(l10n.setImportReadErrorSnack);
+        return;
+      }
 
-    final name = p.basenameWithoutExtension(picked.name);
-    await _importBytesWithOptionalPassword(name, bytes);
+      final name = p.basenameWithoutExtension(picked.name);
+      await _importBytesWithOptionalPassword(name, bytes);
+    } catch (e) {
+      _snack(l10n.setImportFailedSnack('$e'));
+    }
   }
 
   Future<void> _openViaAndroidSaf() async {
-    final doc = await ref.read(platformBridgeProvider).openSafDocument();
-    if (doc == null || !mounted) return;
-    final name = p.basenameWithoutExtension(doc.name);
-    await _importBytesWithOptionalPassword(
-      name,
-      doc.bytes,
-      safUri: doc.uri,
-    );
+    final l10n = context.l10n;
+    try {
+      final doc = await ref.read(platformBridgeProvider).openSafDocument();
+      if (doc == null || !mounted) return;
+      final name = p.basenameWithoutExtension(doc.name);
+      await _importBytesWithOptionalPassword(
+        name,
+        doc.bytes,
+        safUri: doc.uri,
+      );
+    } catch (e) {
+      _snack(l10n.setImportFailedSnack('$e'));
+    }
   }
 
   Future<void> _importBytesWithOptionalPassword(
@@ -426,10 +459,14 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     final entry = ref.read(portfolioProvider).activeEntry;
     if (entry == null) return;
     final ext = entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
-    await Share.shareXFiles(
-      [XFile(entry.localPath)],
-      subject: '${entry.name}$ext',
-    );
+    try {
+      await Share.shareXFiles(
+        [XFile(entry.localPath)],
+        subject: '${entry.name}$ext',
+      );
+    } catch (e) {
+      _snack('$e');
+    }
   }
 
   Future<void> _renamePortfolioDialog(PortfolioFileEntry entry) async {
@@ -441,8 +478,12 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     if (newName == null || !mounted) return;
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return;
-    await ref.read(portfolioFilesProvider).renamePortfolioFile(entry, trimmed);
-    _snack(l10n.setRenamedSnack(trimmed));
+    try {
+      await ref.read(portfolioFilesProvider).renamePortfolioFile(entry, trimmed);
+      _snack(l10n.setRenamedSnack(trimmed));
+    } catch (e) {
+      _snack('$e');
+    }
   }
 
   Future<void> _createBlankPortfolioDialog() async {
@@ -454,7 +495,12 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     final name = result.name.trim();
     if (name.isEmpty) return;
     final currency = PortfolioClient.normalizeCurrencyCode(result.currency, fallback: 'EUR');
-    await ref.read(portfolioFilesProvider).createBlankPortfolio(name, currency);
+    try {
+      await ref.read(portfolioFilesProvider).createBlankPortfolio(name, currency);
+      if (mounted) await _loadSnapshots();
+    } catch (e) {
+      _snack('$e');
+    }
   }
 
   Future<void> _checkGitHubUpdate() async {

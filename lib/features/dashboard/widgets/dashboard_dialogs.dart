@@ -126,7 +126,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                   TextButton(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      context.push('/accounts');
+                      context.push('/accounts?tab=2');
                     },
                     child: Text(l10n.dashManagePlans),
                   ),
@@ -143,7 +143,7 @@ extension _DashboardDialogs on _DashboardScreenState {
                       FilledButton.icon(
                         onPressed: () {
                           Navigator.pop(ctx);
-                          context.push('/accounts');
+                          context.push('/accounts?tab=2');
                         },
                         icon: const Icon(Icons.add_rounded),
                         label: Text(l10n.dashCreateFirstDcaPlan),
@@ -248,6 +248,14 @@ extension _DashboardDialogs on _DashboardScreenState {
         discreet: discreet,
         onOpenSecurity: (uuid) {
           if (mounted) context.push('/security/$uuid');
+        },
+        onOpenTransaction: (tx) {
+          if (!mounted) return;
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => TransactionEditorScreen(existing: tx),
+            ),
+          );
         },
       ),
     );
@@ -477,12 +485,14 @@ class _GlobalSearchSheet extends StatefulWidget {
   final List<UnifiedTransaction> allTxs;
   final bool discreet;
   final ValueChanged<String> onOpenSecurity;
+  final ValueChanged<UnifiedTransaction> onOpenTransaction;
 
   const _GlobalSearchSheet({
     required this.client,
     required this.allTxs,
     required this.discreet,
     required this.onOpenSecurity,
+    required this.onOpenTransaction,
   });
 
   @override
@@ -589,6 +599,10 @@ class _GlobalSearchSheetState extends State<_GlobalSearchSheet> {
                           ),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          widget.onOpenTransaction(tx);
+                        },
                       ),
                   ],
                 ],

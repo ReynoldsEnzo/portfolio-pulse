@@ -3852,6 +3852,24 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l\'application sur cette plateforme.'**
   String get alertAndroidOnlyBanner;
+
+  /// No description provided for @diagEmptyLogPlaceholder.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucun événement journalisé.'**
+  String get diagEmptyLogPlaceholder;
+
+  /// No description provided for @unknownSecurity.
+  ///
+  /// In fr, this message translates to:
+  /// **'Titre inconnu'**
+  String get unknownSecurity;
+
+  /// No description provided for @setLocalSnapshotFailedSnack.
+  ///
+  /// In fr, this message translates to:
+  /// **'Impossible de créer la sauvegarde locale.'**
+  String get setLocalSnapshotFailedSnack;
 }
 
 class _AppLocalizationsDelegate

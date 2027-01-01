@@ -2191,6 +2191,37 @@ class PortfolioCrudService {
   }) =>
       _runMutation(
         (client) {
+          if (name.trim().isEmpty) {
+            throw ArgumentError.value(name, 'name', 'Plan name cannot be empty');
+          }
+          if (securityUuid == null || securityUuid.trim().isEmpty) {
+            throw ArgumentError.value(
+              securityUuid,
+              'securityUuid',
+              'A security is required to create an investment plan',
+            );
+          }
+          if (portfolioUuid == null || portfolioUuid.trim().isEmpty) {
+            throw ArgumentError.value(
+              portfolioUuid,
+              'portfolioUuid',
+              'A portfolio is required to create an investment plan',
+            );
+          }
+          if (client.findSecurityByUuid(securityUuid) == null) {
+            throw StateError('Security not found: $securityUuid');
+          }
+          if (client.findPortfolioByUuid(portfolioUuid) == null) {
+            throw StateError('Portfolio not found: $portfolioUuid');
+          }
+          final normalizedAccountUuid =
+              (accountUuid != null && accountUuid.trim().isNotEmpty)
+                  ? accountUuid.trim()
+                  : null;
+          if (normalizedAccountUuid != null &&
+              client.findAccountByUuid(normalizedAccountUuid) == null) {
+            throw StateError('Account not found: $normalizedAccountUuid');
+          }
           if (!amount.isFinite || amount <= 0) {
             throw ArgumentError.value(amount, 'amount', 'Plan amount must be greater than 0');
           }
@@ -2214,7 +2245,7 @@ class PortfolioCrudService {
               note: note,
               securityUuid: securityUuid,
               portfolioUuid: portfolioUuid,
-              accountUuid: accountUuid,
+              accountUuid: normalizedAccountUuid,
               autoGenerate: autoGenerate,
               startDate: startDate ?? DateTime.now(),
               intervalMonths: intervalMonths,
@@ -2389,6 +2420,12 @@ class PortfolioCrudService {
               'a valid security and portfolio are required.',
             );
           }
+          if (plan.accountUuid != null && acc == null) {
+            throw StateError(
+              'Cannot execute investment plan "${plan.name}": '
+              'the linked cash account no longer exists.',
+            );
+          }
 
           final txDate = customDate ?? DateTime.now();
           final amount = customAmount ?? plan.amount;
@@ -2451,26 +2488,32 @@ class PortfolioCrudService {
             sec.upsertPrice(txDate, customUnitPrice);
           }
 
-          final txRollback = _applyBuyOrSellInMemory(
-            client,
-            portfolioUuid: port.uuid,
-            accountUuid: acc?.uuid,
-            securityUuid: sec.uuid,
-            date: txDate,
-            type: acc != null
-                ? PortfolioTransactionType.buy
-                : PortfolioTransactionType.deliveryInbound,
-            shares: shares,
-            totalAmount: amount,
-            currencyCode: txCurrency,
-            fees: fees,
-            taxes: plan.taxes,
-            note: 'DCA: ${plan.name}',
-            explicitForexGrossAmount:
-                (isCrossCurrency && netForShares > 0 && netInSecCurrency > 0)
-                    ? netInSecCurrency
-                    : null,
-          );
+          final VoidCallback txRollback;
+          try {
+            txRollback = _applyBuyOrSellInMemory(
+              client,
+              portfolioUuid: port.uuid,
+              accountUuid: acc?.uuid,
+              securityUuid: sec.uuid,
+              date: txDate,
+              type: acc != null
+                  ? PortfolioTransactionType.buy
+                  : PortfolioTransactionType.deliveryInbound,
+              shares: shares,
+              totalAmount: amount,
+              currencyCode: txCurrency,
+              fees: fees,
+              taxes: plan.taxes,
+              note: 'DCA: ${plan.name}',
+              explicitForexGrossAmount:
+                  (isCrossCurrency && netForShares > 0 && netInSecCurrency > 0)
+                      ? netInSecCurrency
+                      : null,
+            );
+          } catch (_) {
+            priceRollback?.call();
+            rethrow;
+          }
           if (port.transactions.isNotEmpty) {
             plan.transactionUuids.add(port.transactions.last.uuid);
           }

@@ -3,7 +3,9 @@ part of '../settings_and_sync_screen.dart';
 extension _SettingsDialogs on _SettingsAndSyncScreenState {
   Future<void> _showDiagnosticsLogDialog() async {
     final l10n = context.l10n;
-    final text = AppLogger.exportAnonymizedText();
+    final text = AppLogger.exportAnonymizedText(
+      emptyPlaceholder: l10n.diagEmptyLogPlaceholder,
+    );
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -29,9 +31,13 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
           ),
           FilledButton.tonal(
             onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: text));
-              if (ctx.mounted) Navigator.pop(ctx);
-              _snack(l10n.setDiagCopiedSnack);
+              try {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (ctx.mounted) Navigator.pop(ctx);
+                _snack(l10n.setDiagCopiedSnack);
+              } catch (e) {
+                _snack('$e');
+              }
             },
             child: Text(l10n.commonCopy),
           ),
@@ -168,9 +174,15 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
   }
 
   Future<void> _configureWebDavDialog() async {
-    final existing = await ref.read(secureVaultProvider).readWebDavCredentials();
-    if (!mounted) return;
     final l10n = context.l10n;
+    (String, String, String)? existing;
+    try {
+      existing = await ref.read(secureVaultProvider).readWebDavCredentials();
+    } catch (e) {
+      _snack(l10n.setWebDavErrorSnack('$e'));
+      return;
+    }
+    if (!mounted) return;
     final result = await showDialog<({String url, String username, String password})>(
       context: context,
       builder: (_) => _WebDavConfigDialog(
@@ -182,18 +194,22 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
 
     if (result == null || !mounted) return;
     final url = result.url.trim();
-    if (!url.toLowerCase().startsWith('https://')) {
+    if (!WebDavSyncService.isValidHttpsWebDavUrl(url)) {
       _snack(l10n.setWebDavHttpsRequiredSnack);
       return;
     }
-    await ref.read(secureVaultProvider).saveWebDavCredentials(
-          url: url,
-          username: result.username.trim(),
-          password: result.password,
-        );
-    if (!mounted) return;
-    _updateUi(() => _webDavUrl = url);
-    _snack(l10n.setWebDavSavedSnack);
+    try {
+      await ref.read(secureVaultProvider).saveWebDavCredentials(
+            url: url,
+            username: result.username.trim(),
+            password: result.password,
+          );
+      if (!mounted) return;
+      _updateUi(() => _webDavUrl = url);
+      _snack(l10n.setWebDavSavedSnack);
+    } catch (e) {
+      _snack(l10n.setWebDavErrorSnack('$e'));
+    }
   }
 
 
@@ -220,9 +236,13 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
       ),
     );
     if (ok == true && mounted) {
-      await ref.read(portfolioFilesProvider).deletePortfolioFile(entry);
-      if (mounted) {
-        await _loadSnapshots();
+      try {
+        await ref.read(portfolioFilesProvider).deletePortfolioFile(entry);
+        if (mounted) {
+          await _loadSnapshots();
+        }
+      } catch (e) {
+        _snack('$e');
       }
     }
   }

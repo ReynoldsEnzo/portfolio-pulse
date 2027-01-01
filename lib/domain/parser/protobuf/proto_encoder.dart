@@ -129,7 +129,9 @@ class _ProtoEncoder {
       w.writeStringField(6, port.uuid);
       w.writeStringField(7, tx.uuid);
     } else {
-      if (tx.crossEntry?.accountUuid != null) w.writeStringField(3, tx.crossEntry!.accountUuid!);
+      if (pairedAccTx != null && tx.crossEntry?.accountUuid != null) {
+        w.writeStringField(3, tx.crossEntry!.accountUuid!);
+      }
       w.writeStringField(4, port.uuid);
       if (tx.type == PortfolioTransactionType.transferOut &&
           pairedTransferIn != null &&

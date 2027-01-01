@@ -33,10 +33,12 @@ class SecurityEvent {
     if (parts.length != 2) return null;
     final num = double.tryParse(parts[0].trim().replaceAll(',', '.'));
     final den = double.tryParse(parts[1].trim().replaceAll(',', '.'));
-    if (num != null && den != null && num > 0 && den > 0) {
-      return num / den;
+    if (num == null || den == null || !num.isFinite || !den.isFinite || num <= 0 || den <= 0) {
+      return null;
     }
-    return null;
+    final ratio = num / den;
+    if (!ratio.isFinite || ratio <= 0) return null;
+    return ratio;
   }
 }
 

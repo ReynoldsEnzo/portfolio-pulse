@@ -2222,4 +2222,14 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get alertAndroidOnlyBanner =>
       'Native Push- und Hintergrund-Benachrichtigungen werden nur unter Android unterstützt. Alarme bleiben auf dieser Plattform in der App sichtbar.';
+
+  @override
+  String get diagEmptyLogPlaceholder => 'Keine protokollierten Ereignisse.';
+
+  @override
+  String get unknownSecurity => 'Unbekanntes Wertpapier';
+
+  @override
+  String get setLocalSnapshotFailedSnack =>
+      'Lokale Sicherung konnte nicht erstellt werden.';
 }

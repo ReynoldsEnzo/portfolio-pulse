@@ -26,7 +26,9 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
   double _withdrawalTaxPct = 15.0;
   int _horizonYears = 20;
   double _targetMonthlyIncome = 2000;
-  double _estimatedMonthlySavings = 400;
+  double _initialCapMax = 100000.0;
+  double _monthlyMax = 5000.0;
+  double _targetIncomeMax = 10000.0;
 
   static double _roundUpNice(double value, double minVal) {
     final v = max(value, minVal);
@@ -60,7 +62,6 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
       final wealth = max(0.0, stmt.totalWealthBase);
       _initialCapital = wealth;
       final estMonthly = PortfolioAnalyticsEngine.estimateAverageMonthlySavings(client);
-      _estimatedMonthlySavings = estMonthly;
       _monthlySavings = estMonthly > 10 ? (estMonthly / 10).round() * 10.0 : 300.0;
       _expectedReturnPct =
           (perf != null && perf.ttwrorAnnualized > 0.01 && perf.ttwrorAnnualized < 0.18)
@@ -71,18 +72,22 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
       _targetMonthlyIncome = fourPctMonthly > 2000.0
           ? _roundUpNice(fourPctMonthly, 2000.0)
           : 2000.0;
+      // Fix slider max bounds per portfolio scope so dragging sliders cannot cause a runaway max loop.
+      _initialCapMax = _roundUpNice(wealth * 2.0, 100000.0);
+      _monthlyMax = _roundUpNice(max(_monthlySavings, estMonthly) * 3.0, 5000.0);
+      _targetIncomeMax = _roundUpNice(
+        max(max(_targetMonthlyIncome * 2.0, wealth * 0.015), 10000.0),
+        10000.0,
+      );
     }
 
     final curr = stmt.baseCurrency;
     final theme = Theme.of(context);
-    final initialCapMax = _roundUpNice(max(_initialCapital, stmt.totalWealthBase) * 2.0, 100000.0);
+    final initialCapMax = _initialCapMax;
     final initialCapStep = max(100.0, initialCapMax / 1000.0);
-    final monthlyMax = _roundUpNice(max(_monthlySavings, _estimatedMonthlySavings) * 3.0, 5000.0);
+    final monthlyMax = _monthlyMax;
     final monthlyStep = max(50.0, monthlyMax / 100.0);
-    final targetIncomeMax = _roundUpNice(
-      max(max(_targetMonthlyIncome * 2.0, stmt.totalWealthBase * 0.015), 10000.0),
-      10000.0,
-    );
+    final targetIncomeMax = _targetIncomeMax;
     final targetIncomeMin = min(500.0, targetIncomeMax / 20.0);
     final targetIncomeStep = max(100.0, (targetIncomeMax - targetIncomeMin) / 100.0);
     final report = PortfolioAnalyticsEngine.computeFireProjection(
@@ -242,7 +247,8 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   max: initialCapMax,
                   divisions: 100,
                   onChanged: (v) => setState(
-                    () => _initialCapital = (v / initialCapStep).round() * initialCapStep,
+                    () => _initialCapital =
+                        ((v / initialCapStep).round() * initialCapStep).clamp(0.0, initialCapMax),
                   ),
                 ),
                 _SliderRow(
@@ -255,7 +261,8 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   max: monthlyMax,
                   divisions: 100,
                   onChanged: (v) => setState(
-                    () => _monthlySavings = (v / monthlyStep).round() * monthlyStep,
+                    () => _monthlySavings =
+                        ((v / monthlyStep).round() * monthlyStep).clamp(0.0, monthlyMax),
                   ),
                 ),
                 _SliderRow(
@@ -304,7 +311,9 @@ class _FireSimulatorScreenState extends ConsumerState<FireSimulatorScreen> {
                   max: targetIncomeMax,
                   divisions: 100,
                   onChanged: (v) => setState(
-                    () => _targetMonthlyIncome = (v / targetIncomeStep).round() * targetIncomeStep,
+                    () => _targetMonthlyIncome =
+                        ((v / targetIncomeStep).round() * targetIncomeStep)
+                            .clamp(targetIncomeMin, targetIncomeMax),
                   ),
                 ),
               ],

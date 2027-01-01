@@ -12,6 +12,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../data/storage/portfolio_storage.dart';
 import '../../data/sync/google_drive_sync_service.dart';
+import '../../data/sync/webdav_sync_service.dart';
 import '../../data/update/github_update_service.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_crypto.dart';
@@ -54,8 +55,12 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
   }
 
   Future<void> _loadInstalledVersion() async {
-    final v = await GitHubUpdateService.getInstalledVersion();
-    if (mounted) setState(() => _installedVersion = v);
+    try {
+      final v = await GitHubUpdateService.getInstalledVersion();
+      if (mounted) setState(() => _installedVersion = v);
+    } catch (e) {
+      AppLogger.warn('Settings', 'Failed to read installed app version', e);
+    }
   }
 
   Future<void> _loadSnapshots({bool syncReset = true}) async {
@@ -73,21 +78,29 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
       }
     }
     if (targetEntryId == null) return;
-    final snaps = await ref.read(portfolioFilesProvider).listSnapshotInfosForActive();
-    if (!mounted ||
-        token != _snapshotsLoadToken ||
-        ref.read(portfolioProvider).activeEntry?.id != targetEntryId) {
-      return;
+    try {
+      final snaps = await ref.read(portfolioFilesProvider).listSnapshotInfosForActive();
+      if (!mounted ||
+          token != _snapshotsLoadToken ||
+          ref.read(portfolioProvider).activeEntry?.id != targetEntryId) {
+        return;
+      }
+      setState(() {
+        _snapshotsEntryId = targetEntryId;
+        _snapshots = snaps;
+      });
+    } catch (e) {
+      AppLogger.warn('Settings', 'Failed to load local snapshots', e);
     }
-    setState(() {
-      _snapshotsEntryId = targetEntryId;
-      _snapshots = snaps;
-    });
   }
 
   Future<void> _loadWebDavStatus() async {
-    final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
-    if (mounted) setState(() => _webDavUrl = creds?.$1);
+    try {
+      final creds = await ref.read(secureVaultProvider).readWebDavCredentials();
+      if (mounted) setState(() => _webDavUrl = creds?.$1);
+    } catch (e) {
+      AppLogger.warn('Settings', 'Failed to read WebDAV status', e);
+    }
   }
 
   @override
@@ -452,8 +465,12 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                       ),
                       TextButton(
                         onPressed: () async {
-                          await drive.signOut();
-                          if (mounted) setState(() => _driveUserEmail = null);
+                          try {
+                            await drive.signOut();
+                            if (mounted) setState(() => _driveUserEmail = null);
+                          } catch (e) {
+                            _snack(l10n.setDriveErrorSnack('$e'));
+                          }
                         },
                         child: Text(l10n.setSignOutButton),
                       ),
@@ -629,7 +646,14 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
             const SizedBox(height: 6),
           ],
           TextButton.icon(
-            onPressed: () => ref.read(portfolioFilesProvider).loadNewDemoPortfolio(),
+            onPressed: () async {
+              try {
+                await ref.read(portfolioFilesProvider).loadNewDemoPortfolio();
+                if (mounted) await _loadSnapshots();
+              } catch (e) {
+                _snack('$e');
+              }
+            },
             icon: const Icon(Icons.auto_awesome_rounded, size: 18),
             label: Text(l10n.setGenerateDemoPortfolio),
           ),
@@ -643,10 +667,20 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
               Text(l10n.setLocalSnapshotsSection(visibleSnapshots.length), style: theme.textTheme.titleLarge),
               TextButton.icon(
                 onPressed: () async {
-                  await ref.read(portfolioFilesProvider).createManualSnapshot();
-                  if (!mounted) return;
-                  await _loadSnapshots();
-                  _snack(l10n.setLocalSnapshotCreatedSnack);
+                  try {
+                    final created =
+                        await ref.read(portfolioFilesProvider).createManualSnapshot();
+                    if (!mounted) return;
+                    await _loadSnapshots();
+                    if (!mounted) return;
+                    _snack(
+                      created != null
+                          ? l10n.setLocalSnapshotCreatedSnack
+                          : l10n.setLocalSnapshotFailedSnack,
+                    );
+                  } catch (e) {
+                    _snack('$e');
+                  }
                 },
                 icon: const Icon(Icons.save_alt_rounded, size: 18),
                 label: Text(l10n.setBackupSnapshotButton),
@@ -765,11 +799,19 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   subtitle: Text(l10n.setDiscreetModeSubtitle),
                   value: settings.discreetMode,
                   onChanged: (_) async {
-                    await ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
-                    if (!mounted) return;
-                    final c = ref.read(portfolioProvider).client;
-                    if (c != null) {
-                      await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+                    try {
+                      await ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
+                      if (!mounted) return;
+                      final live = ref.read(portfolioProvider);
+                      final c = live.client;
+                      if (c != null) {
+                        await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(
+                              c,
+                              portfolioEntryId: live.activeEntry?.id,
+                            );
+                      }
+                    } catch (e) {
+                      _snack('$e');
                     }
                   },
                 ),
@@ -779,11 +821,19 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   subtitle: Text(l10n.setDiscreetOnLaunchSubtitle),
                   value: settings.discreetOnLaunch,
                   onChanged: (v) async {
-                    await ref.read(appSettingsProvider.notifier).setDiscreetOnLaunch(v);
-                    if (!mounted) return;
-                    final c = ref.read(portfolioProvider).client;
-                    if (c != null) {
-                      await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+                    try {
+                      await ref.read(appSettingsProvider.notifier).setDiscreetOnLaunch(v);
+                      if (!mounted) return;
+                      final live = ref.read(portfolioProvider);
+                      final c = live.client;
+                      if (c != null) {
+                        await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(
+                              c,
+                              portfolioEntryId: live.activeEntry?.id,
+                            );
+                      }
+                    } catch (e) {
+                      _snack('$e');
                     }
                   },
                 ),
@@ -812,11 +862,15 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   value: platform.supportsHomeWidget && settings.widgetDiscreetMode,
                   onChanged: platform.supportsHomeWidget
                       ? (v) async {
-                          await ref.read(appSettingsProvider.notifier).setWidgetDiscreetMode(v);
-                          if (!mounted) return;
-                          await ref.read(portfolioProvider.notifier).refreshHomeWidgetNow(
-                                overrideDiscreet: v,
-                              );
+                          try {
+                            await ref.read(appSettingsProvider.notifier).setWidgetDiscreetMode(v);
+                            if (!mounted) return;
+                            await ref.read(portfolioProvider.notifier).refreshHomeWidgetNow(
+                                  overrideDiscreet: v,
+                                );
+                          } catch (e) {
+                            _snack('$e');
+                          }
                         }
                       : null,
                 ),
@@ -865,14 +919,22 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                   ],
                   selected: {settings.locale?.languageCode ?? 'sys'},
                   onSelectionChanged: (v) async {
-                    final code = v.first;
-                    await ref
-                        .read(appSettingsProvider.notifier)
-                        .setLocale(code == 'sys' ? null : Locale(code));
-                    if (!mounted) return;
-                    final c = ref.read(portfolioProvider).client;
-                    if (c != null) {
-                      await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+                    try {
+                      final code = v.first;
+                      await ref
+                          .read(appSettingsProvider.notifier)
+                          .setLocale(code == 'sys' ? null : Locale(code));
+                      if (!mounted) return;
+                      final live = ref.read(portfolioProvider);
+                      final c = live.client;
+                      if (c != null) {
+                        await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(
+                              c,
+                              portfolioEntryId: live.activeEntry?.id,
+                            );
+                      }
+                    } catch (e) {
+                      _snack('$e');
                     }
                   },
                 ),

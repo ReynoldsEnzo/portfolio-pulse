@@ -76,7 +76,7 @@ class QuoteRefreshService {
             } else {
               ctx.updateState((s) => s.copyWith(revision: s.revision + 1));
               if (ctx.activeEntry != null) {
-                unawaited(_controller.refreshHomeWidgetNow());
+                unawaited(_controller.refreshHomeWidgetNow(forceImmediate: false));
               }
             }
           }

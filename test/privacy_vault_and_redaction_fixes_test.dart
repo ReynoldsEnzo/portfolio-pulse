@@ -393,7 +393,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('43.2150 shares'), findsOneWidget);
+      expect(find.textContaining('43.215 shares'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Global Search'));
       await tester.pumpAndSettle();

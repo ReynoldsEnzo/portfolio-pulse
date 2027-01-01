@@ -1,4 +1,5 @@
 import 'dart:math';
+import '../../core/l10n/l10n_ext.dart';
 import '../models/portfolio_models.dart';
 
 part 'analytics/analytics_models.dart';

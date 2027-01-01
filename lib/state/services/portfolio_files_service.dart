@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/logging/app_logger.dart';
+import '../../core/security/background_alerts_scheduler.dart';
 import '../../core/security/biometric_lock_service.dart';
 import '../../core/security/secure_vault_service.dart';
 import '../../data/storage/portfolio_storage.dart';
@@ -183,6 +184,15 @@ class PortfolioFilesService {
     } catch (e) {
       AppLogger.error('SecureVault', 'Failed to delete password for removed portfolio', e);
     }
+    try {
+      await BackgroundAlertsScheduler.removeRulesForPortfolio(
+        entry.id,
+        vault: vault,
+        preferences: _controller.preferences,
+      );
+    } catch (e) {
+      AppLogger.warn('BackgroundAlerts', 'Failed to prune price alerts for removed portfolio', e);
+    }
     final remaining = await storage.listEntries();
     if (remaining.isEmpty) {
       await loadNewDemoPortfolio();
@@ -195,6 +205,15 @@ class PortfolioFilesService {
       await _controller.switchPortfolio(remaining.first);
     } else {
       _controller.updateState((s) => s.copyWith(entries: remaining));
+      final activeClient = _controller.currentState.client;
+      if (activeClient != null) {
+        unawaited(
+          _controller.homeWidget.syncBackgroundAlerts(
+            activeClient,
+            portfolioEntryId: _controller.currentState.activeEntry?.id,
+          ),
+        );
+      }
     }
   }
 
@@ -419,10 +438,10 @@ class PortfolioFilesService {
     return resolved.whereType<SnapshotFileInfo>().toList();
   }
 
-  Future<void> createManualSnapshot() async {
+  Future<File?> createManualSnapshot() async {
     final entry = _controller.currentState.activeEntry;
-    if (entry == null) return;
-    await storage.createManualBackup(entry);
+    if (entry == null) return null;
+    return storage.createManualBackup(entry);
   }
 
   Future<void> restoreSnapshot(File backupFile, {String? password}) async {
