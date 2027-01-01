@@ -15,6 +15,19 @@ class DrivePreconditionFailedException implements Exception {
   String toString() => message;
 }
 
+class DriveFileNotFoundException implements Exception {
+  final String fileId;
+  final String message;
+
+  const DriveFileNotFoundException(
+    this.fileId, [
+    this.message = 'Google Drive file was deleted or moved to trash.',
+  ]);
+
+  @override
+  String toString() => message;
+}
+
 class DriveAccount {
   final String email;
   final String? displayName;
@@ -112,10 +125,34 @@ class GoogleDriveTransport {
 
   Future<DriveApiSession?> openSession() async => null;
 
+  static bool isAllowedGoogleApisHost(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https') return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    if (uri.port != 443) return false;
+    final host = uri.host.toLowerCase();
+    return host == 'googleapis.com' ||
+        (host.endsWith('.googleapis.com') &&
+            host.length > '.googleapis.com'.length &&
+            !host.startsWith('.'));
+  }
+
+  static GoogleDriveTransport createForTesting({
+    required Future<DriveAccount?> Function() signInHandler,
+    required Future<DriveAccount?> Function() signInSilentlyHandler,
+    required Future<void> Function() signOutHandler,
+    required Future<Map<String, String>> Function() authHeadersHandler,
+    required Future<void> Function() clearAuthCacheHandler,
+    Object? httpClientFactory,
+  }) {
+    throw UnsupportedError('Google Drive transport is disabled in FOSS builds.');
+  }
+
   /// Stub matching the standard package's test hook so FOSS builds compile cleanly
   /// with zero external HTTP or Google dependencies.
   static DriveApiSession createSessionForClient(
     Object client, {
+    Map<String, String> initialAuthHeaders = const {},
+    Future<Map<String, String>?> Function()? onRefreshAuthHeaders,
     Duration requestTimeout = defaultRequestTimeout,
     Duration streamChunkTimeout = defaultStreamChunkTimeout,
     Duration totalTransferTimeout = defaultTotalTransferTimeout,

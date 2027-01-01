@@ -3,12 +3,14 @@ import 'dart:typed_data';
 import 'package:portfolio_pulse_drive_sync/portfolio_pulse_drive_sync.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/security/native_bridge.dart';
+import '../../domain/models/portfolio_models.dart';
 import '../storage/portfolio_storage.dart';
 
 export 'package:portfolio_pulse_drive_sync/portfolio_pulse_drive_sync.dart'
     show
         DriveAccount,
         DriveApiSession,
+        DriveFileNotFoundException,
         DriveFileSummary,
         DrivePreconditionFailedException,
         GoogleDriveTransport,
@@ -128,12 +130,33 @@ class GoogleDriveSyncService {
     try {
       final bytesToSync = localBytes ?? await File(entry.localPath).readAsBytes();
 
-      // Case 1: New file never uploaded to Drive -> upload & link (avoid double .portfolio.portfolio)
+      // Case 1: New file never uploaded to Drive -> upload & link (preserve .xml for XML portfolios)
       if (entry.driveFileId == null) {
-        final targetName = entry.name.toLowerCase().endsWith('.portfolio') ||
-                entry.name.toLowerCase().endsWith('.xml')
-            ? entry.name
-            : '${entry.name}.portfolio';
+        final trimmedName = entry.name.trim();
+        final lowerName = trimmedName.toLowerCase();
+        final isXml = entry.format == PortfolioFileFormat.xml;
+        final String targetName;
+        if (isXml) {
+          if (lowerName.endsWith('.xml')) {
+            targetName = trimmedName;
+          } else {
+            final stem = trimmedName.replaceAll(
+              RegExp(r'\.portfolio$', caseSensitive: false),
+              '',
+            );
+            targetName = '${stem.isEmpty ? 'portfolio' : stem}.xml';
+          }
+        } else {
+          if (lowerName.endsWith('.portfolio')) {
+            targetName = trimmedName;
+          } else {
+            final stem = trimmedName.replaceAll(
+              RegExp(r'\.xml$', caseSensitive: false),
+              '',
+            );
+            targetName = '${stem.isEmpty ? 'portfolio' : stem}.portfolio';
+          }
+        }
         final created = await session.uploadNewFile(targetName, bytesToSync);
         return SyncResult(
           status: SyncStatus.uploaded,

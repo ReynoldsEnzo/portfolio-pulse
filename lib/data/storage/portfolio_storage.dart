@@ -298,6 +298,10 @@ class PortfolioStorageRepository {
   /// writes can never resurrect a deleted portfolio on disk or in the registry.
   final Set<String> _deletedEntryIds = {};
 
+  /// Monotonic microsecond floor for UTC backup timestamps so rapid consecutive
+  /// backups never collide or invert sort order.
+  int _lastBackupEpochMicros = 0;
+
   Future<T> _enqueueWrite<T>(String entryId, Future<T> Function() action) {
     final prev = _writeQueues[entryId] ?? Future<void>.value();
     final next = prev.catchError((_) {}).then((_) => action());
@@ -840,14 +844,47 @@ class PortfolioStorageRepository {
     }
   }
 
+  Future<void> _quarantineCorruptFile(File file) async {
+    if (!await file.exists()) return;
+    final ts = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
+    final quarantinePath = '${file.path}.corrupt.$ts.${_uuid.v4().substring(0, 8)}';
+    try {
+      await file.rename(quarantinePath);
+      await _excludeFromBackup(quarantinePath);
+    } catch (e) {
+      AppLogger.warn('Storage', 'Failed to rename corrupt cache file; deleting instead', e);
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+  }
+
+  Future<({Map<String, dynamic>? data, bool wasCorrupt})> _readJsonMapOrQuarantine(
+    File file,
+    String label,
+  ) async {
+    if (!await file.exists()) return (data: null, wasCorrupt: false);
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        return (data: decoded, wasCorrupt: false);
+      }
+      AppLogger.warn('Storage', '$label contained non-map JSON root; quarantining file');
+    } catch (e) {
+      AppLogger.warn('Storage', '$label is corrupt; quarantining file', e);
+    }
+    await _quarantineCorruptFile(file);
+    return (data: null, wasCorrupt: true);
+  }
+
   Future<void> _pruneQuotesCacheUuids(Set<String> uuidsToRemove) async {
     if (uuidsToRemove.isEmpty) return;
     await _enqueueRegistry(() async {
       try {
         final f = await _quotesCacheFile();
-        if (!await f.exists()) return;
-        final existing = jsonDecode(await f.readAsString());
-        if (existing is! Map<String, dynamic>) return;
+        final read = await _readJsonMapOrQuarantine(f, 'quotes_cache.json');
+        final existing = read.data;
+        if (existing == null) return;
         final next = Map<String, dynamic>.from(existing);
         bool removedAny = false;
         for (final uuid in uuidsToRemove) {
@@ -858,6 +895,7 @@ class PortfolioStorageRepository {
         try {
           await tmp.writeAsString(jsonEncode(next), flush: true);
           await tmp.rename(f.path);
+          await _excludeFromBackup(f.path);
         } catch (e) {
           AppLogger.warn('Storage', 'Failed to prune stale quotes cache entries', e);
           if (await tmp.exists()) await tmp.delete();
@@ -890,15 +928,14 @@ class PortfolioStorageRepository {
         final f = await _quotesCacheFile();
         final fileExists = await f.exists();
         final merged = <String, Map<String, dynamic>>{};
-        if (fileExists) {
-          final existing = jsonDecode(await f.readAsString());
-          if (existing is Map<String, dynamic>) {
-            existing.forEach((uuid, val) {
-              if (val is Map<String, dynamic>) {
-                merged[uuid] = Map<String, dynamic>.from(val);
-              }
-            });
-          }
+        final read = await _readJsonMapOrQuarantine(f, 'quotes_cache.json');
+        final existing = read.data;
+        if (existing != null) {
+          existing.forEach((uuid, val) {
+            if (val is Map<String, dynamic>) {
+              merged[uuid] = Map<String, dynamic>.from(val);
+            }
+          });
         }
 
         bool changed = false;
@@ -912,13 +949,14 @@ class PortfolioStorageRepository {
             changed = true;
           }
         });
-        if (!changed && fileExists) return;
-        if (!fileExists && merged.isEmpty) return;
+        if (!changed && fileExists && !read.wasCorrupt) return;
+        if ((!fileExists || read.wasCorrupt) && merged.isEmpty) return;
 
         final tmp = File('${f.path}.${_uuid.v4()}.tmp');
         try {
           await tmp.writeAsString(jsonEncode(merged), flush: true);
           await tmp.rename(f.path);
+          await _excludeFromBackup(f.path);
         } catch (e) {
           AppLogger.warn('Storage', 'Failed to write quotes cache temp file', e);
           if (await tmp.exists()) await tmp.delete();
@@ -963,24 +1001,23 @@ class PortfolioStorageRepository {
       try {
         final f = await _fxCacheFile();
         final merged = <String, Map<String, double>>{};
-        if (await f.exists()) {
-          final existing = jsonDecode(await f.readAsString());
-          if (existing is Map<String, dynamic>) {
-            existing.forEach((pair, val) {
-              if (val is Map<String, dynamic>) {
-                final normPair = PortfolioClient.normalizeFxPairKey(pair);
-                final target = merged.putIfAbsent(normPair, () => {});
-                for (final e in val.entries) {
-                  if (e.value is num) {
-                    final d = (e.value as num).toDouble();
-                    if (d.isFinite && d > 0) {
-                      target[e.key] = d;
-                    }
+        final read = await _readJsonMapOrQuarantine(f, 'fx_rates_cache.json');
+        final existing = read.data;
+        if (existing != null) {
+          existing.forEach((pair, val) {
+            if (val is Map<String, dynamic>) {
+              final normPair = PortfolioClient.normalizeFxPairKey(pair);
+              final target = merged.putIfAbsent(normPair, () => {});
+              for (final e in val.entries) {
+                if (e.value is num) {
+                  final d = (e.value as num).toDouble();
+                  if (d.isFinite && d > 0) {
+                    target[e.key] = d;
                   }
                 }
               }
-            });
-          }
+            }
+          });
         }
         final clientRates = client.exchangeRates;
         clientRates.forEach((pair, map) {
@@ -1067,7 +1104,13 @@ class PortfolioStorageRepository {
   Future<bool> _hasExternalSafConflict(PortfolioFileEntry current) async {
     if (current.safUri == null || current.lastKnownSafSha256 == null) return false;
     final currentExternal = await _readSafUri(current.safUri!);
-    if (currentExternal == null || currentExternal.isEmpty) return false;
+    if (currentExternal == null || currentExternal.isEmpty) {
+      AppLogger.warn(
+        'Storage',
+        'SAF preflight read returned null/empty for ${current.id}; failing closed as conflict',
+      );
+      return true;
+    }
     final currentHash = sha256.convert(currentExternal).toString();
     return currentHash != current.lastKnownSafSha256;
   }
@@ -1201,7 +1244,15 @@ class PortfolioStorageRepository {
         final newRelativePath = _computeRelativePath(newLocalPath, appRoot);
         final oldFile = File(current.localPath);
 
-        bool localCacheRefreshed = identicalUnderLock && newLocalPath == current.localPath;
+        bool diskMatchesSaf = identicalUnderLock;
+        if (!diskMatchesSaf &&
+            newLocalPath == current.localPath &&
+            await oldFile.exists()) {
+          final localBytes = await oldFile.readAsBytes();
+          diskMatchesSaf = sha256.convert(localBytes).toString() == updatedSafHash;
+        }
+
+        bool localCacheRefreshed = diskMatchesSaf && newLocalPath == current.localPath;
         if (!localCacheRefreshed) {
           if ((createBackupBeforeSafOverwrite || updatedSafHash != current.lastKnownSafSha256) &&
               await oldFile.exists()) {
@@ -1759,7 +1810,12 @@ class PortfolioStorageRepository {
     final bDir = await _backupsDir();
     final files = await bDir
         .list()
-        .where((e) => e is File && p.basename(e.path).startsWith('${entryId}_'))
+        .where(
+          (e) =>
+              e is File &&
+              p.basename(e.path).startsWith('${entryId}_') &&
+              p.basename(e.path).endsWith('.bak'),
+        )
         .cast<File>()
         .toList();
     files.sort((a, b) => b.path.compareTo(a.path));
@@ -1883,10 +1939,36 @@ class PortfolioStorageRepository {
 
   Future<File> _createBackup(String entryId, File source) async {
     final bDir = await _backupsDir();
-    final ts = DateTime.now().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
+    final nowMicros = DateTime.now().toUtc().microsecondsSinceEpoch;
+    final effectiveMicros =
+        nowMicros > _lastBackupEpochMicros ? nowMicros : _lastBackupEpochMicros + 1;
+    _lastBackupEpochMicros = effectiveMicros;
+    final utc = DateTime.fromMicrosecondsSinceEpoch(effectiveMicros, isUtc: true);
+    final fractionalMicros =
+        (utc.millisecond * 1000 + utc.microsecond).toString().padLeft(6, '0');
+    final ts = '${utc.year.toString().padLeft(4, '0')}-'
+        '${utc.month.toString().padLeft(2, '0')}-'
+        '${utc.day.toString().padLeft(2, '0')}T'
+        '${utc.hour.toString().padLeft(2, '0')}-'
+        '${utc.minute.toString().padLeft(2, '0')}-'
+        '${utc.second.toString().padLeft(2, '0')}-'
+        '${fractionalMicros}Z';
     final backupPath = p.join(bDir.path, '${entryId}_$ts.bak');
-    final copied = await source.copy(backupPath);
-    await _excludeFromBackup(copied.path);
+    final tmpFile = File(p.join(bDir.path, '.${_uuid.v4()}.bak.tmp'));
+    final File created;
+    try {
+      final bytes = await source.readAsBytes();
+      await tmpFile.writeAsBytes(bytes, flush: true);
+      created = await tmpFile.rename(backupPath);
+      await _excludeFromBackup(created.path);
+    } catch (_) {
+      if (await tmpFile.exists()) {
+        try {
+          await tmpFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
 
     // Rotate old backups
     final existing = await listBackupsFor(entryId);
@@ -1895,6 +1977,6 @@ class PortfolioStorageRepository {
         if (await old.exists()) await old.delete();
       }
     }
-    return copied;
+    return created;
   }
 }

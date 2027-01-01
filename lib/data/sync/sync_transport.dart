@@ -275,6 +275,7 @@ class WebDavSyncTransport implements SyncTransport {
       final isLinked = effectiveEntry.webdavHref != null;
       final baselineMd5 = effectiveEntry.webdavLastSyncedMd5;
       final localChanged = baselineMd5 == null || computedMd5 != baselineMd5;
+      String? uploadExpectedEtag = forceOverwriteRemote ? null : effectiveEntry.webdavEtag;
 
       if (isLinked && !forceOverwriteRemote) {
         final baselineEtag = effectiveEntry.webdavEtag?.trim();
@@ -334,8 +335,8 @@ class WebDavSyncTransport implements SyncTransport {
                 remoteId: targetHref,
               );
             }
-            // Linked without baseline ETag (e.g., Synology/Nginx/Apache omitted ETag):
-            // inspect remote via GET and compare content MD5 rather than blindly PUTting.
+            // Linked without baseline ETag (e.g., Synology/Nginx/Apache omitted ETag or
+            // transient post-PUT HEAD failure): inspect remote via GET and compare content MD5.
             final (remoteBytes, dlEtag) = await webDav.downloadFile(
               baseUrl: creds.$1,
               fileHrefOrName: targetHref,
@@ -371,8 +372,10 @@ class WebDavSyncTransport implements SyncTransport {
             );
           }
           // HEAD returned 404/410: fall through to conditional PUT ONLY for strong ETag
-          // (If-Match) or unlinked creation (If-None-Match: *); weak ETag fails closed.
-          if (hasBaselineEtag && !WebDavSyncService.isStrongEtag(baselineEtag)) {
+          // (If-Match, which RFC 9110 rejects with 412 if absent); because `!localChanged`
+          // guarantees `baselineMd5 != null`, both weak ETag and missing-ETag MUST fail
+          // closed so a remotely deleted file is never resurrected via If-None-Match: *.
+          if (!hasBaselineEtag || !WebDavSyncService.isStrongEtag(baselineEtag)) {
             return SyncTransportResult(
               kind: SyncTransportKind.webDav,
               status: SyncStatus.conflict,
@@ -383,14 +386,24 @@ class WebDavSyncTransport implements SyncTransport {
           }
         } else if (!hasBaselineEtag) {
           // Local has unsynced edits on a linked WebDAV file with NO baseline ETag:
-          // NEVER force an unconditional PUT overwrite — check remote existence and fail closed!
+          // probe remote first so we never resurrect a deleted file or blindly overwrite.
           final probe = await webDav.probeRemoteFile(
             baseUrl: creds.$1,
             fileHrefOrName: targetHref,
             username: creds.$2,
             password: creds.$3,
           );
-          if (probe.exists) {
+          if (!probe.exists) {
+            if (baselineMd5 != null) {
+              return SyncTransportResult(
+                kind: SyncTransportKind.webDav,
+                status: SyncStatus.conflict,
+                message:
+                    '${currentAppL10n.setWebDavConflictTitle}: remote file was deleted or moved by another device.',
+                remoteId: targetHref,
+              );
+            }
+          } else if (baselineMd5 == null) {
             return SyncTransportResult(
               kind: SyncTransportKind.webDav,
               status: SyncStatus.conflict,
@@ -398,6 +411,43 @@ class WebDavSyncTransport implements SyncTransport {
                   '${currentAppL10n.setWebDavConflictTitle}: server provided no baseline ETag; confirm overwrite or reload the remote version.',
               remoteId: targetHref,
             );
+          } else {
+            // Reconcile missing baseline ETag (e.g. after a transient post-PUT HEAD failure):
+            // verify the remote content still matches `baselineMd5` and recover a live ETag
+            // so the conditional PUT succeeds cleanly without a permanent conflict loop.
+            final (remoteBytes, dlEtag) = await webDav.downloadFile(
+              baseUrl: creds.$1,
+              fileHrefOrName: targetHref,
+              username: creds.$2,
+              password: creds.$3,
+            );
+            final effectiveEtag = (dlEtag ?? probe.etag)?.trim();
+            final remoteMd5 = md5.convert(remoteBytes).toString();
+            if (remoteMd5 == computedMd5) {
+              return SyncTransportResult(
+                kind: SyncTransportKind.webDav,
+                status: SyncStatus.upToDate,
+                message: currentAppL10n.dataDriveUpToDate,
+                remoteId: targetHref,
+                versionTag: (effectiveEtag != null && effectiveEtag.isNotEmpty)
+                    ? effectiveEtag
+                    : null,
+              );
+            }
+            if (remoteMd5 == baselineMd5 &&
+                effectiveEtag != null &&
+                effectiveEtag.isNotEmpty) {
+              uploadExpectedEtag = effectiveEtag;
+            } else {
+              return SyncTransportResult(
+                kind: SyncTransportKind.webDav,
+                status: SyncStatus.conflict,
+                message: remoteMd5 != baselineMd5
+                    ? '${currentAppL10n.setWebDavConflictTitle}: remote file was modified by another device.'
+                    : '${currentAppL10n.setWebDavConflictTitle}: server provided no baseline ETag; confirm overwrite or reload the remote version.',
+                remoteId: targetHref,
+              );
+            }
           }
         }
       }
@@ -408,7 +458,7 @@ class WebDavSyncTransport implements SyncTransport {
         bytes: bytes,
         username: creds.$2,
         password: creds.$3,
-        expectedEtag: forceOverwriteRemote ? null : effectiveEntry.webdavEtag,
+        expectedEtag: uploadExpectedEtag,
         forceOverwrite: forceOverwriteRemote,
       );
       return SyncTransportResult(

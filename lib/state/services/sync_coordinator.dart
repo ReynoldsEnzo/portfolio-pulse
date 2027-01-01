@@ -308,6 +308,18 @@ class SyncCoordinator {
             clearScopeFilter: false,
             bumpEpoch: true,
           );
+        } on SafConflictException catch (e) {
+          AppLogger.warn('SAF', 'External SAF conflict during in-place portfolio replace', e);
+          if (ctx.isSameSession(startEpoch, entryId)) {
+            ctx.updateState(
+              (s) => s.copyWith(
+                isSyncing: false,
+                pendingSafConflict: e.message,
+                revision: s.revision + 1,
+              ),
+            );
+          }
+          rethrow;
         } catch (e) {
           AppLogger.error('Storage', 'In-place portfolio replace failed', e);
           if (ctx.isSameSession(startEpoch, entryId)) {
@@ -512,7 +524,7 @@ class SyncCoordinator {
               );
             } else if (res.status == SyncStatus.upToDate &&
                 res.remoteId != null &&
-                (res.versionTag != diskEntry.webdavEtag ||
+                ((res.versionTag != null && res.versionTag != diskEntry.webdavEtag) ||
                     diskEntry.webdavLastSyncedMd5 != localMd5 ||
                     diskEntry.webdavHref != res.remoteId)) {
               await _applyPostUploadMetadataDirect(
@@ -523,8 +535,7 @@ class SyncCoordinator {
                 checkInFlight: true,
                 transform: (curr, _) => curr.copyWith(
                   webdavHref: res.remoteId!,
-                  webdavEtag: res.versionTag,
-                  clearWebdavEtag: res.versionTag == null,
+                  webdavEtag: res.versionTag ?? curr.webdavEtag,
                   webdavLastSyncedMd5: localMd5,
                 ),
               );
@@ -663,7 +674,7 @@ class SyncCoordinator {
                 );
               } else if (res.status == SyncStatus.upToDate &&
                   res.remoteId != null &&
-                  (res.versionTag != diskEntry.webdavEtag ||
+                  ((res.versionTag != null && res.versionTag != diskEntry.webdavEtag) ||
                       diskEntry.webdavLastSyncedMd5 != localMd5 ||
                       diskEntry.webdavHref != res.remoteId)) {
                 await _applyPostUploadMetadataUnlocked(
@@ -675,8 +686,7 @@ class SyncCoordinator {
                   checkInFlight: true,
                   transform: (curr, _) => curr.copyWith(
                     webdavHref: res.remoteId!,
-                    webdavEtag: res.versionTag,
-                    clearWebdavEtag: res.versionTag == null,
+                    webdavEtag: res.versionTag ?? curr.webdavEtag,
                     webdavLastSyncedMd5: localMd5,
                   ),
                 );
@@ -1034,8 +1044,15 @@ class SyncCoordinator {
       expectedEntryId: entryId,
     );
     if (snapshot == null || !_controller.isSameSession(epoch, entryId)) return null;
-    final ts = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
-    return driveTransport.saveBackupCopy('${snapshot.entry.name}_mobile_$ts.portfolio', snapshot.bytes);
+    final ts = DateTime.now().toUtc().toIso8601String().substring(0, 16).replaceAll(':', '-');
+    final ext = snapshot.entry.format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+    final baseName = snapshot.entry.name
+        .trim()
+        .replaceAll(RegExp(r'\.(portfolio|xml)$', caseSensitive: false), '');
+    return driveTransport.saveBackupCopy(
+      '${baseName.isEmpty ? 'portfolio' : baseName}_mobile_$ts$ext',
+      snapshot.bytes,
+    );
   }
 
   Future<SyncTransportResult> _resolveRemoteConflict({
@@ -1102,6 +1119,22 @@ class SyncCoordinator {
             _controller.updateState((s) => s.copyWith(isSyncing: false));
           }
           rethrow;
+        } on SafConflictException catch (e) {
+          if (_controller.isSameSession(epoch, entryId)) {
+            _controller.updateState(
+              (s) => s.copyWith(
+                isSyncing: false,
+                pendingSafConflict: e.message,
+                revision: s.revision + 1,
+              ),
+            );
+          }
+          return SyncTransportResult(
+            kind: kind,
+            status: SyncStatus.conflict,
+            message: e.message,
+            remoteId: remoteId,
+          );
         } catch (e) {
           AppLogger.error(kind.name, 'resolveRemoteConflict failed', e);
           if (_controller.isSameSession(epoch, entryId)) {

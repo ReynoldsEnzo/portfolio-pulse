@@ -1,6 +1,31 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../../domain/models/portfolio_models.dart';
+
+class _YahooRateLimitException implements Exception {
+  const _YahooRateLimitException();
+  @override
+  String toString() => 'HTTP 429';
+}
+
+class _FxRefreshCycleState {
+  bool rateLimited = false;
+  final Map<String, ({int rangeRank, Future<({bool ok, Object? error, bool rateLimited})> future})>
+      directResults = {};
+  final Set<String> failedPairs = {};
+  final Map<String, int> succeededRangeRank = {};
+
+  static int rangeRank(String range) => switch (range) {
+        '1mo' => 1,
+        '3mo' => 2,
+        '1y' => 3,
+        '5y' => 4,
+        'max' => 5,
+        _ => 1,
+      };
+}
 
 enum _DstRule {
   none,
@@ -30,17 +55,72 @@ class QuoteUpdateSummary {
 /// plus live FX rates for multi-currency portfolios.
 class LiveQuoteService {
   static const int _maxConcurrency = 6;
+  static const int defaultMaxResponseBytes = 10 * 1024 * 1024; // 10 MB safety cap
+  static const Duration defaultRequestTimeout = Duration(seconds: 12);
   static const String _userAgent = 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.11.1';
   final http.Client _http;
   final DateTime Function() _now;
+  final int _maxResponseBytes;
+  final Duration _requestTimeout;
 
   LiveQuoteService({
     http.Client? httpClient,
     DateTime Function()? nowProvider,
+    int? maxResponseBytes,
+    Duration? requestTimeout,
   })  : _http = httpClient ?? http.Client(),
-        _now = nowProvider ?? DateTime.now;
+        _now = nowProvider ?? DateTime.now,
+        _maxResponseBytes = maxResponseBytes ?? defaultMaxResponseBytes,
+        _requestTimeout = requestTimeout ?? defaultRequestTimeout;
 
   void close() => _http.close();
+
+  Future<({int statusCode, String body})> _getBoundedBody(Uri uri) async {
+    final req = http.Request('GET', uri)
+      ..followRedirects = true
+      ..headers['User-Agent'] = _userAgent;
+    final streamed = await _http.send(req).timeout(_requestTimeout);
+    final declaredLength = streamed.contentLength;
+    if (declaredLength != null && declaredLength > _maxResponseBytes) {
+      try {
+        await streamed.stream.drain<void>().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+      throw FormatException(
+        'Quote response too large ($declaredLength bytes > $_maxResponseBytes byte limit).',
+      );
+    }
+    final builder = BytesBuilder(copy: false);
+    final deadline = DateTime.now().add(_requestTimeout);
+    int total = 0;
+    await for (final chunk in streamed.stream.timeout(_requestTimeout)) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException('Quote response timed out.', _requestTimeout);
+      }
+      total += chunk.length;
+      if (total > _maxResponseBytes) {
+        throw FormatException(
+          'Quote response too large (> $_maxResponseBytes byte limit).',
+        );
+      }
+      builder.add(chunk);
+    }
+    return (
+      statusCode: streamed.statusCode,
+      body: utf8.decode(builder.toBytes(), allowMalformed: true),
+    );
+  }
+
+  static double? _parseFiniteNum(Object? raw) {
+    if (raw is num) {
+      final d = raw.toDouble();
+      return d.isFinite ? d : null;
+    }
+    if (raw is String) {
+      final parsed = double.tryParse(raw.trim());
+      return (parsed != null && parsed.isFinite) ? parsed : null;
+    }
+    return null;
+  }
 
   /// Returns `true` only for securities configured with a Yahoo Finance feed
   /// (`YAHOO`, `YAHOO-ADJUSTEDCLOSE`) or an unset (`null`/empty) feed.
@@ -338,16 +418,20 @@ class LiveQuoteService {
     }
 
     // 1b. Update Yahoo Finance securities in parallel batches (O(P log P) batch upsert)
+    final yahooCycle = _FxRefreshCycleState();
     for (int i = 0; i < yahooSecs.length; i += _maxConcurrency) {
+      if (yahooCycle.rateLimited) break;
       final batch = yahooSecs.sublist(
         i,
         (i + _maxConcurrency < yahooSecs.length) ? i + _maxConcurrency : yahooSecs.length,
       );
       await Future.wait(
         batch.map((sec) async {
+          if (yahooCycle.rateLimited) return;
           try {
             final ok = await _updateFromYahoo(
               sec,
+              yahooCycle: yahooCycle,
               earliestNeededDate: earliestTxBySec[sec.uuid],
             );
             if (ok) {
@@ -383,17 +467,20 @@ class LiveQuoteService {
 
     final fxList = foreignCurrencies.toList();
     for (int i = 0; i < fxList.length; i += _maxConcurrency) {
+      if (yahooCycle.rateLimited) break;
       final batch = fxList.sublist(
         i,
         (i + _maxConcurrency < fxList.length) ? i + _maxConcurrency : fxList.length,
       );
       await Future.wait(
         batch.map((curr) async {
+          if (yahooCycle.rateLimited) return;
           try {
             final ok = await _updateYahooFxPair(
               client,
               curr,
               baseMajor,
+              fxCycle: yahooCycle,
               earliestNeededDate: earliestTxByCurr[curr],
             );
             if (ok) updatedFx++;
@@ -478,17 +565,21 @@ class LiveQuoteService {
     String symbol,
     String range,
     DateTime now, {
+    required _FxRefreshCycleState yahooCycle,
     bool? useAdjustedCloseOverride,
   }) async {
+    if (yahooCycle.rateLimited) throw const _YahooRateLimitException();
     final useAdjClose = useAdjustedCloseOverride ?? isYahooAdjustedCloseFeed(sec.feed);
     final eventsParam = useAdjClose ? 'splits,div' : 'splits';
     final uri = Uri.parse(
       'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d&events=$eventsParam',
     );
-    final res = await _http.get(uri, headers: {
-      'User-Agent': _userAgent,
-    }).timeout(const Duration(seconds: 12));
+    final res = await _getBoundedBody(uri);
 
+    if (res.statusCode == 429) {
+      yahooCycle.rateLimited = true;
+      throw const _YahooRateLimitException();
+    }
     if (res.statusCode != 200) {
       throw Exception('HTTP ${res.statusCode}');
     }
@@ -626,8 +717,10 @@ class LiveQuoteService {
 
   Future<bool> _updateFromYahoo(
     Security sec, {
+    required _FxRefreshCycleState yahooCycle,
     DateTime? earliestNeededDate,
   }) async {
+    if (yahooCycle.rateLimited) return false;
     final symbol = Uri.encodeComponent(sec.tickerSymbol!.trim());
     final now = _now();
     final updateHistorical = isYahooFeed(sec.feed);
@@ -655,6 +748,7 @@ class LiveQuoteService {
       symbol,
       range,
       now,
+      yahooCycle: yahooCycle,
       useAdjustedCloseOverride: useAdjClose,
     );
     if (initialFetch == null) return false;
@@ -733,6 +827,7 @@ class LiveQuoteService {
               symbol,
               'max',
               now,
+              yahooCycle: yahooCycle,
               useAdjustedCloseOverride: useAdjClose,
             );
             if (fullFetch != null && fullFetch.batch.isNotEmpty) {
@@ -745,6 +840,8 @@ class LiveQuoteService {
               // never by a stale short-window ('1mo') ratio.
               analysis = analyzeOverlapAgainst(batch, existingByKey);
             }
+          } on _YahooRateLimitException {
+            rethrow;
           } catch (_) {
             // Fall back to rescaling remaining older stored quotes below
           }
@@ -916,9 +1013,10 @@ class LiveQuoteService {
   }) async {
     final now = _now();
     final nowUtc = now.toUtc();
-    final today = DateTime(now.year, now.month, now.day);
     final todayUtc = DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day);
+    final todayUtcCalendar = DateTime(nowUtc.year, nowUtc.month, nowUtc.day);
     final updatedUuids = <String>{};
+    bool rateLimited = false;
 
     // 1. Batched spot quotes via `/simple/price` (1 HTTP call for all coins)
     final spotSecs = secs.where(canUpdateLatestFromCoinGecko).toList();
@@ -933,33 +1031,40 @@ class LiveQuoteService {
         final uri = Uri.parse(
           'https://api.coingecko.com/api/v3/simple/price?ids=${Uri.encodeComponent(ids)}&vs_currencies=${Uri.encodeComponent(currencies)}',
         );
-        final res = await _http.get(uri, headers: {'User-Agent': _userAgent}).timeout(
-          const Duration(seconds: 12),
-        );
-        if (res.statusCode != 200) {
-          errors.add('CoinGecko: HTTP ${res.statusCode}');
-          return updatedUuids;
-        }
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map<String, dynamic>) {
-          for (final sec in spotSecs) {
-            final coinId = resolveCoinGeckoId(sec);
-            final unit = PortfolioClient.resolveCurrencyUnit(sec.currencyCode);
-            final vs = unit.major.toLowerCase();
-            final coinData = decoded[coinId] as Map<String, dynamic>?;
-            final price = coinData?[vs];
-            if (price is num && price > 0 && price.isFinite) {
-              // CoinGecko `/simple/price` is an intraday spot quote -> store in `<latest>`,
-              // not as a historical daily close.
-              if (sec.applyCachedLatestPrice(
-                today,
-                price.toDouble() * unit.divisor,
-                fetchedAt: nowUtc,
-              )) {
-                updatedUuids.add(sec.uuid);
+        try {
+          final res = await _getBoundedBody(uri);
+          if (res.statusCode == 429) {
+            errors.add('CoinGecko: HTTP 429');
+            return updatedUuids;
+          }
+          if (res.statusCode != 200) {
+            errors.add('CoinGecko spot: HTTP ${res.statusCode}');
+          } else {
+            final decoded = jsonDecode(res.body);
+            if (decoded is Map<String, dynamic>) {
+              for (final sec in spotSecs) {
+                final coinId = resolveCoinGeckoId(sec);
+                final unit = PortfolioClient.resolveCurrencyUnit(sec.currencyCode);
+                final vs = unit.major.toLowerCase();
+                final rawCoinData = decoded[coinId];
+                if (rawCoinData is! Map<String, dynamic>) continue;
+                final price = _parseFiniteNum(rawCoinData[vs]);
+                if (price != null && price > 0) {
+                  // CoinGecko `/simple/price` is an intraday spot quote -> store in `<latest>`,
+                  // normalized to UTC calendar day consistently with daily history.
+                  if (sec.applyCachedLatestPrice(
+                    todayUtcCalendar,
+                    price * unit.divisor,
+                    fetchedAt: nowUtc,
+                  )) {
+                    updatedUuids.add(sec.uuid);
+                  }
+                }
               }
             }
           }
+        } catch (e) {
+          errors.add('CoinGecko spot: $e');
         }
       }
     }
@@ -967,7 +1072,6 @@ class LiveQuoteService {
     // 2. Historical daily closes via `/coins/{id}/market_chart?interval=daily`
     //    so charts, daily change, 24/7 weekend crypto detection, and correlation work.
     final historySecs = secs.where((s) => isCoinGeckoFeed(s.feed)).toList();
-    bool rateLimited = false;
     for (final sec in historySecs) {
       if (rateLimited) break;
       final days = _chooseCoinGeckoHistoryDays(
@@ -987,14 +1091,16 @@ class LiveQuoteService {
           'https://api.coingecko.com/api/v3/coins/${Uri.encodeComponent(coinId)}'
           '/market_chart?vs_currency=${Uri.encodeComponent(vs)}&days=$days&interval=daily',
         );
-        final histRes = await _http.get(histUri, headers: {'User-Agent': _userAgent}).timeout(
-          const Duration(seconds: 12),
-        );
+        final histRes = await _getBoundedBody(histUri);
         if (histRes.statusCode == 429) {
           rateLimited = true;
+          errors.add('CoinGecko: HTTP 429');
           continue;
         }
-        if (histRes.statusCode != 200) continue;
+        if (histRes.statusCode != 200) {
+          errors.add('${sec.name}: CoinGecko history HTTP ${histRes.statusCode}');
+          continue;
+        }
 
         final decoded = jsonDecode(histRes.body);
         if (decoded is! Map<String, dynamic>) continue;
@@ -1002,18 +1108,27 @@ class LiveQuoteService {
         if (rawPrices is! List<dynamic>) continue;
 
         final histBatch = <DateTime, double>{};
+        final histLatestTsByDay = <DateTime, int>{};
+        const double maxValidTsMs = 8640000000000000.0;
         for (final entry in rawPrices) {
           if (entry is! List<dynamic> || entry.length < 2) continue;
-          final rawTs = entry[0];
-          final rawVal = entry[1];
-          if (rawTs is! num || !rawTs.isFinite) continue;
-          if (rawVal is! num || !rawVal.isFinite || rawVal <= 0) continue;
-          final dtUtc = DateTime.fromMillisecondsSinceEpoch(rawTs.toInt(), isUtc: true);
+          final tsNum = _parseFiniteNum(entry[0]);
+          final valNum = _parseFiniteNum(entry[1]);
+          if (tsNum == null || tsNum <= 0 || tsNum > maxValidTsMs) continue;
+          if (valNum == null || valNum <= 0) continue;
+          final scaledTs = tsNum < 100000000000 ? tsNum * 1000.0 : tsNum;
+          if (!scaledTs.isFinite || scaledTs > maxValidTsMs) continue;
+          final tsMs = scaledTs.round();
+          final dtUtc = DateTime.fromMillisecondsSinceEpoch(tsMs, isUtc: true);
           final dayUtc = DateTime.utc(dtUtc.year, dtUtc.month, dtUtc.day);
           // Skip today's incomplete intraday point (today's spot belongs in `<latest>`).
           if (!dayUtc.isBefore(todayUtc)) continue;
-          histBatch[DateTime(dayUtc.year, dayUtc.month, dayUtc.day)] =
-              rawVal.toDouble() * unit.divisor;
+          final dayKey = DateTime(dayUtc.year, dayUtc.month, dayUtc.day);
+          final prevTs = histLatestTsByDay[dayKey];
+          if (prevTs == null || tsMs >= prevTs) {
+            histLatestTsByDay[dayKey] = tsMs;
+            histBatch[dayKey] = valNum * unit.divisor;
+          }
         }
         if (histBatch.isNotEmpty) {
           sec.applyCachedPricesBatch(
@@ -1023,8 +1138,8 @@ class LiveQuoteService {
           );
           updatedUuids.add(sec.uuid);
         }
-      } catch (_) {
-        // Degrade gracefully: keep already-updated spot prices if history call fails
+      } catch (e) {
+        errors.add('${sec.name}: CoinGecko history $e');
       }
     }
 
@@ -1035,15 +1150,19 @@ class LiveQuoteService {
   /// Falls back to the inverse pair (`$to$from=X`) when the direct pair is unavailable,
   /// and to USD cross-pair legs (`$from/USD` + `USD/$to`) so [PortfolioClient.getExchangeRateInfo]
   /// can triangulate minor/exotic currency pairs without falling back to `1.0`.
+  /// Deduplicates and caches failed/succeeded pairs per refresh cycle and immediately
+  /// halts fallback amplification on HTTP 429 rate-limiting.
   Future<bool> _updateYahooFxPair(
     PortfolioClient client,
     String from,
     String to, {
+    required _FxRefreshCycleState fxCycle,
     DateTime? earliestNeededDate,
   }) async {
     final fromMajor = PortfolioClient.resolveCurrencyUnit(from).major;
     final toMajor = PortfolioClient.resolveCurrencyUnit(to).major;
     if (fromMajor.isEmpty || toMajor.isEmpty || fromMajor == toMajor) return false;
+    if (fxCycle.rateLimited) return false;
 
     Object? primaryError;
     try {
@@ -1051,12 +1170,20 @@ class LiveQuoteService {
         client,
         fromMajor,
         toMajor,
+        fxCycle: fxCycle,
         earliestNeededDate: earliestNeededDate,
       )) {
         return true;
       }
+    } on _YahooRateLimitException {
+      rethrow;
     } catch (e) {
       primaryError = e;
+    }
+
+    if (fxCycle.rateLimited) {
+      if (primaryError != null) throw primaryError;
+      return false;
     }
 
     // Fallback 1: inverse pair (e.g. EURKRW=X when KRWEUR=X returns 404)
@@ -1065,12 +1192,20 @@ class LiveQuoteService {
         client,
         toMajor,
         fromMajor,
+        fxCycle: fxCycle,
         earliestNeededDate: earliestNeededDate,
       )) {
         return true;
       }
+    } on _YahooRateLimitException {
+      rethrow;
     } catch (_) {
       // Fall through to USD triangulation
+    }
+
+    if (fxCycle.rateLimited) {
+      if (primaryError != null) throw primaryError;
+      return false;
     }
 
     // Fallback 2: USD cross-pair legs so client.getExchangeRateInfo triangulates
@@ -1079,16 +1214,24 @@ class LiveQuoteService {
         client,
         fromMajor,
         'USD',
+        fxCycle: fxCycle,
         earliestNeededDate: earliestNeededDate,
       );
+      if (fxCycle.rateLimited) {
+        throw const _YahooRateLimitException();
+      }
       final leg2 = leg1
           ? await _fetchYahooFxEitherDirection(
               client,
               'USD',
               toMajor,
+              fxCycle: fxCycle,
               earliestNeededDate: earliestNeededDate,
             )
           : false;
+      if (fxCycle.rateLimited) {
+        throw const _YahooRateLimitException();
+      }
       if (leg1 && leg2) return true;
     }
 
@@ -1100,27 +1243,36 @@ class LiveQuoteService {
     PortfolioClient client,
     String a,
     String b, {
+    required _FxRefreshCycleState fxCycle,
     DateTime? earliestNeededDate,
   }) async {
+    if (fxCycle.rateLimited) throw const _YahooRateLimitException();
     try {
       if (await _fetchAndStoreYahooFxDirect(
         client,
         a,
         b,
+        fxCycle: fxCycle,
         earliestNeededDate: earliestNeededDate,
       )) {
         return true;
       }
+    } on _YahooRateLimitException {
+      rethrow;
     } catch (_) {}
+    if (fxCycle.rateLimited) throw const _YahooRateLimitException();
     try {
       if (await _fetchAndStoreYahooFxDirect(
         client,
         b,
         a,
+        fxCycle: fxCycle,
         earliestNeededDate: earliestNeededDate,
       )) {
         return true;
       }
+    } on _YahooRateLimitException {
+      rethrow;
     } catch (_) {}
     return false;
   }
@@ -1129,11 +1281,14 @@ class LiveQuoteService {
     PortfolioClient client,
     String from,
     String to, {
+    required _FxRefreshCycleState fxCycle,
     DateTime? earliestNeededDate,
   }) async {
-    final symbol = Uri.encodeComponent('$from$to=X');
+    if (fxCycle.rateLimited) throw const _YahooRateLimitException();
     final pairKey = '$from/$to';
     final inversePairKey = '$to/$from';
+    if (fxCycle.failedPairs.contains(pairKey)) return false;
+
     final directExisting = client.exchangeRates[pairKey];
     final inverseExisting = client.exchangeRates[inversePairKey];
     DateTime? firstFxDate;
@@ -1152,63 +1307,118 @@ class LiveQuoteService {
     recordCoverage(directExisting);
     recordCoverage(inverseExisting);
 
+    final now = _now();
     final range = chooseAdaptiveRange(
       latestFxDate,
       firstPriceDate: firstFxDate,
       existingPriceCount: coveredDayKeys.length,
       earliestNeededDate: earliestNeededDate,
-      now: _now(),
+      now: now,
     );
-    final uri = Uri.parse(
-      'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d',
-    );
-    final res = await _http.get(uri, headers: {
-      'User-Agent': _userAgent,
-    }).timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) {
-      throw Exception('HTTP ${res.statusCode}');
-    }
-    final json = jsonDecode(res.body) as Map<String, dynamic>;
-    final results = (json['chart'] as Map<String, dynamic>?)?['result'] as List<dynamic>?;
-    if (results == null || results.isEmpty || results.first is! Map<String, dynamic>) {
-      return false;
+    final requiredRank = _FxRefreshCycleState.rangeRank(range);
+
+    final existingRank = fxCycle.succeededRangeRank[pairKey];
+    if (existingRank != null && existingRank >= requiredRank) {
+      return true;
     }
 
-    final first = results.first as Map<String, dynamic>;
-    final meta = first['meta'] as Map<String, dynamic>?;
-    final gmtOffset = _extractGmtOffset(meta);
-    final tzName = meta?['exchangeTimezoneName'] as String?;
-    final timestamps = first['timestamp'] as List<dynamic>?;
-    final quoteList = (first['indicators'] as Map<String, dynamic>?)?['quote'] as List<dynamic>?;
-    final quotes = (quoteList != null &&
-            quoteList.isNotEmpty &&
-            quoteList.first is Map<String, dynamic>)
-        ? quoteList.first as Map<String, dynamic>
-        : null;
-    final closes = quotes?['close'] as List<dynamic>?;
+    final inFlight = fxCycle.directResults[pairKey];
+    if (inFlight != null && inFlight.rangeRank >= requiredRank) {
+      final res = await inFlight.future;
+      if (res.rateLimited) throw const _YahooRateLimitException();
+      if (res.error != null) throw res.error!;
+      return res.ok;
+    }
 
-    final fxBatch = <DateTime, double>{};
-    if (timestamps != null && closes != null) {
-      for (int i = 0; i < timestamps.length && i < closes.length; i++) {
-        final rawTs = timestamps[i];
-        final c = closes[i];
-        if (rawTs is num &&
-            rawTs.isFinite &&
-            c is num &&
-            c > 0 &&
-            !c.isNaN &&
-            !c.isInfinite) {
-          final dt = exchangeLocalDate(
-            rawTs.toInt(),
-            gmtOffsetSeconds: gmtOffset,
-            exchangeTimezoneName: tzName,
-          );
-          fxBatch[dt] = c.toDouble();
+    Future<({bool ok, Object? error, bool rateLimited})> execute() async {
+      try {
+        final symbol = Uri.encodeComponent('$from$to=X');
+        final uri = Uri.parse(
+          'https://query1.finance.yahoo.com/v8/finance/chart/$symbol?range=$range&interval=1d',
+        );
+        final res = await _getBoundedBody(uri);
+        if (res.statusCode == 429) {
+          fxCycle.rateLimited = true;
+          fxCycle.failedPairs.add(pairKey);
+          return (ok: false, error: const _YahooRateLimitException(), rateLimited: true);
         }
+        if (res.statusCode != 200) {
+          fxCycle.failedPairs.add(pairKey);
+          return (ok: false, error: Exception('HTTP ${res.statusCode}'), rateLimited: false);
+        }
+        final json = jsonDecode(res.body) as Map<String, dynamic>;
+        final results = (json['chart'] as Map<String, dynamic>?)?['result'] as List<dynamic>?;
+        if (results == null || results.isEmpty || results.first is! Map<String, dynamic>) {
+          fxCycle.failedPairs.add(pairKey);
+          return (ok: false, error: null, rateLimited: false);
+        }
+
+        final first = results.first as Map<String, dynamic>;
+        final meta = first['meta'] as Map<String, dynamic>?;
+        final gmtOffset = _extractGmtOffset(meta);
+        final tzName = meta?['exchangeTimezoneName'] as String?;
+        final regularPeriod = (meta?['currentTradingPeriod'] as Map<String, dynamic>?)?['regular']
+            as Map<String, dynamic>?;
+        final regularStart = (regularPeriod?['start'] as num?)?.toInt();
+        final regularEnd = (regularPeriod?['end'] as num?)?.toInt();
+        final nowEpochSec = now.toUtc().millisecondsSinceEpoch ~/ 1000;
+        final sessionNotClosed =
+            regularStart != null && regularEnd != null && nowEpochSec < regularEnd;
+
+        final timestamps = first['timestamp'] as List<dynamic>?;
+        final quoteList = (first['indicators'] as Map<String, dynamic>?)?['quote'] as List<dynamic>?;
+        final quotes = (quoteList != null &&
+                quoteList.isNotEmpty &&
+                quoteList.first is Map<String, dynamic>)
+            ? quoteList.first as Map<String, dynamic>
+            : null;
+        final closes = quotes?['close'] as List<dynamic>?;
+
+        final fxBatch = <DateTime, double>{};
+        if (timestamps != null && closes != null) {
+          for (int i = 0; i < timestamps.length && i < closes.length; i++) {
+            final rawTs = timestamps[i];
+            final c = closes[i];
+            if (rawTs is num &&
+                rawTs.isFinite &&
+                c is num &&
+                c > 0 &&
+                !c.isNaN &&
+                !c.isInfinite) {
+              final ts = rawTs.toInt();
+              // Filter incomplete intraday FX bars while the current trading session
+              // is still open so only settled daily closes overwrite historical FX rates.
+              if (sessionNotClosed && ts >= regularStart) continue;
+              final dt = exchangeLocalDate(
+                ts,
+                gmtOffsetSeconds: gmtOffset,
+                exchangeTimezoneName: tzName,
+              );
+              fxBatch[dt] = c.toDouble();
+            }
+          }
+        }
+        if (fxBatch.isEmpty) {
+          fxCycle.failedPairs.add(pairKey);
+          return (ok: false, error: null, rateLimited: false);
+        }
+        client.upsertExchangeRateSeries(pairKey, fxBatch);
+        final prevDirect = fxCycle.succeededRangeRank[pairKey] ?? 0;
+        if (requiredRank > prevDirect) fxCycle.succeededRangeRank[pairKey] = requiredRank;
+        final prevInv = fxCycle.succeededRangeRank[inversePairKey] ?? 0;
+        if (requiredRank > prevInv) fxCycle.succeededRangeRank[inversePairKey] = requiredRank;
+        return (ok: true, error: null, rateLimited: false);
+      } catch (e) {
+        fxCycle.failedPairs.add(pairKey);
+        return (ok: false, error: e, rateLimited: false);
       }
     }
-    if (fxBatch.isEmpty) return false;
-    client.upsertExchangeRateSeries(pairKey, fxBatch);
-    return true;
+
+    final future = execute();
+    fxCycle.directResults[pairKey] = (rangeRank: requiredRank, future: future);
+    final outcome = await future;
+    if (outcome.rateLimited) throw const _YahooRateLimitException();
+    if (outcome.error != null) throw outcome.error!;
+    return outcome.ok;
   }
 }

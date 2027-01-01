@@ -20,6 +20,19 @@ class DrivePreconditionFailedException implements Exception {
   String toString() => message;
 }
 
+class DriveFileNotFoundException implements Exception {
+  final String fileId;
+  final String message;
+
+  const DriveFileNotFoundException(
+    this.fileId, [
+    this.message = 'Google Drive file was deleted or moved to trash.',
+  ]);
+
+  @override
+  String toString() => message;
+}
+
 class DriveAccount {
   final String email;
   final String? displayName;
@@ -69,15 +82,203 @@ abstract interface class DriveApiSession {
 }
 
 class _GoogleAuthClient extends http.BaseClient {
+  static const int _maxRedirects = 5;
+  static const int _maxRequestBodyBytes = GoogleDriveTransport.maxDownloadBytes + 1024 * 1024;
+  static const int _maxErrorBodyBytes = 64 * 1024;
+
   final Map<String, String> _headers;
+  final Future<Map<String, String>?> Function()? _onRefreshAuthHeaders;
   final http.Client _inner;
 
-  _GoogleAuthClient(this._headers, [http.Client? inner]) : _inner = inner ?? http.Client();
+  _GoogleAuthClient(
+    Map<String, String> headers, {
+    http.Client? inner,
+    Future<Map<String, String>?> Function()? onRefreshAuthHeaders,
+  })  : _headers = Map<String, String>.from(headers),
+        _onRefreshAuthHeaders = onRefreshAuthHeaders,
+        _inner = inner ?? http.Client();
+
+  static bool _isRedirectStatus(int statusCode) =>
+      statusCode == 301 ||
+      statusCode == 302 ||
+      statusCode == 303 ||
+      statusCode == 307 ||
+      statusCode == 308;
+
+  static bool _isSensitiveAuthHeader(String name) {
+    final lower = name.toLowerCase();
+    return lower == 'authorization' || lower == 'x-goog-authuser';
+  }
+
+  Future<void> _drainSafely(Stream<List<int>> stream) async {
+    try {
+      await stream.drain<void>().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Best-effort drain on redirect/401 retry so sockets are returned cleanly.
+    }
+  }
+
+  Future<Uint8List> _readSmallBody(Stream<List<int>> stream) async {
+    final builder = BytesBuilder(copy: false);
+    int total = 0;
+    try {
+      await for (final chunk in stream.timeout(const Duration(seconds: 5))) {
+        if (total < _maxErrorBodyBytes) {
+          final remaining = _maxErrorBodyBytes - total;
+          if (chunk.length <= remaining) {
+            builder.add(chunk);
+            total += chunk.length;
+          } else {
+            builder.add(chunk.sublist(0, remaining));
+            total = _maxErrorBodyBytes;
+          }
+        }
+      }
+    } catch (_) {}
+    return builder.toBytes();
+  }
+
+  Future<Uint8List> _captureRequestBody(http.BaseRequest request) async {
+    if (request is http.Request) {
+      final bytes = request.bodyBytes;
+      if (bytes.length > _maxRequestBodyBytes) {
+        throw const FormatException('Google Drive request body exceeds safety limit.');
+      }
+      return bytes;
+    }
+    final stream = request.finalize();
+    final builder = BytesBuilder(copy: false);
+    int total = 0;
+    await for (final chunk in stream) {
+      total += chunk.length;
+      if (total > _maxRequestBodyBytes) {
+        throw const FormatException('Google Drive request body exceeds safety limit.');
+      }
+      builder.add(chunk);
+    }
+    return builder.toBytes();
+  }
+
+  http.Request _buildAttemptRequest(
+    http.BaseRequest original,
+    Uri targetUri,
+    Uint8List bodyBytes, {
+    required String method,
+    required bool includeAuthHeaders,
+    required bool includeBody,
+  }) {
+    final clone = http.Request(method, targetUri)
+      ..followRedirects = false
+      ..persistentConnection = original.persistentConnection;
+
+    original.headers.forEach((key, value) {
+      final lower = key.toLowerCase();
+      if (_isSensitiveAuthHeader(lower) || lower == 'host' || lower == 'content-length') {
+        return;
+      }
+      if (!includeBody && lower == 'content-type') return;
+      clone.headers[key] = value;
+    });
+
+    if (includeAuthHeaders) {
+      clone.headers.addAll(_headers);
+    }
+    if (includeBody && bodyBytes.isNotEmpty) {
+      clone.bodyBytes = bodyBytes;
+    }
+    return clone;
+  }
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    request.headers.addAll(_headers);
-    return _inner.send(request);
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final bodyBytes = await _captureRequestBody(request);
+    bool refreshedAfter401 = false;
+
+    while (true) {
+      Uri currentUri = request.url;
+      String currentMethod = request.method;
+      bool currentIncludeBody = true;
+      bool currentIncludeAuth = true;
+
+      if (!GoogleDriveTransport.isAllowedGoogleApisHost(currentUri)) {
+        throw FormatException(
+          'Google Drive security: blocked request to untrusted origin '
+          '(${currentUri.scheme}://${currentUri.host}).',
+        );
+      }
+
+      for (int redirects = 0;; redirects++) {
+        final attemptReq = _buildAttemptRequest(
+          request,
+          currentUri,
+          bodyBytes,
+          method: currentMethod,
+          includeAuthHeaders: currentIncludeAuth,
+          includeBody: currentIncludeBody,
+        );
+        final res = await _inner.send(attemptReq);
+
+        if (_isRedirectStatus(res.statusCode)) {
+          await _drainSafely(res.stream);
+          if (redirects >= _maxRedirects) {
+            throw const FormatException('Google Drive security: too many HTTP redirects.');
+          }
+          final location = res.headers['location']?.trim();
+          if (location == null || location.isEmpty) {
+            throw const FormatException('Google Drive security: redirect missing Location header.');
+          }
+          final nextUri = currentUri.resolve(location);
+          if (!GoogleDriveTransport.isAllowedGoogleApisHost(nextUri)) {
+            throw FormatException(
+              'Google Drive security: blocked redirect to untrusted origin '
+              '(${nextUri.scheme}://${nextUri.host}).',
+            );
+          }
+          final sameOrigin =
+              nextUri.scheme.toLowerCase() == currentUri.scheme.toLowerCase() &&
+              nextUri.host.toLowerCase() == currentUri.host.toLowerCase() &&
+              nextUri.port == currentUri.port;
+          if (!sameOrigin) {
+            currentIncludeAuth = false;
+          }
+          if (res.statusCode == 303 ||
+              ((res.statusCode == 301 || res.statusCode == 302) &&
+                  currentMethod.toUpperCase() == 'POST')) {
+            currentMethod = 'GET';
+            currentIncludeBody = false;
+          }
+          currentUri = nextUri;
+          continue;
+        }
+
+        if (res.statusCode == 401 &&
+            !refreshedAfter401 &&
+            _onRefreshAuthHeaders != null &&
+            currentIncludeAuth) {
+          final errBody = await _readSmallBody(res.stream);
+          refreshedAfter401 = true;
+          final freshHeaders = await _onRefreshAuthHeaders();
+          if (freshHeaders != null && freshHeaders.isNotEmpty) {
+            _headers
+              ..clear()
+              ..addAll(freshHeaders);
+            break;
+          }
+          return http.StreamedResponse(
+            Stream.value(errBody),
+            res.statusCode,
+            contentLength: errBody.length,
+            request: res.request,
+            headers: res.headers,
+            isRedirect: res.isRedirect,
+            persistentConnection: res.persistentConnection,
+            reasonPhrase: res.reasonPhrase,
+          );
+        }
+
+        return res;
+      }
+    }
   }
 
   @override
@@ -155,7 +356,7 @@ class _GoogleDriveApiSession implements DriveApiSession {
           .list(
             q: "trashed = false and mimeType != 'application/vnd.google-apps.folder' "
                 "and (name contains '.portfolio' or name contains '.xml')",
-            $fields: 'nextPageToken, files(id, name, md5Checksum, modifiedTime, size, version)',
+            $fields: 'nextPageToken, files(id, name, md5Checksum, modifiedTime, size, version, trashed)',
             orderBy: 'modifiedTime desc',
             pageSize: 100,
             pageToken: pageToken,
@@ -166,7 +367,9 @@ class _GoogleDriveApiSession implements DriveApiSession {
       for (final f in files) {
         final id = f.id;
         final name = f.name;
-        if (id == null || name == null || !seenIds.add(id)) continue;
+        if (id == null || name == null || f.trashed == true || !seenIds.add(id)) continue;
+        final lowerName = name.trim().toLowerCase();
+        if (!lowerName.endsWith('.portfolio') && !lowerName.endsWith('.xml')) continue;
         summaries.add(
           DriveFileSummary(
             id: id,
@@ -189,12 +392,23 @@ class _GoogleDriveApiSession implements DriveApiSession {
   Future<DriveFileSummary> getFileMetadata(String fileId, {String fallbackName = ''}) async {
     final capture = _HeaderInterceptClient(_authClient);
     final api = drive.DriveApi(capture);
-    final remoteMeta = await api.files
-        .get(
-          fileId,
-          $fields: 'id, name, md5Checksum, modifiedTime, size, version',
-        )
-        .timeout(_requestTimeout) as drive.File;
+    final drive.File remoteMeta;
+    try {
+      remoteMeta = await api.files
+          .get(
+            fileId,
+            $fields: 'id, name, md5Checksum, modifiedTime, size, version, trashed',
+          )
+          .timeout(_requestTimeout) as drive.File;
+    } on drive.DetailedApiRequestError catch (e) {
+      if (e.status == 404) {
+        throw DriveFileNotFoundException(fileId);
+      }
+      rethrow;
+    }
+    if (remoteMeta.trashed == true) {
+      throw DriveFileNotFoundException(fileId);
+    }
 
     return DriveFileSummary(
       id: remoteMeta.id ?? fileId,
@@ -216,12 +430,23 @@ class _GoogleDriveApiSession implements DriveApiSession {
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       final metaCapture = _HeaderInterceptClient(_authClient);
       final metaApi = drive.DriveApi(metaCapture);
-      final meta = await metaApi.files
-          .get(
-            fileId,
-            $fields: 'id, name, md5Checksum, modifiedTime, size, version',
-          )
-          .timeout(_requestTimeout) as drive.File;
+      final drive.File meta;
+      try {
+        meta = await metaApi.files
+            .get(
+              fileId,
+              $fields: 'id, name, md5Checksum, modifiedTime, size, version, trashed',
+            )
+            .timeout(_requestTimeout) as drive.File;
+      } on drive.DetailedApiRequestError catch (e) {
+        if (e.status == 404) {
+          throw DriveFileNotFoundException(fileId);
+        }
+        rethrow;
+      }
+      if (meta.trashed == true) {
+        throw DriveFileNotFoundException(fileId);
+      }
 
       final declaredSize = int.tryParse(meta.size ?? '');
       if (declaredSize != null && declaredSize > maxBytes) {
@@ -235,12 +460,20 @@ class _GoogleDriveApiSession implements DriveApiSession {
       // cross-representation ETags; verify content integrity via md5Checksum
       // (with size/post-metadata verification when md5Checksum is absent).
       final metaEtag = metaCapture.lastResponseEtag;
-      final media = await _api.files
-          .get(
-            fileId,
-            downloadOptions: drive.DownloadOptions.fullMedia,
-          )
-          .timeout(_requestTimeout) as drive.Media;
+      final drive.Media media;
+      try {
+        media = await _api.files
+            .get(
+              fileId,
+              downloadOptions: drive.DownloadOptions.fullMedia,
+            )
+            .timeout(_requestTimeout) as drive.Media;
+      } on drive.DetailedApiRequestError catch (e) {
+        if (e.status == 404) {
+          throw DriveFileNotFoundException(fileId);
+        }
+        rethrow;
+      }
 
       final bytes = await GoogleDriveTransport.readBoundedStream(
         media.stream,
@@ -257,12 +490,23 @@ class _GoogleDriveApiSession implements DriveApiSession {
 
       bool postMetaSkew = false;
       if (!hasExpectedMd5 && !sizeSkew) {
-        final postMeta = await _api.files
-            .get(
-              fileId,
-              $fields: 'id, name, md5Checksum, modifiedTime, size, version',
-            )
-            .timeout(_requestTimeout) as drive.File;
+        final drive.File postMeta;
+        try {
+          postMeta = await _api.files
+              .get(
+                fileId,
+                $fields: 'id, name, md5Checksum, modifiedTime, size, version, trashed',
+              )
+              .timeout(_requestTimeout) as drive.File;
+        } on drive.DetailedApiRequestError catch (e) {
+          if (e.status == 404) {
+            throw DriveFileNotFoundException(fileId);
+          }
+          rethrow;
+        }
+        if (postMeta.trashed == true) {
+          throw DriveFileNotFoundException(fileId);
+        }
         final postMd5 = postMeta.md5Checksum?.trim().toLowerCase();
         postMetaSkew = postMeta.version != meta.version ||
             postMeta.modifiedTime != meta.modifiedTime ||
@@ -391,6 +635,9 @@ class _GoogleDriveApiSession implements DriveApiSession {
         version: res.version,
       );
     } on drive.DetailedApiRequestError catch (e) {
+      if (e.status == 404) {
+        throw DriveFileNotFoundException(fileId);
+      }
       if (e.status == 412) {
         throw const DrivePreconditionFailedException();
       }
@@ -436,34 +683,108 @@ class GoogleDriveTransport {
     return builder.toBytes();
   }
 
+  static bool isAllowedGoogleApisHost(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https') return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    if (uri.port != 443) return false;
+    final host = uri.host.toLowerCase();
+    return host == 'googleapis.com' ||
+        (host.endsWith('.googleapis.com') &&
+            host.length > '.googleapis.com'.length &&
+            !host.startsWith('.'));
+  }
+
   final Future<bool> Function()? _iosConfigurationChecker;
+  final bool? _platformSupportedOverride;
+  final Future<DriveAccount?> Function()? _testSignIn;
+  final Future<DriveAccount?> Function()? _testSignInSilently;
+  final Future<void> Function()? _testSignOut;
+  final Future<Map<String, String>> Function()? _testAuthHeaders;
+  final Future<void> Function()? _testClearAuthCache;
+  final http.Client Function()? _httpClientFactory;
   bool? _cachedIosConfigured;
 
   GoogleDriveTransport({
     Future<bool> Function()? iosConfigurationChecker,
-  }) : _iosConfigurationChecker = iosConfigurationChecker;
+  })  : _iosConfigurationChecker = iosConfigurationChecker,
+        _platformSupportedOverride = null,
+        _testSignIn = null,
+        _testSignInSilently = null,
+        _testSignOut = null,
+        _testAuthHeaders = null,
+        _testClearAuthCache = null,
+        _httpClientFactory = null;
+
+  GoogleDriveTransport._forTesting({
+    required Future<DriveAccount?> Function() signInHandler,
+    required Future<DriveAccount?> Function() signInSilentlyHandler,
+    required Future<void> Function() signOutHandler,
+    required Future<Map<String, String>> Function() authHeadersHandler,
+    required Future<void> Function() clearAuthCacheHandler,
+    http.Client Function()? httpClientFactory,
+  })  : _iosConfigurationChecker = null,
+        _platformSupportedOverride = true,
+        _testSignIn = signInHandler,
+        _testSignInSilently = signInSilentlyHandler,
+        _testSignOut = signOutHandler,
+        _testAuthHeaders = authHeadersHandler,
+        _testClearAuthCache = clearAuthCacheHandler,
+        _httpClientFactory = httpClientFactory;
+
+  /// Creates a [GoogleDriveTransport] backed by injected auth delegates for
+  /// hermetic concurrency/sign-out/token-refresh unit tests.
+  static GoogleDriveTransport createForTesting({
+    required Future<DriveAccount?> Function() signInHandler,
+    required Future<DriveAccount?> Function() signInSilentlyHandler,
+    required Future<void> Function() signOutHandler,
+    required Future<Map<String, String>> Function() authHeadersHandler,
+    required Future<void> Function() clearAuthCacheHandler,
+    http.Client Function()? httpClientFactory,
+  }) {
+    return GoogleDriveTransport._forTesting(
+      signInHandler: signInHandler,
+      signInSilentlyHandler: signInSilentlyHandler,
+      signOutHandler: signOutHandler,
+      authHeadersHandler: authHeadersHandler,
+      clearAuthCacheHandler: clearAuthCacheHandler,
+      httpClientFactory: httpClientFactory,
+    );
+  }
 
   late final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: [drive.DriveApi.driveScope],
   );
 
   GoogleSignInAccount? _currentUser;
+  DriveAccount? _testCurrentUser;
+  int _authEpoch = 0;
+  Future<void> _authQueue = Future<void>.value();
+
+  Future<T> _enqueueAuth<T>(Future<T> Function() action) {
+    final prev = _authQueue;
+    final next = prev.catchError((_) {}).then((_) => action());
+    _authQueue = next.then((_) {}, onError: (_) {});
+    return next;
+  }
 
   DriveAccount? get currentUser {
+    if (_testSignIn != null) return _testCurrentUser;
     final u = _currentUser;
     if (u == null) return null;
     return DriveAccount(email: u.email, displayName: u.displayName);
   }
 
-  bool get isSignedIn => _currentUser != null;
+  bool get isSignedIn => currentUser != null;
 
-  bool get isPlatformSupported => Platform.isAndroid || Platform.isIOS;
+  bool get isPlatformSupported =>
+      _platformSupportedOverride ?? (Platform.isAndroid || Platform.isIOS);
 
   /// Verifies that native OAuth configuration is present before invoking
   /// `google_sign_in`. On iOS, fails closed (`false`) unless `GIDClientID` and
   /// its reversed `CFBundleURLTypes` scheme are verified present in `Info.plist`,
   /// preventing a fatal uncaught native `NSException`.
   Future<bool> isConfigurationReady() async {
+    if (_platformSupportedOverride == true) return true;
     if (!isPlatformSupported) return false;
     if (Platform.isAndroid) return true;
     if (_cachedIosConfigured == true) return true;
@@ -478,49 +799,138 @@ class GoogleDriveTransport {
     }
   }
 
-  Future<DriveAccount?> signIn({bool silent = false}) async {
+  Future<DriveAccount?> _signInUnlocked({
+    required bool silent,
+    required int expectedEpoch,
+  }) async {
+    if (expectedEpoch != _authEpoch) return null;
     if (!await isConfigurationReady()) return null;
+    if (expectedEpoch != _authEpoch) return null;
     try {
-      _currentUser =
-          silent ? await _googleSignIn.signInSilently() : await _googleSignIn.signIn();
+      if (_testSignIn != null) {
+        final acc = silent ? await _testSignInSilently!() : await _testSignIn();
+        if (expectedEpoch != _authEpoch) {
+          _testCurrentUser = null;
+          return null;
+        }
+        _testCurrentUser = acc;
+        return acc;
+      }
+      final acc = silent ? await _googleSignIn.signInSilently() : await _googleSignIn.signIn();
+      if (expectedEpoch != _authEpoch) {
+        _currentUser = null;
+        return null;
+      }
+      _currentUser = acc;
       return currentUser;
     } catch (_) {
       return null;
     }
   }
 
-  Future<void> signOut() async {
-    if (!await isConfigurationReady()) {
-      _currentUser = null;
-      return;
-    }
-    await _googleSignIn.signOut();
-    _currentUser = null;
+  Future<DriveAccount?> signIn({bool silent = false}) {
+    final myEpoch = _authEpoch;
+    return _enqueueAuth(
+      () => _signInUnlocked(silent: silent, expectedEpoch: myEpoch),
+    );
   }
 
-  Future<DriveApiSession?> openSession() async {
-    if (!await isConfigurationReady()) return null;
-    var user = _currentUser;
-    if (user == null) {
-      await signIn(silent: true);
-      user = _currentUser;
-    }
-    if (user == null) return null;
-    final headers = await user.authHeaders;
-    final client = _GoogleAuthClient(headers);
-    return _GoogleDriveApiSession(client, drive.DriveApi(client));
+  Future<void> signOut() {
+    // Synchronously bump the auth epoch and clear cached user BEFORE queuing so
+    // any in-flight signIn()/openSession() immediately detects sign-out and can
+    // never re-populate `_currentUser` or hand out a session after sign-out.
+    _authEpoch++;
+    _currentUser = null;
+    _testCurrentUser = null;
+    return _enqueueAuth(() async {
+      _currentUser = null;
+      _testCurrentUser = null;
+      if (!await isConfigurationReady()) return;
+      if (_testSignOut != null) {
+        await _testSignOut();
+      } else {
+        await _googleSignIn.signOut();
+      }
+      _currentUser = null;
+      _testCurrentUser = null;
+    });
+  }
+
+  Future<DriveApiSession?> openSession() {
+    final myEpoch = _authEpoch;
+    return _enqueueAuth(() async {
+      if (myEpoch != _authEpoch) return null;
+      if (!await isConfigurationReady()) return null;
+      if (myEpoch != _authEpoch) return null;
+
+      if (_testSignIn != null) {
+        if (_testCurrentUser == null) {
+          await _signInUnlocked(silent: true, expectedEpoch: myEpoch);
+        }
+        if (myEpoch != _authEpoch || _testCurrentUser == null) return null;
+        final headers = await _testAuthHeaders!();
+        if (myEpoch != _authEpoch) return null;
+        final client = _GoogleAuthClient(
+          headers,
+          inner: _httpClientFactory?.call(),
+          onRefreshAuthHeaders: () async {
+            if (myEpoch != _authEpoch) return null;
+            await _testClearAuthCache!();
+            if (myEpoch != _authEpoch) return null;
+            final refreshed = await _testAuthHeaders();
+            if (myEpoch != _authEpoch) return null;
+            return refreshed;
+          },
+        );
+        return _GoogleDriveApiSession(client, drive.DriveApi(client));
+      }
+
+      var user = _currentUser;
+      if (user == null) {
+        await _signInUnlocked(silent: true, expectedEpoch: myEpoch);
+        user = _currentUser;
+      }
+      if (myEpoch != _authEpoch || user == null) return null;
+      final activeUser = user;
+      final headers = await activeUser.authHeaders;
+      if (myEpoch != _authEpoch) return null;
+
+      final client = _GoogleAuthClient(
+        headers,
+        onRefreshAuthHeaders: () async {
+          if (myEpoch != _authEpoch) return null;
+          try {
+            await activeUser.clearAuthCache();
+            if (myEpoch != _authEpoch) return null;
+            final refreshed = await activeUser.authHeaders;
+            if (myEpoch != _authEpoch) return null;
+            return refreshed;
+          } catch (_) {
+            return null;
+          }
+        },
+      );
+      return _GoogleDriveApiSession(client, drive.DriveApi(client));
+    });
   }
 
   /// Creates a [DriveApiSession] backed by a caller-supplied [http.Client] for tests.
   static DriveApiSession createSessionForClient(
     http.Client client, {
+    Map<String, String> initialAuthHeaders = const {},
+    Future<Map<String, String>?> Function()? onRefreshAuthHeaders,
     Duration requestTimeout = defaultRequestTimeout,
     Duration streamChunkTimeout = defaultStreamChunkTimeout,
     Duration totalTransferTimeout = defaultTotalTransferTimeout,
   }) {
+    final guardedClient = _GoogleAuthClient(
+      initialAuthHeaders,
+      inner: client,
+      onRefreshAuthHeaders: onRefreshAuthHeaders,
+    );
     return _GoogleDriveApiSession(
-      client,
-      drive.DriveApi(client),
+      guardedClient,
+      drive.DriveApi(guardedClient),
       requestTimeout: requestTimeout,
       streamChunkTimeout: streamChunkTimeout,
       totalTransferTimeout: totalTransferTimeout,

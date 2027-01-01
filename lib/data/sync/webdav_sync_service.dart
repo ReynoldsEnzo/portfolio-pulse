@@ -29,9 +29,12 @@ class WebDavFileEntry {
 /// Synology NAS, and standard WebDAV servers.
 class WebDavSyncService {
   static const int maxDownloadBytes = 100 * 1024 * 1024; // 100 MB safety cap
+  static const int maxUploadBytes = maxDownloadBytes; // 100 MB safety cap
   static const int maxPropfindBytes = 10 * 1024 * 1024; // 10 MB XML listing cap
   static const Duration defaultStreamChunkTimeout = Duration(seconds: 30);
-  static const Duration defaultTotalTransferTimeout = Duration(minutes: 3);
+  static const Duration defaultTotalTransferTimeout = Duration(minutes: 10);
+  static const Duration defaultUploadBaseTimeout = Duration(seconds: 30);
+  static const int _uploadBytesPerSecondFloor = 256 * 1024; // ~4s per MB floor
   final http.Client _http;
   final Duration _streamChunkTimeout;
   final Duration _totalTransferTimeout;
@@ -43,6 +46,21 @@ class WebDavSyncService {
   })  : _http = httpClient ?? http.Client(),
         _streamChunkTimeout = streamChunkTimeout ?? defaultStreamChunkTimeout,
         _totalTransferTimeout = totalTransferTimeout ?? defaultTotalTransferTimeout;
+
+  /// Computes a size-aware bounded upload timeout suitable for multi-MB encrypted
+  /// portfolios (up to [maxUploadBytes]) while honoring caller-supplied caps.
+  static Duration computeUploadTimeout(
+    int byteLength, {
+    Duration? maxTimeout,
+  }) {
+    final cap = maxTimeout ?? defaultTotalTransferTimeout;
+    if (cap <= Duration.zero) return defaultUploadBaseTimeout;
+    if (cap < defaultUploadBaseTimeout) return cap;
+    final safeBytes = byteLength < 0 ? 0 : byteLength;
+    final extraSeconds = (safeBytes / _uploadBytesPerSecondFloor).ceil();
+    final computed = defaultUploadBaseTimeout + Duration(seconds: extraSeconds);
+    return computed > cap ? cap : computed;
+  }
 
   Future<Uint8List> _readBoundedStream(
     Stream<List<int>> stream, {
@@ -86,24 +104,65 @@ class WebDavSyncService {
     };
   }
 
-  /// Builds a clean, URL-encoded WebDAV filename without duplicate extensions.
+  /// Builds a clean, URL-encoded WebDAV filename without duplicate extensions
+  /// or path-separator/traversal characters.
   static String normalizeRemoteFileName(String rawName, {required String extension}) {
     final ext = extension.startsWith('.') ? extension : '.$extension';
-    final cleanBase = rawName.trim().replaceAll(
-          RegExp(r'\.(portfolio|xml)$', caseSensitive: false),
-          '',
-        );
-    final finalName = '${cleanBase.isEmpty ? 'portfolio' : cleanBase}$ext';
+    var cleanBase = rawName
+        .trim()
+        .replaceAll(RegExp(r'[\/\\\x00]+'), '_')
+        .replaceAll(RegExp(r'\.(portfolio|xml)$', caseSensitive: false), '')
+        .trim();
+    if (cleanBase.isEmpty || cleanBase == '.' || cleanBase == '..') {
+      cleanBase = 'portfolio';
+    }
+    final finalName = '$cleanBase$ext';
     return Uri.encodeComponent(finalName);
   }
 
   void _validateHttpsUrl(String url) {
     final uri = Uri.tryParse(url);
-    if (uri == null || uri.scheme.toLowerCase() != 'https') {
+    if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) {
       throw const FormatException(
         'Security: only encrypted WebDAV URLs (https://) are permitted.',
       );
     }
+    if (uri.userInfo.isNotEmpty) {
+      throw const FormatException(
+        'Security: embedded credentials (userInfo) in WebDAV URLs are forbidden.',
+      );
+    }
+    if (uri.hasQuery || uri.hasFragment) {
+      throw const FormatException(
+        'Security: query strings and fragments are not permitted in WebDAV URLs.',
+      );
+    }
+  }
+
+  static String _safeDecodeUriSegment(String rawSegment) {
+    try {
+      return Uri.decodeComponent(rawSegment);
+    } catch (_) {
+      final escapedStrayPercent = rawSegment.replaceAllMapped(
+        RegExp(r'%(?![0-9A-Fa-f]{2})'),
+        (_) => '%25',
+      );
+      try {
+        return Uri.decodeComponent(escapedStrayPercent);
+      } catch (_) {
+        return rawSegment;
+      }
+    }
+  }
+
+  static int? _parseDavStatusCode(String? rawStatus) {
+    if (rawStatus == null) return null;
+    final match = RegExp(r'HTTP/\d+(?:\.\d+)?\s+(\d{3})').firstMatch(rawStatus.trim());
+    return match != null ? int.tryParse(match.group(1)!) : null;
+  }
+
+  static Iterable<XmlElement> _directChildElements(XmlElement parent, String localName) {
+    return parent.childElements.where((el) => el.name.local == localName);
   }
 
   static bool isWeakEtag(String? etag) {
@@ -175,27 +234,78 @@ class WebDavSyncService {
     final doc = XmlDocument.parse(body);
     final entries = <WebDavFileEntry>[];
     for (final resp in doc.findAllElements('response', namespace: '*')) {
-      final href = resp.findAllElements('href', namespace: '*').firstOrNull?.innerText.trim();
+      final respStatusEl = _directChildElements(resp, 'status').firstOrNull;
+      final respStatusCode = _parseDavStatusCode(respStatusEl?.innerText);
+      if (respStatusCode != null && (respStatusCode < 200 || respStatusCode >= 300)) {
+        continue;
+      }
+
+      final href = _directChildElements(resp, 'href').firstOrNull?.innerText.trim() ??
+          resp.findAllElements('href', namespace: '*').firstOrNull?.innerText.trim();
       if (href == null || href.isEmpty) continue;
       // Filter out WebDAV collections (directories) even if named `*.portfolio/` or `*.xml/`.
       if (href.endsWith('/')) continue;
-      final isCollection = resp
-          .findAllElements('resourcetype', namespace: '*')
-          .any((rt) => rt.findAllElements('collection', namespace: '*').isNotEmpty);
-      if (isCollection) continue;
-      final rawSegment = href.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
-      String name;
-      try {
-        name = Uri.decodeComponent(rawSegment);
-      } catch (_) {
-        name = Uri.decodeFull(rawSegment);
+
+      final propstats = _directChildElements(resp, 'propstat').toList();
+      final validProps = <XmlElement>[];
+      if (propstats.isNotEmpty) {
+        for (final ps in propstats) {
+          final psStatusEl = _directChildElements(ps, 'status').firstOrNull;
+          final psStatusCode = _parseDavStatusCode(psStatusEl?.innerText);
+          if (psStatusCode != null && (psStatusCode < 200 || psStatusCode >= 300)) {
+            continue;
+          }
+          validProps.addAll(_directChildElements(ps, 'prop'));
+        }
+        // If every propstat on this response was non-2xx (e.g. 404/403), skip the entry.
+        if (validProps.isEmpty) continue;
+      } else {
+        validProps.add(resp);
       }
+
+      final isCollection = validProps.any(
+        (prop) => prop
+            .findAllElements('resourcetype', namespace: '*')
+            .any((rt) => rt.findAllElements('collection', namespace: '*').isNotEmpty),
+      );
+      if (isCollection) continue;
+
+      // Validate that the PROPFIND <D:href> stays strictly within `baseUrl` with no
+      // query/fragment smuggling or traversal before exposing it to callers.
+      final Uri validatedUri;
+      try {
+        validatedUri = _resolveFileUri(baseUrl, href);
+      } catch (_) {
+        continue;
+      }
+
+      final rawSegment =
+          validatedUri.path.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
+      final name = _safeDecodeUriSegment(rawSegment);
       final lower = name.toLowerCase();
       if (!lower.endsWith('.portfolio') && !lower.endsWith('.xml')) continue;
 
-      final etag = resp.findAllElements('getetag', namespace: '*').firstOrNull?.innerText.trim();
-      final lenStr =
-          resp.findAllElements('getcontentlength', namespace: '*').firstOrNull?.innerText.trim();
+      String? etag;
+      String? lenStr;
+      for (final prop in validProps) {
+        if (etag == null) {
+          final rawEtag =
+              prop.findAllElements('getetag', namespace: '*').firstOrNull?.innerText.trim();
+          if (rawEtag != null && rawEtag.isNotEmpty) {
+            etag = rawEtag;
+          }
+        }
+        if (lenStr == null) {
+          final rawLen = prop
+              .findAllElements('getcontentlength', namespace: '*')
+              .firstOrNull
+              ?.innerText
+              .trim();
+          if (rawLen != null && rawLen.isNotEmpty) {
+            lenStr = rawLen;
+          }
+        }
+      }
 
       entries.add(
         WebDavFileEntry(
@@ -222,7 +332,7 @@ class WebDavSyncService {
     final req = http.Request('GET', targetUri)
       ..followRedirects = false
       ..headers.addAll(_authHeaders(username, password));
-    final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
+    final streamed = await _http.send(req).timeout(_streamChunkTimeout);
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
       await _drainSafely(streamed.stream);
       throw const FormatException(
@@ -274,6 +384,9 @@ class WebDavSyncService {
     bool forceOverwrite = false,
   }) async {
     _validateHttpsUrl(baseUrl);
+    if (bytes.length > maxUploadBytes) {
+      throw const FormatException('WebDAV upload file too large (> 100 MB).');
+    }
     final targetUri = _resolveFileUri(baseUrl, fileName);
     final headers = <String, String>{
       ..._authHeaders(username, password),
@@ -319,7 +432,11 @@ class WebDavSyncService {
       ..followRedirects = false
       ..headers.addAll(headers)
       ..bodyBytes = bytes;
-    final streamed = await _http.send(req).timeout(const Duration(seconds: 25));
+    final uploadTimeout = computeUploadTimeout(
+      bytes.length,
+      maxTimeout: _totalTransferTimeout,
+    );
+    final streamed = await _http.send(req).timeout(uploadTimeout);
     // Always drain response stream with a bounded timeout so the socket is returned safely.
     await _drainSafely(streamed.stream);
 
@@ -438,18 +555,29 @@ class WebDavSyncService {
   }
 
   Uri _resolveFileUri(String baseUrl, String hrefOrName) {
+    _validateHttpsUrl(baseUrl);
     final base = Uri.parse(baseUrl.endsWith('/') ? baseUrl : '$baseUrl/');
+    final sanitizedHref = hrefOrName.replaceAllMapped(
+      RegExp(r'%(?![0-9A-Fa-f]{2})'),
+      (_) => '%25',
+    );
     // RFC 3986 resolution via Uri.resolve preserves percent-encoding on leading-slash
     // PROPFIND <D:href> values (e.g., `/dav/My%20Portfolio.portfolio` stays `%20`,
     // never double-encoded to `%2520` as Uri.replace(path: ...) would do), while still
     // safely encoding unencoded spaces/UTF-8 accents and supporting full & relative URLs.
-    final resolved = base.resolve(hrefOrName);
+    final resolved = base.resolve(sanitizedHref);
 
-    // Strict SSRF & HTTP-downgrade protection: never send Basic Auth credentials
-    // over cleartext HTTP or to a different host/port than the configured WebDAV server!
+    // Strict SSRF, credential-injection, and HTTP-downgrade protection: never send
+    // Basic Auth credentials over cleartext HTTP, with embedded userInfo, or to a
+    // different host/port than the configured WebDAV server!
     if (resolved.scheme.toLowerCase() != 'https') {
       throw const FormatException(
         'WebDAV security: redirect to non-HTTPS protocol blocked.',
+      );
+    }
+    if (base.userInfo.isNotEmpty || resolved.userInfo.isNotEmpty) {
+      throw const FormatException(
+        'WebDAV security: embedded credentials (userInfo) in target URI blocked.',
       );
     }
     if (resolved.host.toLowerCase() != base.host.toLowerCase() || resolved.port != base.port) {
@@ -457,6 +585,44 @@ class WebDavSyncService {
         'WebDAV security: redirect to external host blocked.',
       );
     }
-    return resolved;
+    if (resolved.hasQuery || resolved.hasFragment) {
+      throw const FormatException(
+        'WebDAV security: query strings and fragments in target URI blocked.',
+      );
+    }
+
+    // Enforce strict base-path containment after canonicalizing dot-segments and
+    // decoding path segments so `..`, sibling prefixes (`/dav-evil/`), and
+    // percent-encoded traversal (`%2e%2e`, `%2f`, `%5c`) can never escape the
+    // configured WebDAV folder.
+    final normBase = base.normalizePath();
+    final normResolved = resolved.normalizePath();
+    final baseSegs = normBase.pathSegments.where((s) => s.isNotEmpty).toList();
+    final resolvedSegs = normResolved.pathSegments.where((s) => s.isNotEmpty).toList();
+
+    for (final seg in [...baseSegs, ...resolvedSegs]) {
+      if (seg == '.' ||
+          seg == '..' ||
+          seg.contains('/') ||
+          seg.contains('\\') ||
+          seg.contains('\x00')) {
+        throw const FormatException(
+          'WebDAV security: path traversal segment blocked.',
+        );
+      }
+    }
+    if (resolvedSegs.length <= baseSegs.length || normResolved.path.endsWith('/')) {
+      throw const FormatException(
+        'WebDAV security: target path must stay inside the configured WebDAV base directory.',
+      );
+    }
+    for (int i = 0; i < baseSegs.length; i++) {
+      if (resolvedSegs[i] != baseSegs[i]) {
+        throw const FormatException(
+          'WebDAV security: cross-directory traversal outside base path blocked.',
+        );
+      }
+    }
+    return normResolved;
   }
 }

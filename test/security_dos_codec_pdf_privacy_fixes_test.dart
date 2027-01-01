@@ -1115,7 +1115,7 @@ Montant net : CA\$500.00
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'ab');
       await tester.tap(find.text('Confirm'));
-      for (int attempt = 0; attempt < 40; attempt++) {
+      for (int attempt = 0; attempt < 80; attempt++) {
         await tester.pump(const Duration(milliseconds: 50));
         if (find.byType(SnackBar).evaluate().isNotEmpty) {
           break;

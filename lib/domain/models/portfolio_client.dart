@@ -481,9 +481,11 @@ class PortfolioClient {
     'ILX': ('ILS', 100.0),
     'ILx': ('ILS', 100.0),
     'USc': ('USD', 100.0),
+    'USC': ('USD', 100.0),
     'USX': ('USD', 100.0),
     'USx': ('USD', 100.0),
     'EUc': ('EUR', 100.0),
+    'EUC': ('EUR', 100.0),
     'EUX': ('EUR', 100.0),
     'EUx': ('EUR', 100.0),
   };
