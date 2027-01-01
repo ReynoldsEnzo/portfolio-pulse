@@ -5,6 +5,7 @@ import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../state/portfolio_providers.dart';
@@ -31,14 +32,14 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
     final client = ref.watch(portfolioProvider.select((s) => s.client));
     final stmt = ref.watch(statementOfAssetsProvider);
     final discreet = ref.watch(appSettingsProvider.select((s) => s.discreetMode));
+    final l10n = context.l10n;
 
     if (client == null || stmt == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return PortfolioScreenGuard(title: '${l10n.taxonomies} & ${l10n.rebalancing}');
     }
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
-    final l10n = context.l10n;
     final taxonomies = client.taxonomies;
 
     if (_selectedIdx >= taxonomies.length) _selectedIdx = 0;
@@ -181,7 +182,12 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                                   ),
                                 ),
                                 TextButton.icon(
-                                  onPressed: () => _showAddCategoryDialog(context, ref, activeTax),
+                                  onPressed: () => _showAddCategoryDialog(
+                                    context,
+                                    ref,
+                                    taxonomyId: activeTax.id,
+                                    parentClassificationId: activeTax.root.id,
+                                  ),
                                   icon: const Icon(Icons.add_rounded, size: 18),
                                   label: Text(l10n.taxoAddCategoryButton),
                                 ),
@@ -215,7 +221,12 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
                                 padding: EdgeInsets.only(left: indent, bottom: 10),
                                 child: FintechCard(
                                   padding: const EdgeInsets.all(14),
-                                  onTap: () => _showEditCategorySheet(context, ref, node.classification),
+                                  onTap: () => _showEditCategorySheet(
+                                    context,
+                                    ref,
+                                    taxonomyId: activeTax.id,
+                                    classificationId: node.classification.id,
+                                  ),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
@@ -363,12 +374,11 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
     );
     if (name == null || name.isEmpty || !context.mounted) return;
     try {
-      await ref.read(portfolioCrudProvider).saveTaxonomy(
-            Taxonomy(
-              name: name,
-              dimensions: [name],
-              root: Classification(name: name, weight: 10000),
-            ),
+      await ref.read(portfolioCrudProvider).createTaxonomy(
+            name: name,
+            dimensions: [name],
+            rootName: name,
+            rootWeight: PpScale.weightFactor,
           );
     } catch (e) {
       if (context.mounted) {
@@ -377,19 +387,24 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
     }
   }
 
-  Future<void> _showAddCategoryDialog(BuildContext context, WidgetRef ref, Taxonomy tax) async {
+  Future<void> _showAddCategoryDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    required String taxonomyId,
+    required String parentClassificationId,
+  }) async {
     final result = await showDialog<({String name, double targetPct})>(
       context: context,
       builder: (_) => const _AddCategoryDialog(),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    final child = Classification(
-      name: result.name,
-      weight: (result.targetPct * 100).round().clamp(0, 10000),
-      rank: tax.root.children.length,
-    );
     try {
-      await ref.read(portfolioCrudProvider).addClassification(tax.root, child);
+      await ref.read(portfolioCrudProvider).addClassification(
+            taxonomyId: taxonomyId,
+            parentClassificationId: parentClassificationId,
+            name: result.name,
+            weight: (result.targetPct * 100).round().clamp(0, PpScale.weightFactor),
+          );
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -399,15 +414,17 @@ class _TaxonomiesScreenState extends ConsumerState<TaxonomiesScreen> {
 
   Future<void> _showEditCategorySheet(
     BuildContext context,
-    WidgetRef ref,
-    Classification cls,
-  ) async {
-    final client = ref.read(portfolioProvider).client;
-    if (client == null) return;
+    WidgetRef ref, {
+    required String taxonomyId,
+    required String classificationId,
+  }) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _EditCategorySheet(client: client, cls: cls),
+      builder: (_) => _EditCategorySheet(
+        taxonomyId: taxonomyId,
+        classificationId: classificationId,
+      ),
     );
   }
 }
@@ -516,10 +533,13 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
 }
 
 class _EditCategorySheet extends ConsumerStatefulWidget {
-  final PortfolioClient client;
-  final Classification cls;
+  final String taxonomyId;
+  final String classificationId;
 
-  const _EditCategorySheet({required this.client, required this.cls});
+  const _EditCategorySheet({
+    required this.taxonomyId,
+    required this.classificationId,
+  });
 
   @override
   ConsumerState<_EditCategorySheet> createState() => _EditCategorySheetState();
@@ -532,8 +552,12 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
   @override
   void initState() {
     super.initState();
+    final initialCls = ref.read(portfolioProvider).client?.findClassificationById(
+          widget.classificationId,
+          taxonomyId: widget.taxonomyId,
+        );
     _targetCtrl = TextEditingController(
-      text: (widget.cls.targetWeightRatio * 100).toStringAsFixed(1),
+      text: ((initialCls?.targetWeightRatio ?? 0.0) * 100).toStringAsFixed(1),
     );
   }
 
@@ -546,8 +570,15 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final cls = widget.cls;
-    final client = widget.client;
+    final pState = ref.watch(portfolioProvider);
+    final client = pState.client;
+    final cls = client?.findClassificationById(
+      widget.classificationId,
+      taxonomyId: widget.taxonomyId,
+    );
+    if (client == null || cls == null) {
+      return const SizedBox.shrink();
+    }
     final assignedSecurityUuids = <String>{
       for (final a in cls.assignments)
         if (a.vehicleType == InvestmentVehicleType.security) a.vehicleUuid,
@@ -594,9 +625,11 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
                             return;
                           }
                           try {
-                            await ref
-                                .read(portfolioCrudProvider)
-                                .updateClassificationTargetWeight(cls, (pct * 100).round());
+                            await ref.read(portfolioCrudProvider).updateClassificationTargetWeight(
+                                  widget.classificationId,
+                                  (pct * 100).round(),
+                                  taxonomyId: widget.taxonomyId,
+                                );
                             if (context.mounted) Navigator.pop(context);
                           } catch (e) {
                             if (context.mounted) {
@@ -625,9 +658,10 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
                   onChanged: (_) async {
                     try {
                       await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
-                            cls,
+                            widget.classificationId,
                             InvestmentVehicleType.security,
                             s.uuid,
+                            taxonomyId: widget.taxonomyId,
                           );
                     } catch (e) {
                       if (context.mounted) {
@@ -656,9 +690,10 @@ class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
                   onChanged: (_) async {
                     try {
                       await ref.read(portfolioCrudProvider).toggleVehicleAssignment(
-                            cls,
+                            widget.classificationId,
                             InvestmentVehicleType.account,
                             a.uuid,
+                            taxonomyId: widget.taxonomyId,
                           );
                     } catch (e) {
                       if (context.mounted) {

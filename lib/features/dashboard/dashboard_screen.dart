@@ -166,13 +166,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     ),
                     Text(
                       pState.activeEntry?.safUri != null
-                          ? '${l10n.statusSafLinked} • $curr'
+                          ? (pState.activeEntry?.hasUnsyncedChanges == true
+                              ? '${l10n.statusSafLinked} • ${l10n.statusUnsynced} • $curr'
+                              : '${l10n.statusSafLinked} • $curr')
                           : pState.activeEntry?.driveFileId != null
                               ? (pState.activeEntry?.hasUnsyncedChanges == true
                                   ? '${l10n.statusUnsynced} • $curr'
                                   : '${l10n.statusSynced} • $curr')
                               : pState.activeEntry?.webdavHref != null
-                                  ? (pState.activeEntry?.hasUnsyncedChanges == true
+                                  ? (pState.activeEntry?.hasWebDavUnsyncedChanges == true
                                       ? 'WebDAV • ${l10n.statusUnsynced} • $curr'
                                       : 'WebDAV • ${l10n.statusSynced} • $curr')
                                   : '${l10n.statusLocal} • $curr',

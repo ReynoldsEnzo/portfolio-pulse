@@ -472,6 +472,7 @@ class LiveQuoteService {
         double scale,
         bool hasSplitEvent,
         bool hasDividendEvent,
+        DateTime? latestAdjustmentEventDate,
       })?> _fetchYahooChart(
     Security sec,
     String symbol,
@@ -550,6 +551,32 @@ class LiveQuoteService {
     final dividends = events?['dividends'] as Map<String, dynamic>?;
     final hasDividendEvent = dividends != null && dividends.isNotEmpty;
 
+    DateTime? latestAdjustmentEventDate;
+    void recordEventDates(Map<String, dynamic>? eventMap) {
+      if (eventMap == null) return;
+      for (final entry in eventMap.entries) {
+        int? epochSec;
+        if (entry.value is Map<String, dynamic>) {
+          final rawDate = (entry.value as Map<String, dynamic>)['date'];
+          if (rawDate is num && rawDate.isFinite) epochSec = rawDate.toInt();
+        }
+        epochSec ??= int.tryParse(entry.key);
+        if (epochSec != null && epochSec > 0) {
+          final day = exchangeLocalDate(
+            epochSec,
+            gmtOffsetSeconds: gmtOffset,
+            exchangeTimezoneName: tzName,
+          );
+          if (latestAdjustmentEventDate == null || day.isAfter(latestAdjustmentEventDate!)) {
+            latestAdjustmentEventDate = day;
+          }
+        }
+      }
+    }
+
+    recordEventDates(splits);
+    if (useAdjClose) recordEventDates(dividends);
+
     final batch = <DateTime, double>{};
     DateTime? earliestHistoricalDate;
     DateTime? newestHistoricalDate;
@@ -593,6 +620,7 @@ class LiveQuoteService {
       scale: scale,
       hasSplitEvent: hasSplitEvent,
       hasDividendEvent: hasDividendEvent,
+      latestAdjustmentEventDate: latestAdjustmentEventDate,
     );
   }
 
@@ -639,7 +667,44 @@ class LiveQuoteService {
     // Detect retroactive stock split (and, for YAHOO-ADJUSTEDCLOSE, dividend) adjustments.
     // Yahoo v8 rescales all historical closes by the split/dividend factor; overwriting
     // only a short '1mo' window while leaving older stored prices unadjusted injects a cliff.
-    bool isSplitAdjusted = fetched.hasSplitEvent || (useAdjClose && fetched.hasDividendEvent);
+    // Only mark `isSplitAdjusted` when an actual price-scale shift is detected against
+    // existing effective or persisted prices (never sticky just because Yahoo included
+    // historical split/dividend metadata in a window whose prices already match).
+    final ratioThreshold = useAdjClose ? 0.001 : 0.15;
+
+    ({
+      List<(DateTime date, double ratio)> overlapByDate,
+      double? medianRatio,
+      double? boundaryRatio,
+      bool medianShifted,
+      bool boundaryShifted,
+    }) analyzeOverlapAgainst(
+      Map<DateTime, double> candidateBatch,
+      Map<int, double> referenceByKey,
+    ) {
+      final overlap = <(DateTime date, double ratio)>[];
+      for (final entry in candidateBatch.entries) {
+        final oldVal = referenceByKey[_dayKey(entry.key)];
+        if (oldVal != null && oldVal > 1e-9) {
+          overlap.add((entry.key, entry.value / oldVal));
+        }
+      }
+      overlap.sort((a, b) => a.$1.compareTo(b.$1));
+      final sortedRatios = [for (final e in overlap) e.$2]..sort();
+      final double? median =
+          sortedRatios.isNotEmpty ? sortedRatios[sortedRatios.length ~/ 2] : null;
+      final double? boundary = overlap.isNotEmpty ? overlap.first.$2 : null;
+      return (
+        overlapByDate: overlap,
+        medianRatio: median,
+        boundaryRatio: boundary,
+        medianShifted: median != null && (median - 1.0).abs() > ratioThreshold,
+        boundaryShifted: boundary != null && (boundary - 1.0).abs() > ratioThreshold,
+      );
+    }
+
+    bool effectiveShifted = false;
+    bool persistedShifted = false;
     if (updateHistorical &&
         batch.isNotEmpty &&
         earliestBatchDate != null &&
@@ -648,42 +713,19 @@ class LiveQuoteService {
       final existingByKey = <int, double>{
         for (final p in sec.prices) _dayKey(p.date): p.value,
       };
-      final ratioThreshold = useAdjClose ? 0.001 : 0.15;
 
-      ({
-        List<(DateTime date, double ratio)> overlapByDate,
-        double? medianRatio,
-        double? boundaryRatio,
-        bool medianShifted,
-        bool boundaryShifted,
-      }) analyzeOverlap(Map<DateTime, double> candidateBatch) {
-        final overlap = <(DateTime date, double ratio)>[];
-        for (final entry in candidateBatch.entries) {
-          final oldVal = existingByKey[_dayKey(entry.key)];
-          if (oldVal != null && oldVal > 1e-9) {
-            overlap.add((entry.key, entry.value / oldVal));
-          }
-        }
-        overlap.sort((a, b) => a.$1.compareTo(b.$1));
-        final sortedRatios = [for (final e in overlap) e.$2]..sort();
-        final double? median =
-            sortedRatios.isNotEmpty ? sortedRatios[sortedRatios.length ~/ 2] : null;
-        final double? boundary = overlap.isNotEmpty ? overlap.first.$2 : null;
-        return (
-          overlapByDate: overlap,
-          medianRatio: median,
-          boundaryRatio: boundary,
-          medianShifted: median != null && (median - 1.0).abs() > ratioThreshold,
-          boundaryShifted: boundary != null && (boundary - 1.0).abs() > ratioThreshold,
-        );
-      }
-
-      var analysis = analyzeOverlap(batch);
-      final bool eventTriggered =
+      var analysis = analyzeOverlapAgainst(batch, existingByKey);
+      final bool hasRelevantEvent =
           fetched.hasSplitEvent || (useAdjClose && fetched.hasDividendEvent);
+      // Only let event metadata trigger a `'max'` verification fetch when older stored
+      // prices exist AND we have no pre-event overlap already proving they are adjusted.
+      final bool eventNeedsMaxCheck = hasRelevantEvent &&
+          hasOlderExistingPrices &&
+          (analysis.overlapByDate.isEmpty ||
+              fetched.latestAdjustmentEventDate == null ||
+              !analysis.overlapByDate.first.$1.isBefore(fetched.latestAdjustmentEventDate!));
 
-      if (analysis.medianShifted || analysis.boundaryShifted || eventTriggered) {
-        isSplitAdjusted = true;
+      if (analysis.medianShifted || analysis.boundaryShifted || eventNeedsMaxCheck) {
         if (hasOlderExistingPrices && range != 'max') {
           try {
             final fullFetch = await _fetchYahooChart(
@@ -701,19 +743,22 @@ class LiveQuoteService {
               // Recompute overlap ratios against the newly fetched 'max' series so
               // pre-'max' manual points are rescaled by the true left-boundary ratio,
               // never by a stale short-window ('1mo') ratio.
-              analysis = analyzeOverlap(batch);
+              analysis = analyzeOverlapAgainst(batch, existingByKey);
             }
           } catch (_) {
             // Fall back to rescaling remaining older stored quotes below
           }
         }
 
+        effectiveShifted = analysis.medianShifted || analysis.boundaryShifted;
+
         // If stored prices still predate the earliest returned Yahoo quote (e.g. pre-Yahoo
         // manual history or partial feed), rescale those older points using the consistent
         // left-boundary adjustment ratio so no artificial split/dividend cliff remains.
         final rescaleRatio =
             analysis.boundaryShifted ? analysis.boundaryRatio : analysis.medianRatio;
-        if (earliestBatchDate != null &&
+        if (effectiveShifted &&
+            earliestBatchDate != null &&
             rescaleRatio != null &&
             analysis.overlapByDate.isNotEmpty &&
             (rescaleRatio - 1.0).abs() > ratioThreshold) {
@@ -736,6 +781,16 @@ class LiveQuoteService {
       }
     }
 
+    if (updateHistorical && batch.isNotEmpty && sec.persistedPrices.isNotEmpty) {
+      final persistedByKey = <int, double>{
+        for (final p in sec.persistedPrices) _dayKey(p.date): p.value,
+      };
+      final persistedAnalysis = analyzeOverlapAgainst(batch, persistedByKey);
+      persistedShifted = persistedAnalysis.medianShifted || persistedAnalysis.boundaryShifted;
+    }
+
+    final bool isSplitAdjusted = effectiveShifted || persistedShifted;
+
     final meta = fetched.meta;
     final gmtOffset = fetched.gmtOffset;
     final tzName = fetched.tzName;
@@ -749,6 +804,7 @@ class LiveQuoteService {
         overwriteExisting: true,
         updateLatestFromNewest: false,
         isSplitAdjusted: isSplitAdjusted,
+        replaceExistingCachedPrices: effectiveShifted,
       );
       updated = true;
     }
@@ -780,6 +836,7 @@ class LiveQuoteService {
           low: (dayLow != null && dayLow > 0) ? dayLow * scale : null,
           volume: volume,
           fetchedAt: now.toUtc(),
+          forceOverwrite: isSplitAdjusted,
         );
         if (appliedLatest) updated = true;
       } else if (newestHistoricalDate != null) {
@@ -787,11 +844,12 @@ class LiveQuoteService {
         final curLatestDay = sec.latest == null
             ? null
             : DateTime(sec.latest!.date.year, sec.latest!.date.month, sec.latest!.date.day);
-        if (curLatestDay == null || !newestHistoricalDate.isBefore(curLatestDay)) {
+        if (isSplitAdjusted || curLatestDay == null || !newestHistoricalDate.isBefore(curLatestDay)) {
           final appliedLatest = sec.applyCachedLatestPrice(
             newestHistoricalDate,
             newestVal,
             fetchedAt: now.toUtc(),
+            forceOverwrite: isSplitAdjusted,
           );
           if (appliedLatest) updated = true;
         }
@@ -1075,17 +1133,29 @@ class LiveQuoteService {
   }) async {
     final symbol = Uri.encodeComponent('$from$to=X');
     final pairKey = '$from/$to';
-    final existing = client.exchangeRates[pairKey];
+    final inversePairKey = '$to/$from';
+    final directExisting = client.exchangeRates[pairKey];
+    final inverseExisting = client.exchangeRates[inversePairKey];
     DateTime? firstFxDate;
     DateTime? latestFxDate;
-    if (existing != null && existing.isNotEmpty) {
-      firstFxDate = existing.keys.reduce((a, b) => a.isBefore(b) ? a : b);
-      latestFxDate = existing.keys.reduce((a, b) => a.isAfter(b) ? a : b);
+    final coveredDayKeys = <int>{};
+    void recordCoverage(Map<DateTime, double>? series) {
+      if (series == null || series.isEmpty) return;
+      for (final dt in series.keys) {
+        final day = DateTime(dt.year, dt.month, dt.day);
+        coveredDayKeys.add(_dayKey(day));
+        if (firstFxDate == null || day.isBefore(firstFxDate!)) firstFxDate = day;
+        if (latestFxDate == null || day.isAfter(latestFxDate!)) latestFxDate = day;
+      }
     }
+
+    recordCoverage(directExisting);
+    recordCoverage(inverseExisting);
+
     final range = chooseAdaptiveRange(
       latestFxDate,
       firstPriceDate: firstFxDate,
-      existingPriceCount: existing?.length ?? 0,
+      existingPriceCount: coveredDayKeys.length,
       earliestNeededDate: earliestNeededDate,
       now: _now(),
     );
@@ -1117,7 +1187,7 @@ class LiveQuoteService {
         : null;
     final closes = quotes?['close'] as List<dynamic>?;
 
-    bool updated = false;
+    final fxBatch = <DateTime, double>{};
     if (timestamps != null && closes != null) {
       for (int i = 0; i < timestamps.length && i < closes.length; i++) {
         final rawTs = timestamps[i];
@@ -1133,11 +1203,12 @@ class LiveQuoteService {
             gmtOffsetSeconds: gmtOffset,
             exchangeTimezoneName: tzName,
           );
-          client.setExchangeRate(pairKey, dt, c.toDouble());
-          updated = true;
+          fxBatch[dt] = c.toDouble();
         }
       }
     }
-    return updated;
+    if (fxBatch.isEmpty) return false;
+    client.upsertExchangeRateSeries(pairKey, fxBatch);
+    return true;
   }
 }

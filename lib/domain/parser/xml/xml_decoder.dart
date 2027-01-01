@@ -46,6 +46,7 @@ class _XmlDecoder {
     final securitiesEl =
         rawSecuritiesEl != null ? _resolveXStreamRef(rawSecuritiesEl, idMap) : null;
     if (securitiesEl != null) {
+      final seenSecurityEls = Set<XmlElement>.identity();
       elementToRefToken[securitiesEl] = 'section:securities';
       elementToRefToken[rawSecuritiesEl!] = 'section:securities';
       for (final rawSecEl in securitiesEl.childElements.where((e) => e.name.local == 'security')) {
@@ -55,6 +56,14 @@ class _XmlDecoder {
             'Unresolved XStream <security> reference '
             '"${rawSecEl.getAttribute('reference')}" in <securities>.',
           );
+        }
+        if (!seenSecurityEls.add(secEl)) {
+          final existingUuid = securityElementToUuid[secEl];
+          if (existingUuid != null) {
+            securityElementToUuid[rawSecEl] = existingUuid;
+            elementToRefToken[rawSecEl] = 'security:$existingUuid';
+          }
+          continue;
         }
         final sec = _parseSecurity(
           secEl,
@@ -125,6 +134,7 @@ class _XmlDecoder {
       };
       elementToRefToken[accountsEl] = 'section:accounts';
       elementToRefToken[rawAccountsEl!] = 'section:accounts';
+      final seenAccountEls = Set<XmlElement>.identity();
       for (final rawAccEl in accountsEl.childElements.where((e) => e.name.local == 'account')) {
         final accEl = _resolveXStreamRef(rawAccEl, idMap);
         if (accEl == null) {
@@ -132,6 +142,14 @@ class _XmlDecoder {
             'Unresolved XStream <account> reference '
             '"${rawAccEl.getAttribute('reference')}" in <accounts>.',
           );
+        }
+        if (!seenAccountEls.add(accEl)) {
+          final existingUuid = accountElementToUuid[accEl];
+          if (existingUuid != null) {
+            accountElementToUuid[rawAccEl] = existingUuid;
+            elementToRefToken[rawAccEl] = 'account:$existingUuid';
+          }
+          continue;
         }
         final acc = Account(
           uuid: _XmlCodecHelpers._childText(accEl, 'uuid'),
@@ -201,6 +219,7 @@ class _XmlDecoder {
       };
       elementToRefToken[portfoliosEl] = 'section:portfolios';
       elementToRefToken[rawPortfoliosEl!] = 'section:portfolios';
+      final seenPortfolioEls = Set<XmlElement>.identity();
       for (final rawPortEl
           in portfoliosEl.childElements.where((e) => e.name.local == 'portfolio')) {
         final portEl = _resolveXStreamRef(rawPortEl, idMap);
@@ -209,6 +228,14 @@ class _XmlDecoder {
             'Unresolved XStream <portfolio> reference '
             '"${rawPortEl.getAttribute('reference')}" in <portfolios>.',
           );
+        }
+        if (!seenPortfolioEls.add(portEl)) {
+          final existingUuid = portfolioElementToUuid[portEl];
+          if (existingUuid != null) {
+            portfolioElementToUuid[rawPortEl] = existingUuid;
+            elementToRefToken[rawPortEl] = 'portfolio:$existingUuid';
+          }
+          continue;
         }
 
         String? refAccountUuid;
@@ -405,6 +432,7 @@ class _XmlDecoder {
         rawTaxonomiesEl != null ? _resolveXStreamRef(rawTaxonomiesEl, idMap) : null;
     if (taxonomiesEl != null) {
       const knownTaxonomyChildren = {'id', 'name', 'source', 'dimensions', 'root'};
+      final remainingClassificationBudget = [_XmlCodecHelpers._maxClassificationNodes];
       elementToRefToken[taxonomiesEl] = 'section:taxonomies';
       elementToRefToken[rawTaxonomiesEl!] = 'section:taxonomies';
       for (final rawTaxEl in taxonomiesEl.childElements.where((e) => e.name.local == 'taxonomy')) {
@@ -431,6 +459,8 @@ class _XmlDecoder {
           elementToRefToken,
           taxId,
           pendingPreserved,
+          <XmlElement>{},
+          remainingClassificationBudget,
         );
         final taxonomy = Taxonomy(
           id: taxId,
@@ -453,7 +483,14 @@ class _XmlDecoder {
           elementToRefToken[rawRootEl] = 'classification:${taxonomy.id}:${parsedRoot.id}';
         }
         if (taxId == null) {
-          _reindexClassificationTokens(rootEl, parsedRoot, taxonomy.id, elementToRefToken, idMap);
+          _reindexClassificationTokens(
+            rootEl,
+            parsedRoot,
+            taxonomy.id,
+            elementToRefToken,
+            idMap,
+            <XmlElement>{},
+          );
         }
       }
     }
@@ -643,13 +680,14 @@ class _XmlDecoder {
     String taxonomyId,
     Map<XmlElement, String> elementToRefToken,
     Map<String, XmlElement> idMap, [
-    Set<XmlElement>? activeElements,
+    Set<XmlElement>? visitedElements,
     int depth = 0,
   ]) {
     if (depth > _XmlCodecHelpers._maxXmlRecursionDepth) {
       throw const FormatException('Classification hierarchy exceeds maximum recursion depth.');
     }
-    final nextActive = <XmlElement>{...?activeElements, el};
+    final seen = visitedElements ?? <XmlElement>{};
+    if (!seen.add(el)) return;
     elementToRefToken[el] = 'classification:$taxonomyId:${cls.id}';
     final rawChildrenEl = el.getElement('children');
     final childrenEl = rawChildrenEl != null ? _resolveXStreamRef(rawChildrenEl, idMap) : null;
@@ -657,7 +695,7 @@ class _XmlDecoder {
     int idx = 0;
     for (final rawCEl in childrenEl.childElements.where((e) => e.name.local == 'classification')) {
       final cEl = _resolveXStreamRef(rawCEl, idMap);
-      if (cEl != null && !nextActive.contains(cEl) && idx < cls.children.length) {
+      if (cEl != null && !seen.contains(cEl) && idx < cls.children.length) {
         elementToRefToken[rawCEl] = 'classification:$taxonomyId:${cls.children[idx].id}';
         _reindexClassificationTokens(
           cEl,
@@ -665,7 +703,7 @@ class _XmlDecoder {
           taxonomyId,
           elementToRefToken,
           idMap,
-          nextActive,
+          seen,
           depth + 1,
         );
         idx++;
@@ -1368,11 +1406,17 @@ class _XmlDecoder {
     Map<XmlElement, String> elementToRefToken,
     String? taxonomyId,
     List<(List<String>, List<XmlElement>)> pendingPreserved, [
-    Set<XmlElement>? activeElements,
+    Set<XmlElement>? visitedElements,
+    List<int>? remainingBudget,
     int depth = 0,
   ]) {
     if (depth > _XmlCodecHelpers._maxXmlRecursionDepth) {
       throw const FormatException('Classification hierarchy exceeds maximum recursion depth.');
+    }
+    if (remainingBudget != null && --remainingBudget[0] < 0) {
+      throw const FormatException(
+        'Taxonomy classification hierarchy exceeds maximum node limit (possible DAG DoS).',
+      );
     }
     const knownClassificationChildren = {
       'id',
@@ -1387,14 +1431,17 @@ class _XmlDecoder {
     };
     const knownAssignmentChildren = {'investmentVehicle', 'weight', 'rank'};
 
-    final nextActive = <XmlElement>{...?activeElements, el};
+    // Per-taxonomy visited set prevents both cycles and exponential DAG expansion
+    // (a classification XML element can appear at most once within a taxonomy tree).
+    final seen = visitedElements ?? <XmlElement>{};
+    seen.add(el);
     final children = <Classification>[];
     final rawChildrenEl = el.getElement('children');
     final childrenEl = rawChildrenEl != null ? _resolveXStreamRef(rawChildrenEl, idMap) : null;
     if (childrenEl != null) {
       for (final rawCEl in childrenEl.childElements.where((e) => e.name.local == 'classification')) {
         final cEl = _resolveXStreamRef(rawCEl, idMap);
-        if (cEl != null && !nextActive.contains(cEl)) {
+        if (cEl != null && !seen.contains(cEl)) {
           final parsedChild = _parseClassification(
             cEl,
             securityMap,
@@ -1403,7 +1450,8 @@ class _XmlDecoder {
             elementToRefToken,
             taxonomyId,
             pendingPreserved,
-            nextActive,
+            seen,
+            remainingBudget,
             depth + 1,
           );
           children.add(parsedChild);
@@ -1508,7 +1556,8 @@ class _XmlDecoder {
         final rootMatch = RegExp(r'^([^\[]+)(?:\[(\d+)\])?$').firstMatch(segments.first);
         if (rootMatch != null) {
           final rootTag = rootMatch.group(1)!;
-          final rootIdx = rootMatch.group(2) != null ? int.parse(rootMatch.group(2)!) : 1;
+          final rootIdx = rootMatch.group(2) != null ? int.tryParse(rootMatch.group(2)!) : 1;
+          if (rootIdx == null || rootIdx < 1) return null;
           if (rootTag == current.name.local && rootIdx == 1) {
             segments = segments.sublist(1);
           }
@@ -1527,8 +1576,8 @@ class _XmlDecoder {
       final match = RegExp(r'^([^\[]+)(?:\[(\d+)\])?$').firstMatch(segment);
       if (match == null) return null;
       final tagName = match.group(1)!;
-      final targetIndex = match.group(2) != null ? int.parse(match.group(2)!) : 1;
-      if (targetIndex < 1) return null;
+      final targetIndex = match.group(2) != null ? int.tryParse(match.group(2)!) : 1;
+      if (targetIndex == null || targetIndex < 1) return null;
 
       int count = 0;
       XmlElement? found;

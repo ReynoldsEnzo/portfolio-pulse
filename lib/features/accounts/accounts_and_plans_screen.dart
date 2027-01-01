@@ -5,6 +5,7 @@ import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../state/portfolio_providers.dart';
 
@@ -17,12 +18,11 @@ class AccountsAndPlansScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final client = ref.watch(portfolioProvider).client;
     final discreet = ref.watch(appSettingsProvider).discreetMode;
+    final l10n = context.l10n;
 
     if (client == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return PortfolioScreenGuard(title: l10n.accountsTabTitle);
     }
-
-    final l10n = context.l10n;
 
     return DefaultTabController(
       length: 4,
@@ -77,7 +77,7 @@ class _AccountsTab extends ConsumerWidget {
           final acc = client.accounts[i];
           final bal = acc.balanceOn(now);
           return FintechCard(
-            onTap: () => _editAccount(context, ref, existing: acc),
+            onTap: () => _editAccount(context, ref, existingUuid: acc.uuid),
             child: Row(
               children: [
                 const CircleAvatar(
@@ -111,36 +111,39 @@ class _AccountsTab extends ConsumerWidget {
     );
   }
 
-  Future<void> _editAccount(BuildContext context, WidgetRef ref, {Account? existing}) async {
+  Future<void> _editAccount(BuildContext context, WidgetRef ref, {String? existingUuid}) async {
+    final openedEpoch = ref.read(portfolioProvider.notifier).portfolioEpoch;
+    final existing = existingUuid != null ? client.findAccountByUuid(existingUuid) : null;
     final result = await showDialog<({String name, String currency, String? note})>(
       context: context,
       builder: (_) => _AccountEditorDialog(
-        existing: existing,
+        isEdit: existing != null,
+        initialName: existing?.name,
+        initialCurrency: existing?.currencyCode ?? client.baseCurrency,
+        initialNote: existing?.note,
+        currencyLocked: existing != null && existing.transactions.isNotEmpty,
         defaultCurrency: client.baseCurrency,
       ),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    final updated = existing != null
-        ? Account(
-            uuid: existing.uuid,
-            name: result.name,
-            currencyCode:
-                existing.transactions.isNotEmpty ? existing.currencyCode : result.currency,
-            isRetired: existing.isRetired,
-            note: result.note,
-            updatedAt: DateTime.now(),
-            transactions: existing.transactions,
-            preservedChildrenXml: existing.preservedChildrenXml.toList(),
-            preservedProtobufFields: existing.preservedProtobufFields.toList(),
-          )
-        : Account(
-            name: result.name,
-            currencyCode: result.currency,
-            note: result.note,
-            updatedAt: DateTime.now(),
-          );
     try {
-      await ref.read(portfolioCrudProvider).saveAccount(updated);
+      final crud = ref.read(portfolioCrudProvider);
+      if (existingUuid != null) {
+        await crud.updateAccount(
+          uuid: existingUuid,
+          name: result.name,
+          currencyCode: result.currency,
+          note: result.note,
+          clearNote: result.note == null,
+          expectedEpoch: openedEpoch,
+        );
+      } else {
+        await crud.createAccount(
+          name: result.name,
+          currencyCode: result.currency,
+          note: result.note,
+        );
+      }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -171,7 +174,7 @@ class _PortfoliosTab extends ConsumerWidget {
           final p = client.portfolios[i];
           final refAcc = client.findAccountByUuid(p.referenceAccountUuid);
           return FintechCard(
-            onTap: () => _editPortfolio(context, ref, existing: p),
+            onTap: () => _editPortfolio(context, ref, existingUuid: p.uuid),
             child: ListTile(
               contentPadding: EdgeInsets.zero,
               leading: CircleAvatar(
@@ -190,35 +193,45 @@ class _PortfoliosTab extends ConsumerWidget {
     );
   }
 
-  Future<void> _editPortfolio(BuildContext context, WidgetRef ref, {Portfolio? existing}) async {
+  Future<void> _editPortfolio(BuildContext context, WidgetRef ref, {String? existingUuid}) async {
+    final openedEpoch = ref.read(portfolioProvider.notifier).portfolioEpoch;
+    final existing = existingUuid != null ? client.findPortfolioByUuid(existingUuid) : null;
+    final accountOptions = [
+      for (final a in client.accounts) (uuid: a.uuid, name: a.name),
+    ];
     final result = await showDialog<({String name, String? refAccUuid, String? note})>(
       context: context,
       builder: (_) => _PortfolioEditorDialog(
-        client: client,
-        existing: existing,
+        isEdit: existing != null,
+        initialName: existing?.name,
+        initialNote: existing?.note,
+        // Never silently rebind an existing portfolio's null referenceAccountUuid to accounts.first.
+        initialRefAccUuid: existing != null
+            ? existing.referenceAccountUuid
+            : accountOptions.firstOrNull?.uuid,
+        accountOptions: accountOptions,
       ),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    final updated = existing != null
-        ? Portfolio(
-            uuid: existing.uuid,
-            name: result.name,
-            referenceAccountUuid: result.refAccUuid,
-            isRetired: existing.isRetired,
-            note: result.note,
-            updatedAt: DateTime.now(),
-            transactions: existing.transactions,
-            preservedChildrenXml: existing.preservedChildrenXml.toList(),
-            preservedProtobufFields: existing.preservedProtobufFields.toList(),
-          )
-        : Portfolio(
-            name: result.name,
-            referenceAccountUuid: result.refAccUuid,
-            note: result.note,
-            updatedAt: DateTime.now(),
-          );
     try {
-      await ref.read(portfolioCrudProvider).savePortfolio(updated);
+      final crud = ref.read(portfolioCrudProvider);
+      if (existingUuid != null) {
+        await crud.updatePortfolio(
+          uuid: existingUuid,
+          name: result.name,
+          referenceAccountUuid: result.refAccUuid,
+          clearReferenceAccount: result.refAccUuid == null,
+          note: result.note,
+          clearNote: result.note == null,
+          expectedEpoch: openedEpoch,
+        );
+      } else {
+        await crud.createPortfolio(
+          name: result.name,
+          referenceAccountUuid: result.refAccUuid,
+          note: result.note,
+        );
+      }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -238,7 +251,7 @@ class _PlansTab extends ConsumerStatefulWidget {
 }
 
 class _PlansTabState extends ConsumerState<_PlansTab> {
-  final Set<InvestmentPlan> _executingPlans = <InvestmentPlan>{};
+  final Set<String> _executingPlanIds = <String>{};
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +276,7 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
                 final acc = client.findAccountByUuid(plan.accountUuid);
                 final planCurrency =
                     acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
-                final isBusy = _executingPlans.contains(plan);
+                final isBusy = _executingPlanIds.contains(plan.internalId);
                 return FintechCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,13 +312,21 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
                           OutlinedButton.icon(
                             onPressed: isBusy
                                 ? null
-                                : () => _editPlan(context, ref, existing: plan, index: i),
+                                : () => _editPlan(context, ref, existingPlanId: plan.internalId),
                             icon: const Icon(Icons.edit_rounded, size: 16),
                             label: Text(l10n.commonEdit),
                           ),
                           const SizedBox(width: 8),
                           FilledButton.icon(
-                            onPressed: isBusy ? null : () => _confirmAndExecutePlan(client, plan),
+                            onPressed: isBusy
+                                ? null
+                                : () => _confirmAndExecutePlan(
+                                      planId: plan.internalId,
+                                      planName: plan.name,
+                                      securityName: sec?.name ?? l10n.commonSecurity,
+                                      amount: plan.amount,
+                                      currencyCode: planCurrency,
+                                    ),
                             icon: isBusy
                                 ? const SizedBox(
                                     width: 16,
@@ -325,22 +346,22 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
     );
   }
 
-  Future<void> _confirmAndExecutePlan(
-    PortfolioClient client,
-    InvestmentPlan plan,
-  ) async {
-    if (_executingPlans.contains(plan)) return;
+  Future<void> _confirmAndExecutePlan({
+    required String planId,
+    required String planName,
+    required String securityName,
+    required double amount,
+    required String currencyCode,
+  }) async {
+    if (_executingPlanIds.contains(planId)) return;
     final l10n = context.l10n;
-    final sec = client.findSecurityByUuid(plan.securityUuid);
-    final acc = client.findAccountByUuid(plan.accountUuid);
-    final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(l10n.dashExecutePlanTitle(plan.name)),
+        title: Text(l10n.dashExecutePlanTitle(planName)),
         content: Text(
-          '${sec?.name ?? l10n.commonSecurity} • '
-          '${AppFormatters.currency(plan.amount, currencyCode: planCurrency, discreet: widget.discreet)}',
+          '$securityName • '
+          '${AppFormatters.currency(amount, currencyCode: currencyCode, discreet: widget.discreet)}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
@@ -352,14 +373,14 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    if (_executingPlans.contains(plan)) return;
+    if (_executingPlanIds.contains(planId)) return;
 
-    setState(() => _executingPlans.add(plan));
+    setState(() => _executingPlanIds.add(planId));
     try {
-      await ref.read(portfolioCrudProvider).executeInvestmentPlanNow(plan);
+      await ref.read(portfolioCrudProvider).executeInvestmentPlanNow(planId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.accPlanExecutedSnack(plan.name))),
+          SnackBar(content: Text(l10n.accPlanExecutedSnack(planName))),
         );
       }
     } catch (e) {
@@ -370,7 +391,7 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
       }
     } finally {
       if (mounted) {
-        setState(() => _executingPlans.remove(plan));
+        setState(() => _executingPlanIds.remove(planId));
       }
     }
   }
@@ -378,10 +399,21 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
   Future<void> _editPlan(
     BuildContext context,
     WidgetRef ref, {
-    InvestmentPlan? existing,
-    int? index,
+    String? existingPlanId,
   }) async {
+    final openedEpoch = ref.read(portfolioProvider.notifier).portfolioEpoch;
     final client = widget.client;
+    final existing =
+        existingPlanId != null ? client.findPlanByInternalId(existingPlanId) : null;
+    final securityOptions = [
+      for (final s in client.securities) (uuid: s.uuid, name: s.name),
+    ];
+    final portfolioOptions = [
+      for (final p in client.portfolios) (uuid: p.uuid, name: p.name),
+    ];
+    final accountOptions = [
+      for (final a in client.accounts) (uuid: a.uuid, name: a.name),
+    ];
     final result = await showDialog<
         ({
           String name,
@@ -393,29 +425,49 @@ class _PlansTabState extends ConsumerState<_PlansTab> {
         })>(
       context: context,
       builder: (_) => _InvestmentPlanEditorDialog(
-        client: client,
-        existing: existing,
+        isEdit: existing != null,
+        initialName: existing?.name,
+        initialAmount: existing?.amount ?? 200.0,
+        initialFees: existing?.fees ?? 0.0,
+        // Never silently rebind null links on an existing plan to `.first`.
+        initialSecUuid:
+            existing != null ? existing.securityUuid : securityOptions.firstOrNull?.uuid,
+        initialPortUuid:
+            existing != null ? existing.portfolioUuid : portfolioOptions.firstOrNull?.uuid,
+        initialAccUuid:
+            existing != null ? existing.accountUuid : accountOptions.firstOrNull?.uuid,
+        securityOptions: securityOptions,
+        portfolioOptions: portfolioOptions,
+        accountOptions: accountOptions,
       ),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
-    final plan = InvestmentPlan(
-      name: result.name,
-      note: existing?.note,
-      securityUuid: result.secUuid,
-      portfolioUuid: result.portUuid,
-      accountUuid: result.accUuid,
-      autoGenerate: existing?.autoGenerate ?? false,
-      startDate: existing?.startDate ?? DateTime.now(),
-      intervalMonths: existing?.intervalMonths ?? 1,
-      amountRaw: PpScale.doubleToAmount(result.amount),
-      feesRaw: PpScale.doubleToAmount(result.fees),
-      taxesRaw: existing?.taxesRaw ?? 0,
-      transactionUuids: existing?.transactionUuids.toList(),
-      preservedChildrenXml: existing?.preservedChildrenXml.toList(),
-      preservedProtobufFields: existing?.preservedProtobufFields.toList(),
-    );
     try {
-      await ref.read(portfolioCrudProvider).saveInvestmentPlan(plan, replaceIndex: index);
+      final crud = ref.read(portfolioCrudProvider);
+      if (existingPlanId != null) {
+        await crud.updateInvestmentPlan(
+          internalId: existingPlanId,
+          name: result.name,
+          securityUuid: result.secUuid,
+          clearSecurity: result.secUuid == null,
+          portfolioUuid: result.portUuid,
+          clearPortfolio: result.portUuid == null,
+          accountUuid: result.accUuid,
+          clearAccount: result.accUuid == null,
+          amount: result.amount,
+          fees: result.fees,
+          expectedEpoch: openedEpoch,
+        );
+      } else {
+        await crud.createInvestmentPlan(
+          name: result.name,
+          securityUuid: result.secUuid,
+          portfolioUuid: result.portUuid,
+          accountUuid: result.accUuid,
+          amount: result.amount,
+          fees: result.fees,
+        );
+      }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -485,7 +537,12 @@ class _WatchlistsTab extends ConsumerWidget {
                   IconButton(
                     tooltip: l10n.delete,
                     icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                    onPressed: () => _confirmDeleteWatchlist(context, ref, wl, wlIndex),
+                    onPressed: () => _confirmDeleteWatchlist(
+                      context,
+                      ref,
+                      watchlistId: wl.internalId,
+                      watchlistName: wl.name,
+                    ),
                   ),
                 ],
               ),
@@ -527,16 +584,17 @@ class _WatchlistsTab extends ConsumerWidget {
 
   Future<void> _confirmDeleteWatchlist(
     BuildContext context,
-    WidgetRef ref,
-    Watchlist wl,
-    int fallbackIndex,
-  ) async {
+    WidgetRef ref, {
+    required String watchlistId,
+    required String watchlistName,
+  }) async {
+    final openedEpoch = ref.read(portfolioProvider.notifier).portfolioEpoch;
     final l10n = context.l10n;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.accDeleteWatchlistTitle),
-        content: Text(l10n.accDeleteWatchlistBody(wl.name)),
+        content: Text(l10n.accDeleteWatchlistBody(watchlistName)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
           FilledButton(
@@ -548,31 +606,32 @@ class _WatchlistsTab extends ConsumerWidget {
       ),
     );
     if (ok != true || !context.mounted) return;
-    final liveClient = ref.read(portfolioProvider).client;
-    if (liveClient == null) return;
-    final idx = liveClient.watchlists.indexWhere((w) => identical(w, wl));
-    final targetIdx = idx >= 0 ? idx : fallbackIndex;
-    if (targetIdx >= 0 && targetIdx < liveClient.watchlists.length) {
-      try {
-        await ref.read(portfolioCrudProvider).deleteWatchlist(targetIdx);
-      } catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-        }
+    try {
+      await ref.read(portfolioCrudProvider).deleteWatchlist(
+            watchlistId,
+            expectedEpoch: openedEpoch,
+          );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
       }
     }
   }
 
   Future<void> _createWatchlist(BuildContext context, WidgetRef ref) async {
+    final securityOptions = [
+      for (final s in client.securities) (uuid: s.uuid, name: s.name),
+    ];
     final result = await showDialog<({String name, List<String> securityUuids})>(
       context: context,
-      builder: (_) => _CreateWatchlistDialog(client: client),
+      builder: (_) => _CreateWatchlistDialog(securityOptions: securityOptions),
     );
     if (result == null || result.name.isEmpty || !context.mounted) return;
     try {
-      await ref
-          .read(portfolioCrudProvider)
-          .saveWatchlist(Watchlist(name: result.name, securityUuids: result.securityUuids));
+      await ref.read(portfolioCrudProvider).createWatchlist(
+            name: result.name,
+            securityUuids: result.securityUuids,
+          );
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -582,10 +641,21 @@ class _WatchlistsTab extends ConsumerWidget {
 }
 
 class _AccountEditorDialog extends StatefulWidget {
-  final Account? existing;
+  final bool isEdit;
+  final String? initialName;
+  final String initialCurrency;
+  final String? initialNote;
+  final bool currencyLocked;
   final String defaultCurrency;
 
-  const _AccountEditorDialog({this.existing, required this.defaultCurrency});
+  const _AccountEditorDialog({
+    required this.isEdit,
+    this.initialName,
+    required this.initialCurrency,
+    this.initialNote,
+    required this.currencyLocked,
+    required this.defaultCurrency,
+  });
 
   @override
   State<_AccountEditorDialog> createState() => _AccountEditorDialogState();
@@ -599,9 +669,9 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   @override
   void initState() {
     super.initState();
-    _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
-    _currCtrl = TextEditingController(text: widget.existing?.currencyCode ?? widget.defaultCurrency);
-    _noteCtrl = TextEditingController(text: widget.existing?.note ?? '');
+    _nameCtrl = TextEditingController(text: widget.initialName ?? '');
+    _currCtrl = TextEditingController(text: widget.initialCurrency);
+    _noteCtrl = TextEditingController(text: widget.initialNote ?? '');
   }
 
   @override
@@ -615,9 +685,9 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final currencyLocked = widget.existing != null && widget.existing!.transactions.isNotEmpty;
+    final currencyLocked = widget.currencyLocked;
     return AlertDialog(
-      title: Text(widget.existing == null ? l10n.accNewCashAccountTitle : l10n.accEditAccountTitle),
+      title: Text(widget.isEdit ? l10n.accEditAccountTitle : l10n.accNewCashAccountTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -638,7 +708,7 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
           onPressed: () => Navigator.pop(context, (
             name: _nameCtrl.text.trim(),
             currency: currencyLocked
-                ? widget.existing!.currencyCode
+                ? widget.initialCurrency
                 : PortfolioClient.normalizeCurrencyCode(
                     _currCtrl.text,
                     fallback: widget.defaultCurrency,
@@ -653,10 +723,19 @@ class _AccountEditorDialogState extends State<_AccountEditorDialog> {
 }
 
 class _PortfolioEditorDialog extends StatefulWidget {
-  final PortfolioClient client;
-  final Portfolio? existing;
+  final bool isEdit;
+  final String? initialName;
+  final String? initialNote;
+  final String? initialRefAccUuid;
+  final List<({String uuid, String name})> accountOptions;
 
-  const _PortfolioEditorDialog({required this.client, this.existing});
+  const _PortfolioEditorDialog({
+    required this.isEdit,
+    this.initialName,
+    this.initialNote,
+    this.initialRefAccUuid,
+    required this.accountOptions,
+  });
 
   @override
   State<_PortfolioEditorDialog> createState() => _PortfolioEditorDialogState();
@@ -670,9 +749,9 @@ class _PortfolioEditorDialogState extends State<_PortfolioEditorDialog> {
   @override
   void initState() {
     super.initState();
-    _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
-    _noteCtrl = TextEditingController(text: widget.existing?.note ?? '');
-    _refAccUuid = widget.existing?.referenceAccountUuid ?? widget.client.accounts.firstOrNull?.uuid;
+    _nameCtrl = TextEditingController(text: widget.initialName ?? '');
+    _noteCtrl = TextEditingController(text: widget.initialNote ?? '');
+    _refAccUuid = widget.initialRefAccUuid;
   }
 
   @override
@@ -686,19 +765,21 @@ class _PortfolioEditorDialogState extends State<_PortfolioEditorDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return AlertDialog(
-      title: Text(widget.existing == null ? l10n.accNewPortfolioTitle : l10n.accEditPortfolioTitle),
+      title: Text(widget.isEdit ? l10n.accEditPortfolioTitle : l10n.accNewPortfolioTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
           const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
+          DropdownButtonFormField<String?>(
             initialValue:
-                widget.client.accounts.any((a) => a.uuid == _refAccUuid) ? _refAccUuid : null,
+                widget.accountOptions.any((a) => a.uuid == _refAccUuid) ? _refAccUuid : null,
             decoration: InputDecoration(labelText: l10n.accReferenceAccountLabel),
-            items: widget.client.accounts
-                .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
-                .toList(),
+            items: [
+              DropdownMenuItem<String?>(value: null, child: Text(l10n.commonNone)),
+              ...widget.accountOptions
+                  .map((a) => DropdownMenuItem<String?>(value: a.uuid, child: Text(a.name))),
+            ],
             onChanged: (v) => setState(() => _refAccUuid = v),
           ),
           const SizedBox(height: 10),
@@ -721,10 +802,29 @@ class _PortfolioEditorDialogState extends State<_PortfolioEditorDialog> {
 }
 
 class _InvestmentPlanEditorDialog extends StatefulWidget {
-  final PortfolioClient client;
-  final InvestmentPlan? existing;
+  final bool isEdit;
+  final String? initialName;
+  final double initialAmount;
+  final double initialFees;
+  final String? initialSecUuid;
+  final String? initialPortUuid;
+  final String? initialAccUuid;
+  final List<({String uuid, String name})> securityOptions;
+  final List<({String uuid, String name})> portfolioOptions;
+  final List<({String uuid, String name})> accountOptions;
 
-  const _InvestmentPlanEditorDialog({required this.client, this.existing});
+  const _InvestmentPlanEditorDialog({
+    required this.isEdit,
+    this.initialName,
+    required this.initialAmount,
+    required this.initialFees,
+    this.initialSecUuid,
+    this.initialPortUuid,
+    this.initialAccUuid,
+    required this.securityOptions,
+    required this.portfolioOptions,
+    required this.accountOptions,
+  });
 
   @override
   State<_InvestmentPlanEditorDialog> createState() => _InvestmentPlanEditorDialogState();
@@ -743,17 +843,12 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
   @override
   void initState() {
     super.initState();
-    final existing = widget.existing;
-    _nameCtrl = TextEditingController(text: existing?.name ?? '');
-    _amtCtrl = TextEditingController(
-      text: existing != null ? existing.amount.toStringAsFixed(2) : '200',
-    );
-    _feesCtrl = TextEditingController(
-      text: existing != null ? existing.fees.toStringAsFixed(2) : '0',
-    );
-    _secUuid = existing?.securityUuid ?? widget.client.securities.firstOrNull?.uuid;
-    _portUuid = existing?.portfolioUuid ?? widget.client.portfolios.firstOrNull?.uuid;
-    _accUuid = existing?.accountUuid ?? widget.client.accounts.firstOrNull?.uuid;
+    _nameCtrl = TextEditingController(text: widget.initialName ?? '');
+    _amtCtrl = TextEditingController(text: widget.initialAmount.toStringAsFixed(2));
+    _feesCtrl = TextEditingController(text: widget.initialFees.toStringAsFixed(2));
+    _secUuid = widget.initialSecUuid;
+    _portUuid = widget.initialPortUuid;
+    _accUuid = widget.initialAccUuid;
   }
 
   @override
@@ -767,43 +862,50 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final client = widget.client;
     return AlertDialog(
-      title: Text(widget.existing == null ? l10n.accNewPlanTitle : l10n.accEditPlanTitle),
+      title: Text(widget.isEdit ? l10n.accEditPlanTitle : l10n.accNewPlanTitle),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.commonName)),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: client.securities.any((s) => s.uuid == _secUuid) ? _secUuid : null,
+            DropdownButtonFormField<String?>(
+              initialValue: widget.securityOptions.any((s) => s.uuid == _secUuid) ? _secUuid : null,
               isExpanded: true,
               decoration: InputDecoration(labelText: l10n.commonSecurity),
-              items: client.securities
-                  .map((s) => DropdownMenuItem(
-                        value: s.uuid,
-                        child: Text(s.name, overflow: TextOverflow.ellipsis),
-                      ))
-                  .toList(),
+              items: [
+                DropdownMenuItem<String?>(value: null, child: Text(l10n.commonNone)),
+                ...widget.securityOptions.map(
+                  (s) => DropdownMenuItem<String?>(
+                    value: s.uuid,
+                    child: Text(s.name, overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+              ],
               onChanged: (v) => setState(() => _secUuid = v),
             ),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: client.portfolios.any((p) => p.uuid == _portUuid) ? _portUuid : null,
+            DropdownButtonFormField<String?>(
+              initialValue:
+                  widget.portfolioOptions.any((p) => p.uuid == _portUuid) ? _portUuid : null,
               decoration: InputDecoration(labelText: l10n.accPortfolioSingular),
-              items: client.portfolios
-                  .map((p) => DropdownMenuItem(value: p.uuid, child: Text(p.name)))
-                  .toList(),
+              items: [
+                DropdownMenuItem<String?>(value: null, child: Text(l10n.commonNone)),
+                ...widget.portfolioOptions
+                    .map((p) => DropdownMenuItem<String?>(value: p.uuid, child: Text(p.name))),
+              ],
               onChanged: (v) => setState(() => _portUuid = v),
             ),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: client.accounts.any((a) => a.uuid == _accUuid) ? _accUuid : null,
+            DropdownButtonFormField<String?>(
+              initialValue: widget.accountOptions.any((a) => a.uuid == _accUuid) ? _accUuid : null,
               decoration: InputDecoration(labelText: l10n.accAccountSingular),
-              items: client.accounts
-                  .map((a) => DropdownMenuItem(value: a.uuid, child: Text(a.name)))
-                  .toList(),
+              items: [
+                DropdownMenuItem<String?>(value: null, child: Text(l10n.commonNone)),
+                ...widget.accountOptions
+                    .map((a) => DropdownMenuItem<String?>(value: a.uuid, child: Text(a.name))),
+              ],
               onChanged: (v) => setState(() => _accUuid = v),
             ),
             const SizedBox(height: 10),
@@ -876,9 +978,9 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
 }
 
 class _CreateWatchlistDialog extends StatefulWidget {
-  final PortfolioClient client;
+  final List<({String uuid, String name})> securityOptions;
 
-  const _CreateWatchlistDialog({required this.client});
+  const _CreateWatchlistDialog({required this.securityOptions});
 
   @override
   State<_CreateWatchlistDialog> createState() => _CreateWatchlistDialogState();
@@ -909,9 +1011,9 @@ class _CreateWatchlistDialogState extends State<_CreateWatchlistDialog> {
             SizedBox(
               height: 200,
               child: ListView.builder(
-                itemCount: widget.client.securities.length,
+                itemCount: widget.securityOptions.length,
                 itemBuilder: (_, idx) {
-                  final s = widget.client.securities[idx];
+                  final s = widget.securityOptions[idx];
                   return CheckboxListTile(
                     dense: true,
                     value: _selected.contains(s.uuid),

@@ -260,6 +260,16 @@ class PortfolioPulseBackgroundWorker(
             return cal.getActualMaximum(Calendar.DAY_OF_MONTH)
         }
 
+        private fun floorDivApi23(a: Int, b: Int): Int {
+            var q = a / b
+            if ((a xor b) < 0 && q * b != a) {
+                q -= 1
+            }
+            return q
+        }
+
+        private fun floorModApi23(a: Int, b: Int): Int = a - floorDivApi23(a, b) * b
+
         private fun buildAnchoredDate(
             baseYear: Int,
             baseMonth0Based: Int,
@@ -268,8 +278,8 @@ class PortfolioPulseBackgroundWorker(
             tz: TimeZone
         ): Calendar {
             val totalMonths = baseYear * 12 + baseMonth0Based + monthsToAdd
-            val targetYear = Math.floorDiv(totalMonths, 12)
-            val targetMonth = Math.floorMod(totalMonths, 12)
+            val targetYear = floorDivApi23(totalMonths, 12)
+            val targetMonth = floorModApi23(totalMonths, 12)
             val clampedDay = anchorDay.coerceIn(1, daysInMonth(targetYear, targetMonth))
             return Calendar.getInstance(tz).apply {
                 set(targetYear, targetMonth, clampedDay, 0, 0, 0)
@@ -718,6 +728,12 @@ class PortfolioPulseBackgroundWorker(
         return if (hadTransientNetworkError) Result.retry() else Result.success()
     }
 
+    /**
+     * API 23-safe equivalent of `URLConnection.getContentLengthLong()` (added in API 24).
+     */
+    private fun contentLengthApi23(conn: HttpURLConnection): Long =
+        conn.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+
     @Throws(IOException::class, ResponseTooLargeException::class)
     private fun fetchYahooPrice(ticker: String, securityCurrency: String): Double? {
         // Encode path segment properly (%20 instead of +)
@@ -735,7 +751,7 @@ class PortfolioPulseBackgroundWorker(
                 throw IOException("Transient Yahoo HTTP $code")
             }
             if (code != 200) return null
-            if (conn.contentLengthLong > MAX_HTTP_RESPONSE_BYTES) {
+            if (contentLengthApi23(conn) > MAX_HTTP_RESPONSE_BYTES) {
                 throw ResponseTooLargeException("Yahoo response exceeded safety cap")
             }
             val body = conn.inputStream.use { readBoundedText(it, MAX_HTTP_RESPONSE_BYTES) }
@@ -763,7 +779,7 @@ class PortfolioPulseBackgroundWorker(
                 throw IOException("Transient CoinGecko HTTP $code")
             }
             if (code != 200) return emptyMap()
-            if (conn.contentLengthLong > MAX_HTTP_RESPONSE_BYTES) {
+            if (contentLengthApi23(conn) > MAX_HTTP_RESPONSE_BYTES) {
                 throw ResponseTooLargeException("CoinGecko response exceeded safety cap")
             }
             val body = conn.inputStream.use { readBoundedText(it, MAX_HTTP_RESPONSE_BYTES) }

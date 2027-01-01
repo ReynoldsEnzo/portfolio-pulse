@@ -241,10 +241,15 @@ class PortfolioProtobufCodec {
     }
 
     // Fix vehicleType (account vs security) on taxonomy assignments using parsed account UUIDs
+    // (iterative stack traversal avoids Dart call-stack recursion on deep trees).
     final accountUuids = client.accounts.map((a) => a.uuid).toSet();
     final visitedCls = Set<Classification>.identity();
-    void fixClassificationVehicles(Classification cls) {
-      if (!visitedCls.add(cls)) return;
+    final stack = <Classification>[
+      for (final tax in client.taxonomies) tax.root,
+    ];
+    while (stack.isNotEmpty) {
+      final cls = stack.removeLast();
+      if (!visitedCls.add(cls)) continue;
       for (int i = 0; i < cls.assignments.length; i++) {
         final a = cls.assignments[i];
         if (accountUuids.contains(a.vehicleUuid) &&
@@ -260,12 +265,8 @@ class PortfolioProtobufCodec {
         }
       }
       for (final c in cls.children) {
-        fixClassificationVehicles(c);
+        stack.add(c);
       }
-    }
-
-    for (final tax in client.taxonomies) {
-      fixClassificationVehicles(tax.root);
     }
 
     return client;

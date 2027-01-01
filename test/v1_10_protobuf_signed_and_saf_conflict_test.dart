@@ -130,7 +130,7 @@ void main() {
         safWriteShouldFail = true;
         final acc1 = ctrl1.currentTestState.client!.findAccountByUuid('acc-1')!;
         await crud1.addAccountTransaction(
-          account: acc1,
+          accountUuid: acc1.uuid,
           date: DateTime(2026, 6, 1),
           type: AccountTransactionType.deposit,
           amount: 1234.56,
@@ -209,7 +209,7 @@ void main() {
         );
         await repo.updateEntryMetadata(
           entry.id,
-          (e) => e.copyWith(hasUnsyncedChanges: true),
+          (e) => e.copyWith(safDirty: true),
         );
 
         await ctrl2.initialize();
@@ -257,7 +257,7 @@ void main() {
         );
         final markedUnsynced = (await repo.updateEntryMetadata(
           entry.id,
-          (e) => e.copyWith(hasUnsyncedChanges: true),
+          (e) => e.copyWith(safDirty: true),
         ))!;
 
         final decoded = await repo.loadFromEntry(markedUnsynced);

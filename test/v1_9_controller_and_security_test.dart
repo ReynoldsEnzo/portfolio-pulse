@@ -129,9 +129,9 @@ void main() {
 
       // Insert buy transaction with GROSS_VALUE forex unit & source
       await crud.addBuyOrSell(
-        portfolio: livePort1,
-        account: liveAcc,
-        security: liveSec,
+        portfolioUuid: livePort1.uuid,
+        accountUuid: liveAcc.uuid,
+        securityUuid: liveSec.uuid,
         date: DateTime(2026, 2, 10),
         type: PortfolioTransactionType.buy,
         shares: 2.0,
@@ -155,10 +155,10 @@ void main() {
 
       // Edit & move transaction from port1 -> port2
       await crud.addBuyOrSell(
-        portfolio: livePort2,
-        originalPortfolio: livePort1,
-        account: liveAcc,
-        security: liveSec,
+        portfolioUuid: livePort2.uuid,
+        originalPortfolioUuid: livePort1.uuid,
+        accountUuid: liveAcc.uuid,
+        securityUuid: liveSec.uuid,
         date: DateTime(2026, 2, 10),
         type: PortfolioTransactionType.buy,
         shares: 2.0,
@@ -166,7 +166,7 @@ void main() {
         currencyCode: 'EUR',
         fees: 2.0,
         note: 'Moved to CTO',
-        existingTx: origTx,
+        existingTxUuid: origTx.uuid,
       );
 
       // Reload from disk and verify zero duplication & preserved metadata

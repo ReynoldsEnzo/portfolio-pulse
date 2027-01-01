@@ -108,7 +108,10 @@ final StateNotifierProvider<PortfolioController, PortfolioState> portfolioProvid
 
 final Provider<PortfolioCrudService> portfolioCrudProvider = Provider((ref) {
   final ctrl = ref.watch(portfolioProvider.notifier);
-  return PortfolioCrudService(ctrl.mutateClient);
+  return PortfolioCrudService(
+    ctrl.mutateClient,
+    currentEpoch: () => ctrl.portfolioEpoch,
+  );
 });
 
 final Provider<PortfolioFilesService> portfolioFilesProvider = Provider((ref) {

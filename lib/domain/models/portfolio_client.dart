@@ -64,13 +64,74 @@ class PortfolioClient {
   /// controlled methods that invalidate the affected pair.
   final Map<String, List<(int, double)>> _fxSortedCache = {};
 
+  /// Normalizes an FX pair key (e.g. `" usd / eur "` -> `"USD/EUR"`) while
+  /// preserving case-sensitive minor-unit codes (`"GBp/EUR"`, `"EUR/GBp"`).
+  static String normalizeFxPairKey(String pair) {
+    final trimmed = pair.trim();
+    final sep = trimmed.indexOf('/');
+    if (sep <= 0 || sep >= trimmed.length - 1) return trimmed;
+    final left = normalizeCurrencyCode(trimmed.substring(0, sep));
+    final right = normalizeCurrencyCode(trimmed.substring(sep + 1));
+    if (left.isEmpty || right.isEmpty) return trimmed;
+    return '$left/$right';
+  }
+
+  /// Returns the normalized inverse pair key (`"A/B"` -> `"B/A"`), or `null`
+  /// if [pair] is not a valid distinct currency pair.
+  static String? inverseFxPairKey(String pair) {
+    final normalized = normalizeFxPairKey(pair);
+    final sep = normalized.indexOf('/');
+    if (sep <= 0 || sep >= normalized.length - 1) return null;
+    final left = normalized.substring(0, sep);
+    final right = normalized.substring(sep + 1);
+    if (left.isEmpty || right.isEmpty || left == right) return null;
+    return '$right/$left';
+  }
+
   /// Sets an exchange rate on [date] and immediately invalidates the sorted FX cache for [pair].
   /// Non-positive or non-finite rates are rejected to prevent division-by-zero / NaN corruption.
+  /// If the inverse pair already holds an entry on the same [date], it is synchronized to
+  /// `1 / rate` so stale inverse entries never shadow the freshly written rate.
   void setExchangeRate(String pair, DateTime date, double rate) {
     if (!rate.isFinite || rate <= 0) return;
+    final key = normalizeFxPairKey(pair);
     final day = DateTime(date.year, date.month, date.day);
-    _exchangeRates.putIfAbsent(pair, () => {})[day] = rate;
-    _fxSortedCache.remove(pair);
+    _exchangeRates.putIfAbsent(key, () => {})[day] = rate;
+    _fxSortedCache.remove(key);
+
+    final invKey = inverseFxPairKey(key);
+    final invSeries = invKey != null ? _exchangeRates[invKey] : null;
+    if (invSeries != null && invSeries.containsKey(day)) {
+      invSeries[day] = 1.0 / rate;
+      _fxSortedCache.remove(invKey);
+    }
+  }
+
+  /// Merges [rates] into [pair], overwriting matching dates without discarding
+  /// older dates, and synchronizes any same-day entries already present on the
+  /// inverse pair key so direct and inverse series never disagree on the same day.
+  void upsertExchangeRateSeries(String pair, Map<DateTime, double> rates) {
+    if (rates.isEmpty) return;
+    final key = normalizeFxPairKey(pair);
+    Map<DateTime, double>? target = _exchangeRates[key];
+    final invKey = inverseFxPairKey(key);
+    final invSeries = invKey != null ? _exchangeRates[invKey] : null;
+    bool updated = false;
+    bool inverseUpdated = false;
+
+    for (final entry in rates.entries) {
+      if (!entry.value.isFinite || entry.value <= 0) continue;
+      final day = DateTime(entry.key.year, entry.key.month, entry.key.day);
+      target ??= _exchangeRates.putIfAbsent(key, () => {});
+      target[day] = entry.value;
+      updated = true;
+      if (invSeries != null && invSeries.containsKey(day)) {
+        invSeries[day] = 1.0 / entry.value;
+        inverseUpdated = true;
+      }
+    }
+    if (updated) _fxSortedCache.remove(key);
+    if (inverseUpdated && invKey != null) _fxSortedCache.remove(invKey);
   }
 
   /// Replaces or merges a full FX [rates] series for [pair] and invalidates its sorted cache.
@@ -80,24 +141,41 @@ class PortfolioClient {
     Map<DateTime, double> rates, {
     bool overwriteExisting = true,
   }) {
-    final target = overwriteExisting ? <DateTime, double>{} : _exchangeRates.putIfAbsent(pair, () => {});
+    final key = normalizeFxPairKey(pair);
+    final invKey = inverseFxPairKey(key);
+    final invSeries = invKey != null ? _exchangeRates[invKey] : null;
+    final target =
+        overwriteExisting ? <DateTime, double>{} : _exchangeRates.putIfAbsent(key, () => {});
+    bool inverseUpdated = false;
+
     for (final entry in rates.entries) {
       if (!entry.value.isFinite || entry.value <= 0) continue;
       final day = DateTime(entry.key.year, entry.key.month, entry.key.day);
       if (overwriteExisting) {
         target[day] = entry.value;
+        if (invSeries != null && invSeries.containsKey(day)) {
+          invSeries[day] = 1.0 / entry.value;
+          inverseUpdated = true;
+        }
       } else {
-        target.putIfAbsent(day, () => entry.value);
+        if (!target.containsKey(day) && (invSeries == null || !invSeries.containsKey(day))) {
+          target[day] = entry.value;
+        }
       }
     }
     if (overwriteExisting) {
       if (target.isEmpty) {
-        _exchangeRates.remove(pair);
+        _exchangeRates.remove(key);
       } else {
-        _exchangeRates[pair] = target;
+        _exchangeRates[key] = target;
       }
+    } else if (target.isEmpty) {
+      _exchangeRates.remove(key);
     }
-    _fxSortedCache.remove(pair);
+    _fxSortedCache.remove(key);
+    if (inverseUpdated && invKey != null) {
+      _fxSortedCache.remove(invKey);
+    }
   }
 
   /// Merges multiple FX pair series into [_exchangeRates] and invalidates affected caches.
@@ -115,8 +193,9 @@ class PortfolioClient {
   }
 
   void removeExchangeRatePair(String pair) {
-    _exchangeRates.remove(pair);
-    _fxSortedCache.remove(pair);
+    final key = normalizeFxPairKey(pair);
+    _exchangeRates.remove(key);
+    _fxSortedCache.remove(key);
   }
 
   void clearExchangeRates() {
@@ -128,8 +207,25 @@ class PortfolioClient {
     if (pair == null) {
       _fxSortedCache.clear();
     } else {
-      _fxSortedCache.remove(pair);
+      _fxSortedCache.remove(normalizeFxPairKey(pair));
     }
+  }
+
+  static Map<String, Map<DateTime, double>> _initExchangeRates(
+    Map<String, Map<DateTime, double>>? exchangeRates,
+  ) {
+    if (exchangeRates == null || exchangeRates.isEmpty) return {};
+    final normalized = <String, Map<DateTime, double>>{};
+    for (final entry in exchangeRates.entries) {
+      final key = normalizeFxPairKey(entry.key);
+      final target = normalized.putIfAbsent(key, () => {});
+      for (final pt in entry.value.entries) {
+        if (pt.value.isFinite && pt.value > 0) {
+          target[DateTime(pt.key.year, pt.key.month, pt.key.day)] = pt.value;
+        }
+      }
+    }
+    return normalized;
   }
 
   PortfolioClient({
@@ -154,15 +250,7 @@ class PortfolioClient {
         plans = plans ?? [],
         taxonomies = taxonomies ?? [],
         properties = properties ?? {},
-        _exchangeRates = {
-          if (exchangeRates != null)
-            for (final entry in exchangeRates.entries)
-              entry.key: {
-                for (final pt in entry.value.entries)
-                  if (pt.value.isFinite && pt.value > 0)
-                    DateTime(pt.key.year, pt.key.month, pt.key.day): pt.value,
-              },
-        },
+        _exchangeRates = _initExchangeRates(exchangeRates),
         xmlSectionOrder = xmlSectionOrder ?? [],
         preservedSections = preservedSections ?? {},
         preservedProtobufFields = preservedProtobufFields ?? [],
@@ -268,20 +356,30 @@ class PortfolioClient {
   }) =>
       getCrossFormatLossyFields(fromFormat: fromFormat, targetFormat: targetFormat).isNotEmpty;
 
-  static bool _hasProtoFieldsInCls(Classification cls, [Set<Classification>? visited]) {
-    final seen = visited ?? Set<Classification>.identity();
-    if (!seen.add(cls)) return false;
-    if (cls.preservedProtobufFields.isNotEmpty) return true;
-    if (cls.assignments.any((a) => a.preservedProtobufFields.isNotEmpty)) return true;
-    return cls.children.any((c) => _hasProtoFieldsInCls(c, seen));
+  static bool _hasProtoFieldsInCls(Classification cls) {
+    final seen = Set<Classification>.identity();
+    final stack = <Classification>[cls];
+    while (stack.isNotEmpty) {
+      final cur = stack.removeLast();
+      if (!seen.add(cur)) continue;
+      if (cur.preservedProtobufFields.isNotEmpty) return true;
+      if (cur.assignments.any((a) => a.preservedProtobufFields.isNotEmpty)) return true;
+      stack.addAll(cur.children);
+    }
+    return false;
   }
 
-  static bool _hasXmlFieldsInCls(Classification cls, [Set<Classification>? visited]) {
-    final seen = visited ?? Set<Classification>.identity();
-    if (!seen.add(cls)) return false;
-    if (cls.preservedChildrenXml.isNotEmpty) return true;
-    if (cls.assignments.any((a) => a.preservedChildrenXml.isNotEmpty)) return true;
-    return cls.children.any((c) => _hasXmlFieldsInCls(c, seen));
+  static bool _hasXmlFieldsInCls(Classification cls) {
+    final seen = Set<Classification>.identity();
+    final stack = <Classification>[cls];
+    while (stack.isNotEmpty) {
+      final cur = stack.removeLast();
+      if (!seen.add(cur)) continue;
+      if (cur.preservedChildrenXml.isNotEmpty) return true;
+      if (cur.assignments.any((a) => a.preservedChildrenXml.isNotEmpty)) return true;
+      stack.addAll(cur.children);
+    }
+    return false;
   }
 
   Security? findSecurityByUuid(String? uuid) {
@@ -304,6 +402,65 @@ class PortfolioClient {
     if (uuid == null) return null;
     for (final p in portfolios) {
       if (p.uuid == uuid) return p;
+    }
+    return null;
+  }
+
+  Taxonomy? findTaxonomyById(String? id) {
+    if (id == null) return null;
+    for (final t in taxonomies) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  /// Resolves a [Classification] and its owning [Taxonomy] by [id] (optionally
+  /// scoped to [taxonomyId]), guarding against cyclic classification trees.
+  ({Taxonomy taxonomy, Classification classification})? findClassificationWithTaxonomyById(
+    String? id, {
+    String? taxonomyId,
+  }) {
+    if (id == null) return null;
+    Classification? searchNode(Classification node, Set<Classification> visited) {
+      if (!visited.add(node)) return null;
+      if (node.id == id) return node;
+      for (final child in node.children) {
+        final match = searchNode(child, visited);
+        if (match != null) return match;
+      }
+      return null;
+    }
+
+    if (taxonomyId != null) {
+      final tax = findTaxonomyById(taxonomyId);
+      if (tax == null) return null;
+      final found = searchNode(tax.root, Set<Classification>.identity());
+      return found != null ? (taxonomy: tax, classification: found) : null;
+    }
+    for (final tax in taxonomies) {
+      final found = searchNode(tax.root, Set<Classification>.identity());
+      if (found != null) {
+        return (taxonomy: tax, classification: found);
+      }
+    }
+    return null;
+  }
+
+  Classification? findClassificationById(String? id, {String? taxonomyId}) =>
+      findClassificationWithTaxonomyById(id, taxonomyId: taxonomyId)?.classification;
+
+  InvestmentPlan? findPlanByInternalId(String? internalId) {
+    if (internalId == null) return null;
+    for (final p in plans) {
+      if (p.internalId == internalId) return p;
+    }
+    return null;
+  }
+
+  Watchlist? findWatchlistByInternalId(String? internalId) {
+    if (internalId == null) return null;
+    for (final w in watchlists) {
+      if (w.internalId == internalId) return w;
     }
     return null;
   }
@@ -402,7 +559,7 @@ class PortfolioClient {
     if (from == to) return (rate: unitScale, isFallback: false);
 
     // 1. Direct or inverse pair in stored exchangeRates
-    ({double rate, bool isFutureBackfill})? backfilledCandidate;
+    ({double rate, int dayKey, bool isFutureBackfill})? backfilledCandidate;
     final directOrInv = _lookupDirectOrInverse(from, to, date);
     if (directOrInv != null) {
       if (!directOrInv.isFutureBackfill) {
@@ -413,8 +570,10 @@ class PortfolioClient {
 
     // 2. Cross-pair triangulation over stored exchangeRates
     if (_exchangeRates.isNotEmpty) {
-      // Fast 2-hop check through major liquidity pivots (EUR, USD, GBP, CHF)
+      // Fast 2-hop check through major liquidity pivots (EUR, USD, GBP, CHF),
+      // choosing the freshest non-backfilled pivot path when multiple exist.
       const pivots = ['EUR', 'USD', 'GBP', 'CHF'];
+      ({double rate, int minDayKey})? bestExactPivot;
       for (final pivot in pivots) {
         if (pivot == from || pivot == to) continue;
         final leg1 = _lookupDirectOrInverse(from, pivot, date);
@@ -423,13 +582,24 @@ class PortfolioClient {
         if (leg2 != null) {
           final isBackfilled = leg1.isFutureBackfill || leg2.isFutureBackfill;
           if (!isBackfilled) {
-            return (rate: leg1.rate * leg2.rate * unitScale, isFallback: false);
+            final minDayKey = leg1.dayKey < leg2.dayKey ? leg1.dayKey : leg2.dayKey;
+            if (bestExactPivot == null || minDayKey > bestExactPivot.minDayKey) {
+              bestExactPivot = (rate: leg1.rate * leg2.rate, minDayKey: minDayKey);
+            }
+          } else {
+            final maxDayKey = leg1.dayKey > leg2.dayKey ? leg1.dayKey : leg2.dayKey;
+            if (backfilledCandidate == null || maxDayKey < backfilledCandidate.dayKey) {
+              backfilledCandidate = (
+                rate: leg1.rate * leg2.rate,
+                dayKey: maxDayKey,
+                isFutureBackfill: true,
+              );
+            }
           }
-          backfilledCandidate ??= (
-            rate: leg1.rate * leg2.rate,
-            isFutureBackfill: true,
-          );
         }
+      }
+      if (bestExactPivot != null) {
+        return (rate: bestExactPivot.rate * unitScale, isFallback: false);
       }
 
       // General BFS triangulation (up to 4 hops) for any connected currency graph
@@ -441,7 +611,11 @@ class PortfolioClient {
         final triangulatedBackfilled =
             _triangulateRate(from, to, date, allowFutureBackfill: true);
         if (triangulatedBackfilled != null) {
-          backfilledCandidate = triangulatedBackfilled;
+          backfilledCandidate = (
+            rate: triangulatedBackfilled.rate,
+            dayKey: 0,
+            isFutureBackfill: true,
+          );
         }
       }
     }
@@ -504,29 +678,44 @@ class PortfolioClient {
     return (rate: 1.0 * unitScale, isFallback: true);
   }
 
-  ({double rate, bool isFutureBackfill})? _lookupDirectOrInverse(
+  ({double rate, int dayKey, bool isFutureBackfill})? _lookupDirectOrInverse(
     String from,
     String to,
     DateTime date,
   ) {
     final directKey = '$from/$to';
     final direct = _lookupRate(directKey, _exchangeRates[directKey], date);
-    if (direct != null && direct.rate > 0 && !direct.isFutureBackfill) {
-      return direct;
-    }
+    final validDirect = (direct != null && direct.rate > 0) ? direct : null;
 
     final inverseKey = '$to/$from';
     final inverse = _lookupRate(inverseKey, _exchangeRates[inverseKey], date);
-    if (inverse != null && inverse.rate > 0 && !inverse.isFutureBackfill) {
-      return (rate: 1.0 / inverse.rate, isFutureBackfill: false);
+    final validInverse = (inverse != null && inverse.rate > 0)
+        ? (
+            rate: 1.0 / inverse.rate,
+            dayKey: inverse.dayKey,
+            isFutureBackfill: inverse.isFutureBackfill,
+          )
+        : null;
+
+    if (validDirect == null) return validInverse;
+    if (validInverse == null) return validDirect;
+
+    if (!validDirect.isFutureBackfill && validInverse.isFutureBackfill) {
+      return validDirect;
+    }
+    if (validDirect.isFutureBackfill && !validInverse.isFutureBackfill) {
+      return validInverse;
     }
 
-    if (direct != null && direct.rate > 0) return direct;
-    if (inverse != null && inverse.rate > 0) {
-      return (rate: 1.0 / inverse.rate, isFutureBackfill: inverse.isFutureBackfill);
+    if (!validDirect.isFutureBackfill) {
+      // Both are on or before [date]: pick the fresher (more recent) quote;
+      // prefer direct on an exact day tie.
+      return validInverse.dayKey > validDirect.dayKey ? validInverse : validDirect;
+    } else {
+      // Both are future-backfilled (after [date]): pick the earlier (closer) quote;
+      // prefer direct on an exact day tie.
+      return validInverse.dayKey < validDirect.dayKey ? validInverse : validDirect;
     }
-
-    return null;
   }
 
   ({double rate, bool isFutureBackfill})? _triangulateRate(
@@ -573,6 +762,14 @@ class PortfolioClient {
       if (cur.depth >= maxHops) continue;
       final edges = adj[cur.node];
       if (edges == null) continue;
+
+      // When both direct and inverse edges exist to the same neighbor, pick the
+      // freshest non-backfilled (or closest backfilled) edge rather than map order.
+      final bestByNeighbor = <String, ({
+        double edgeFactor,
+        int dayKey,
+        bool isFutureBackfill,
+      })>{};
       for (final edge in edges) {
         if (visited.contains(edge.neighbor)) continue;
         final lookup = _lookupRate(edge.pairKey, _exchangeRates[edge.pairKey], date);
@@ -580,14 +777,37 @@ class PortfolioClient {
         if (!allowFutureBackfill && lookup.isFutureBackfill) continue;
         final majorRate = lookup.rate * edge.majorScale;
         final edgeFactor = edge.inverted ? (1.0 / majorRate) : majorRate;
-        final nextRate = cur.rate * edgeFactor;
-        final nextBackfilled = cur.backfilled || lookup.isFutureBackfill;
-        if (edge.neighbor == to) {
+        final prev = bestByNeighbor[edge.neighbor];
+        bool isBetter = prev == null;
+        if (!isBetter) {
+          if (!lookup.isFutureBackfill && prev.isFutureBackfill) {
+            isBetter = true;
+          } else if (lookup.isFutureBackfill == prev.isFutureBackfill) {
+            isBetter = lookup.isFutureBackfill
+                ? lookup.dayKey < prev.dayKey
+                : lookup.dayKey > prev.dayKey;
+          }
+        }
+        if (isBetter) {
+          bestByNeighbor[edge.neighbor] = (
+            edgeFactor: edgeFactor,
+            dayKey: lookup.dayKey,
+            isFutureBackfill: lookup.isFutureBackfill,
+          );
+        }
+      }
+
+      for (final entry in bestByNeighbor.entries) {
+        final neighbor = entry.key;
+        final best = entry.value;
+        final nextRate = cur.rate * best.edgeFactor;
+        final nextBackfilled = cur.backfilled || best.isFutureBackfill;
+        if (neighbor == to) {
           return (rate: nextRate, isFutureBackfill: nextBackfilled);
         }
-        visited.add(edge.neighbor);
+        visited.add(neighbor);
         queue.add((
-          node: edge.neighbor,
+          node: neighbor,
           rate: nextRate,
           depth: cur.depth + 1,
           backfilled: nextBackfilled,
@@ -597,15 +817,18 @@ class PortfolioClient {
     return null;
   }
 
-  ({double rate, bool isFutureBackfill})? _lookupRate(
+  ({double rate, int dayKey, bool isFutureBackfill})? _lookupRate(
     String key,
     Map<DateTime, double>? series,
     DateTime date,
   ) {
     if (series == null || series.isEmpty) return null;
     final target = DateTime(date.year, date.month, date.day);
+    final targetKey = _dayKeyOf(target);
     final exact = series[target];
-    if (exact != null) return (rate: exact, isFutureBackfill: false);
+    if (exact != null) {
+      return (rate: exact, dayKey: targetKey, isFutureBackfill: false);
+    }
 
     final sorted = _fxSortedCache.putIfAbsent(key, () {
       return [
@@ -613,7 +836,6 @@ class PortfolioClient {
       ]..sort((a, b) => a.$1.compareTo(b.$1));
     });
 
-    final targetKey = _dayKeyOf(target);
     // O(log N) upper-bound binary search for latest entry <= targetKey
     int lo = 0;
     int hi = sorted.length - 1;
@@ -628,9 +850,9 @@ class PortfolioClient {
       }
     }
     if (bestIdx >= 0) {
-      return (rate: sorted[bestIdx].$2, isFutureBackfill: false);
+      return (rate: sorted[bestIdx].$2, dayKey: sorted[bestIdx].$1, isFutureBackfill: false);
     }
-    return (rate: sorted.first.$2, isFutureBackfill: true);
+    return (rate: sorted.first.$2, dayKey: sorted.first.$1, isFutureBackfill: true);
   }
 
   static int _dayKeyOf(DateTime d) => d.year * 10000 + d.month * 100 + d.day;

@@ -468,12 +468,13 @@ class _PerformanceEngine {
       final newBuyOverdraft = dayBuyCashBase > 1e-9
           ? min(dayBuyCashBase, max(0.0, endDebt - startDebt - dayOutflows))
           : 0.0;
+      final hasDebtOrShort = prevCashVal < -1e-4 || prevSecVal < -1e-4;
+      final isUnfundedDebtArtifact = hasDebtOrShort && cumulativeInvested <= 1e-4;
       double effectiveDenom;
       if (prevWealth >= -1e-4 &&
           denom > 1e-4 &&
-          prevCashVal >= -1e-4 &&
-          prevSecVal >= -1e-4 &&
-          newBuyOverdraft <= 1e-4) {
+          newBuyOverdraft <= 1e-4 &&
+          !isUnfundedDebtArtifact) {
         effectiveDenom = denom;
       } else {
         effectiveDenom =

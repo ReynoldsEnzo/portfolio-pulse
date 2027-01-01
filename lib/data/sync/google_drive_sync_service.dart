@@ -149,7 +149,7 @@ class GoogleDriveSyncService {
       );
 
       final remoteMd5 = remoteSummary.md5Checksum;
-      final baselineMd5 = entry.lastSyncedMd5;
+      final baselineMd5 = entry.driveLastSyncedMd5;
       final remoteMod = remoteSummary.modifiedTime;
       final baselineMod = entry.lastSyncedRemoteModified;
 
@@ -167,22 +167,26 @@ class GoogleDriveSyncService {
 
       if (baselineMd5 != null && remoteMd5 != null) {
         remoteChanged = remoteMd5 != baselineMd5;
-        localChanged = entry.hasUnsyncedChanges || localMd5 != baselineMd5;
-      } else if (baselineMod != null && remoteMod != null) {
-        final remoteModifiedAfterBaseline = remoteMod.isAfter(baselineMod);
-        final localHasKnownChanges =
-            entry.hasUnsyncedChanges || (baselineMd5 != null && localMd5 != baselineMd5);
-        if (!remoteModifiedAfterBaseline && !localHasKnownChanges && remoteMd5 != null) {
-          // Content hashes differ (checked above) without a timestamp or unsynced flag
-          // explaining which side changed -> fail-closed as conflict.
+        localChanged = localMd5 != baselineMd5;
+      } else if (baselineMd5 != null && baselineMod != null && remoteMod != null) {
+        // Remote omitted md5Checksum, so we cannot cryptographically verify remote
+        // content against baselineMd5. Only trust a strictly newer timestamp when
+        // local is unchanged, or an identical timestamp when local is unchanged;
+        // fail-closed as conflict on backward timestamps (possible rollback) or
+        // local modifications (possible same-timestamp remote edit).
+        final localHasChanged = localMd5 != baselineMd5;
+        if (remoteMod.isAfter(baselineMod)) {
+          remoteChanged = true;
+          localChanged = localHasChanged;
+        } else if (remoteMod.isBefore(baselineMod) || localHasChanged) {
           remoteChanged = true;
           localChanged = true;
         } else {
-          remoteChanged = remoteModifiedAfterBaseline;
-          localChanged = localHasKnownChanges;
+          remoteChanged = false;
+          localChanged = false;
         }
       } else {
-        // Missing baseline MD5 or remote MD5 with no usable modifiedTime baseline:
+        // Missing Drive baseline MD5 or missing both remote MD5 and modifiedTime baseline:
         // cannot safely assume either side is unchanged -> fail-closed as conflict
         // unless forceOverwriteRemote is explicitly requested.
         remoteChanged = true;

@@ -53,7 +53,6 @@ class _ControlledSaveStorage extends PortfolioStorageRepository {
     PortfolioFileEntry entry,
     PortfolioClient client, {
     String? password,
-    bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool includeCachedQuotes = true,
   }) async {
@@ -74,7 +73,6 @@ class _ControlledSaveStorage extends PortfolioStorageRepository {
       entry,
       client,
       password: password,
-      markUnsynced: markUnsynced,
       forceOverwriteSaf: forceOverwriteSaf,
       includeCachedQuotes: includeCachedQuotes,
     );
@@ -274,7 +272,7 @@ void main() {
       // Refuses mutating synthetic account directly
       await expectLater(
         () => crud.addAccountTransaction(
-          account: syntheticDiv.account!,
+          accountUuid: syntheticDiv.account!.uuid,
           date: DateTime(2026, 3, 1),
           type: AccountTransactionType.dividends,
           amount: 50.0,
@@ -283,26 +281,29 @@ void main() {
         throwsArgumentError,
       );
 
-      // Editing via detached clone MUST NOT duplicate UUIDs
+      // Editing via UUIDs resolved from detached clone MUST NOT duplicate UUIDs
       await crud.addBuyOrSell(
-        portfolio: detachedBuy.portfolio!,
-        account: sharedAcc,
-        security: sec,
+        portfolioUuid: detachedBuy.portfolio!.uuid,
+        accountUuid: sharedAcc.uuid,
+        securityUuid: sec.uuid,
         date: DateTime(2026, 1, 10),
         type: PortfolioTransactionType.buy,
         shares: 12.0,
         totalAmount: 1200.0,
         currencyCode: 'EUR',
-        existingTx: detachedBuy.portfolioTx,
-        originalPortfolio: detachedBuy.portfolio,
+        existingTxUuid: detachedBuy.portfolioTx!.uuid,
+        originalPortfolioUuid: detachedBuy.portfolio!.uuid,
       );
       expect(portP.transactions, hasLength(1));
       expect(portP.transactions.single.uuid, 'tx-buy-p');
       expect(portP.transactions.single.shares, closeTo(12.0, 1e-6));
       expect(sharedAcc.transactions.where((t) => t.type == AccountTransactionType.buy), hasLength(1));
 
-      // Deleting via detached clone deletes BOTH portfolio leg AND paired account leg
-      await crud.deletePortfolioTransaction(detachedBuy.portfolio!, detachedBuy.portfolioTx!);
+      // Deleting via UUIDs deletes BOTH portfolio leg AND paired account leg
+      await crud.deletePortfolioTransaction(
+        detachedBuy.portfolio!.uuid,
+        detachedBuy.portfolioTx!.uuid,
+      );
       expect(portP.transactions, isEmpty);
       expect(sharedAcc.transactions.where((t) => t.type == AccountTransactionType.buy), isEmpty);
     });
@@ -337,13 +338,17 @@ void main() {
 
       // Launch M1 (will pause inside saveClient, then fail and roll back)
       final m1Future = crud.saveAccount(
-        Account(uuid: 'acc-m1', name: 'Mutation 1', currencyCode: 'EUR'),
+        uuid: 'acc-m1',
+        name: 'Mutation 1',
+        currencyCode: 'EUR',
       );
       await repo.firstSaveEntered!.future;
 
       // Launch M2 concurrently while M1 is still paused inside saveClient
       final m2Future = crud.saveAccount(
-        Account(uuid: 'acc-m2', name: 'Mutation 2', currencyCode: 'EUR'),
+        uuid: 'acc-m2',
+        name: 'Mutation 2',
+        currencyCode: 'EUR',
       );
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
@@ -742,7 +747,7 @@ void main() {
       );
       await repo.updateEntryMetadata(
         noEtagEntry.id,
-        (e) => e.copyWith(hasUnsyncedChanges: true),
+        (e) => e.copyWith(webdavLastSyncedMd5: 'stale-webdav-md5'),
       );
 
       int putCount = 0;
@@ -791,12 +796,12 @@ void main() {
       expect(conflictRes.status, SyncStatus.conflict);
       expect(putCount, 0);
 
-      // 2. When hasUnsyncedChanges == false and remote is newer -> downloads remote (0 PUTs)!
+      // 2. When WebDAV is clean (webdavLastSyncedMd5 matches local) and remote is newer -> downloads remote (0 PUTs)!
       await repo.updateEntryMetadata(
         noEtagEntry.id,
         (e) => e.copyWith(
           webdavEtag: '"etag-v1"',
-          hasUnsyncedChanges: false,
+          webdavLastSyncedMd5: md5.convert(v1Bytes).toString(),
         ),
       );
       await ctrl.initialize();
@@ -910,8 +915,10 @@ void main() {
 
       client.accounts.single.name = 'Edited Locally';
       final saved = await repo.saveClient(entry, client);
-      // SAF hash updated, but Drive hasn't been uploaded -> hasUnsyncedChanges MUST stay true!
+      // SAF hash updated & safDirty is false, while Drive hasn't been uploaded -> hasDriveUnsyncedChanges MUST stay true!
       expect(saved.lastKnownSafSha256, sha256.convert(externalSafBytes).toString());
+      expect(saved.safDirty, isFalse);
+      expect(saved.hasDriveUnsyncedChanges, isTrue);
       expect(saved.hasUnsyncedChanges, isTrue);
 
       final converted = await repo.convertEntryFormat(
@@ -919,6 +926,8 @@ void main() {
         client,
         targetFormat: PortfolioFileFormat.xml,
       );
+      expect(converted.safDirty, isFalse);
+      expect(converted.hasDriveUnsyncedChanges, isTrue);
       expect(converted.hasUnsyncedChanges, isTrue);
     });
 

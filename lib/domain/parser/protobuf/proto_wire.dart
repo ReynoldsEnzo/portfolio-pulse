@@ -4,6 +4,7 @@ class _ProtoWireHelpers {
   static const int _maxEpochDay = 100000000;
   static const int _maxTimestampSeconds = 8640000000000;
   static const int _maxEpochMicros = 8640000000000000000;
+  static const int _maxDecimalValueBytes = 512;
 
   static Uint8List _encodeDecimalValue(double value) {
     if (!value.isFinite) return Uint8List(0);
@@ -77,7 +78,14 @@ class _ProtoWireHelpers {
       if (field == 1) {
         scale = r.readVarintField(wire, field);
       } else if (field == 3) {
-        rawVal = r.readBytesField(wire, field);
+        final candidate = r.readBytesField(wire, field);
+        if (candidate.length > _maxDecimalValueBytes) {
+          throw FormatException(
+            'PDecimalValue byte length (${candidate.length}) exceeds '
+            '$_maxDecimalValueBytes-byte security limit.',
+          );
+        }
+        rawVal = candidate;
       } else {
         r.skipField(wire);
       }
@@ -137,6 +145,12 @@ class _ProtoWireHelpers {
   static BigInt _bigEndianSignedToBigInt(Uint8List bytes) {
     if (bytes.isEmpty) {
       throw const FormatException('Empty byte array cannot be decoded as signed BigInt.');
+    }
+    if (bytes.length > _maxDecimalValueBytes) {
+      throw FormatException(
+        'Signed BigInt byte length (${bytes.length}) exceeds '
+        '$_maxDecimalValueBytes-byte security limit.',
+      );
     }
     final isNeg = (bytes[0] & 0x80) != 0;
     BigInt result = BigInt.zero;

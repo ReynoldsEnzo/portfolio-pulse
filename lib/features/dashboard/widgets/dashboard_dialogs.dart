@@ -174,8 +174,9 @@ extension _DashboardDialogs on _DashboardScreenState {
                         ),
                         trailing: const Icon(Icons.play_arrow_rounded, color: AppColors.gain),
                         onTap: () {
+                          final planId = plan.internalId;
                           Navigator.pop(ctx);
-                          _confirmQuickDcaDialog(context, client, plan);
+                          _confirmQuickDcaDialog(context, planId);
                         },
                       );
                     },
@@ -190,16 +191,18 @@ extension _DashboardDialogs on _DashboardScreenState {
 
   Future<void> _confirmQuickDcaDialog(
     BuildContext context,
-    PortfolioClient client,
-    InvestmentPlan plan,
+    String planId,
   ) async {
     if (_isExecutingQuickDca) return;
-    final sec = client.findSecurityByUuid(plan.securityUuid);
-    if (sec == null) return;
+    final liveClient = ref.read(portfolioProvider).client;
+    final plan = liveClient?.findPlanByInternalId(planId);
+    final sec = liveClient?.findSecurityByUuid(plan?.securityUuid);
+    if (liveClient == null || plan == null || sec == null) return;
+    final planName = plan.name;
     final result = await showDialog<({double amount, double? price, double fees})>(
       context: context,
       builder: (_) => QuickDcaConfirmDialog(
-        client: client,
+        client: liveClient,
         plan: plan,
         security: sec,
       ),
@@ -208,14 +211,14 @@ extension _DashboardDialogs on _DashboardScreenState {
     _isExecutingQuickDca = true;
     try {
       await ref.read(portfolioCrudProvider).executeInvestmentPlanNow(
-            plan,
+            planId,
             customAmount: result.amount,
             customUnitPrice: result.price,
             customFees: result.fees,
           );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.dashDcaSavedSnack(plan.name))),
+          SnackBar(content: Text(context.l10n.dashDcaSavedSnack(planName))),
         );
       }
     } catch (e) {

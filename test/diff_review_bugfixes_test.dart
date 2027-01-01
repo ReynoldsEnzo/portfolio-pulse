@@ -523,9 +523,9 @@ void main() {
         entry,
         remoteBytes,
         format: PortfolioFileFormat.zip,
-        hasUnsyncedChanges: false,
       );
 
+      expect(updated.safDirty, isTrue);
       expect(updated.hasUnsyncedChanges, isTrue);
       expect(updated.lastKnownSafSha256, initialHash);
 
@@ -535,14 +535,14 @@ void main() {
         throwsA(isA<SafConflictException>()),
       );
 
-      // Once SAF write succeeds, replaceFileBytesAtomic clears hasUnsyncedChanges and updates hash
+      // Once SAF write succeeds, replaceFileBytesAtomic clears safDirty and updates hash
       allowSafWrites = true;
       final synced = await repo.replaceFileBytesAtomic(
         updated,
         remoteBytes,
         format: PortfolioFileFormat.zip,
-        hasUnsyncedChanges: false,
       );
+      expect(synced.safDirty, isFalse);
       expect(synced.hasUnsyncedChanges, isFalse);
       expect(synced.lastKnownSafSha256, sha256.convert(remoteBytes).toString());
     });

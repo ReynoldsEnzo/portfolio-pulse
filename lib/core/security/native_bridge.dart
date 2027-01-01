@@ -489,25 +489,47 @@ class NativeBridge {
   static Future<({String uri, String name, Uint8List bytes})?> openSafDocument() =>
       bridge.openSafDocument();
 
+  static const String _androidPackageName = 'com.portfoliopulse.portfolio_pulse';
+
+  static bool _hasUnsafeSafAuthorityChars(String authority) {
+    if (authority.isEmpty) return true;
+    for (final codeUnit in authority.codeUnits) {
+      if (codeUnit < 0x21 || codeUnit > 0x7E) return true;
+      switch (codeUnit) {
+        case 0x40: // @
+        case 0x25: // %
+        case 0x5C: // \
+        case 0x3A: // :
+        case 0x2F: // /
+        case 0x3F: // ?
+        case 0x23: // #
+          return true;
+      }
+    }
+    return false;
+  }
+
   /// Validates that [uri] is a well-formed external Android `content://` SAF URI.
-  /// Rejects `file://` and other schemes that could target internal app files.
-  static bool isValidSafUri(String uri) {
+  /// Mirrors Kotlin `SafUriValidator.isValidSafUriString` strictly: rejects non-`content`
+  /// schemes, control characters, whitespace, percent-encoding / user-ID smuggling
+  /// (`0@`, `0%40`, `0%2540`), explicit ports (`:`), backslashes (`\`), non-ASCII
+  /// authority bytes, and this app's own provider namespace.
+  static bool isValidSafUri(String uri, {String packageName = _androidPackageName}) {
     if (uri.isEmpty || uri != uri.trim()) return false;
     for (final codeUnit in uri.codeUnits) {
       if (codeUnit < 0x20 || codeUnit == 0x7F) return false;
     }
-    if (!uri.startsWith('content://')) return false;
-    final rest = uri.substring('content://'.length);
-    final slashIdx = rest.indexOf(RegExp(r'[/?#]'));
-    final authority = slashIdx < 0 ? rest : rest.substring(0, slashIdx);
-    if (authority.isEmpty ||
-        authority.contains('@') ||
-        authority.contains(RegExp(r'\s'))) {
-      return false;
-    }
+    const prefix = 'content://';
+    if (!uri.startsWith(prefix)) return false;
+    final rest = uri.substring(prefix.length);
+    final delimIdx = rest.indexOf(RegExp(r'[/?#\\]'));
+    if (delimIdx >= 0 && rest.codeUnitAt(delimIdx) == 0x5C) return false;
+    final authority = delimIdx < 0 ? rest : rest.substring(0, delimIdx);
+    if (_hasUnsafeSafAuthorityChars(authority)) return false;
     final lowerAuth = authority.toLowerCase();
-    if (lowerAuth == 'com.portfoliopulse.portfolio_pulse' ||
-        lowerAuth.startsWith('com.portfoliopulse.portfolio_pulse.')) {
+    final lowerPkg = packageName.trim().toLowerCase();
+    if (lowerPkg.isNotEmpty &&
+        (lowerAuth == lowerPkg || lowerAuth.startsWith('$lowerPkg.'))) {
       return false;
     }
     return true;

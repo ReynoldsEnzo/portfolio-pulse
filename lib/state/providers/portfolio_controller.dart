@@ -22,6 +22,113 @@ typedef PortfolioSyncSnapshot = ({
   int completedSeq,
 });
 
+/// Thrown when a queued actor command belongs to an older portfolio epoch or
+/// entry than the currently active session.
+class StalePortfolioEpochException implements Exception {
+  final int expectedEpoch;
+  final int actualEpoch;
+  final String? expectedEntryId;
+  final String? actualEntryId;
+
+  const StalePortfolioEpochException({
+    required this.expectedEpoch,
+    required this.actualEpoch,
+    this.expectedEntryId,
+    this.actualEntryId,
+  });
+
+  @override
+  String toString() =>
+      'Stale portfolio epoch: expected epoch=$expectedEpoch entry=$expectedEntryId, '
+      'actual epoch=$actualEpoch entry=$actualEntryId';
+}
+
+/// Exclusive handle passed to commands executing inside [PortfolioController]'s
+/// single-writer serialized command queue.
+///
+/// All state/password/epoch transitions and persistence commits run through this
+/// context while holding the actor lock so concurrent syncs, stale-password
+/// writes, and split-brain disk commits are structurally impossible.
+class PortfolioActorContext {
+  final PortfolioController _controller;
+
+  const PortfolioActorContext._(this._controller);
+
+  int get epoch => _controller._portfolioEpoch;
+  PortfolioState get state => _controller.currentState;
+  PortfolioClient? get client => _controller.currentState.client;
+  PortfolioFileEntry? get activeEntry => _controller.currentState.activeEntry;
+  String? get activePassword => _controller._activePassword;
+  int get mutationSeq => _controller._mutationSeq;
+  int get completedSeq => _controller._mutationCompletedSeq;
+
+  bool isSameSession(int expectedEpoch, String? expectedEntryId) =>
+      _controller._portfolioEpoch == expectedEpoch &&
+      (expectedEntryId == null || _controller.currentState.activeEntry?.id == expectedEntryId);
+
+  void setActivePassword(String? password) {
+    _controller._activePassword = password;
+  }
+
+  void updateState(PortfolioState Function(PortfolioState current) updater) {
+    _controller.updateState(updater);
+  }
+
+  /// Atomically replaces the active [PortfolioClient], bumps the session epoch
+  /// (invalidating any queued commands from older epochs), updates
+  /// `activeEntry` + `activePassword`, and refreshes home widgets & alerts.
+  int replaceSession({
+    required PortfolioClient client,
+    required PortfolioFileEntry entry,
+    required List<PortfolioFileEntry> entries,
+    String? activePassword,
+    bool updatePassword = true,
+    bool clearScopeFilter = true,
+    bool clearPendingConflict = true,
+    String? pendingSafConflict,
+    bool clearSafConflict = true,
+    ReportingPeriod? period,
+    DateTime? customStartDate,
+    bool bumpEpoch = true,
+  }) {
+    final nextEpoch = bumpEpoch ? _controller.beginEpoch() : _controller._portfolioEpoch;
+    _controller.applyLoadedSession(
+      client: client,
+      entry: entry,
+      entries: entries,
+      activePassword: activePassword,
+      updatePassword: updatePassword,
+      clearScopeFilter: clearScopeFilter,
+      clearPendingConflict: clearPendingConflict,
+      pendingSafConflict: pendingSafConflict,
+      clearSafConflict: clearSafConflict,
+      period: period,
+      customStartDate: customStartDate,
+    );
+    return nextEpoch;
+  }
+
+  /// Persists the actor's active [PortfolioClient] using the current live
+  /// `(activeEntry, activePassword, epoch)` inside the already-held actor turn.
+  Future<void> persistCurrentClient({
+    bool forceOverwriteSaf = false,
+    bool? includeCachedQuotes,
+    VoidCallback? onErrorRollback,
+  }) async {
+    final currentClient = client;
+    final currentEntry = activeEntry;
+    if (currentClient == null || currentEntry == null) return;
+    await _controller._persistMutationUnlocked(
+      client: currentClient,
+      entry: currentEntry,
+      epoch: epoch,
+      forceOverwriteSaf: forceOverwriteSaf,
+      includeCachedQuotes: includeCachedQuotes,
+      onErrorRollback: onErrorRollback,
+    );
+  }
+}
+
 /// Single-responsibility active portfolio session state notifier.
 ///
 /// Owns [PortfolioState], session epoch/password tracking, reporting view
@@ -136,28 +243,83 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     }
   }
 
-  Future<T> runSerializedMutation<T>(Future<T> Function() action) async {
+  /// Enqueues [action] onto the single-writer serialized command queue owning
+  /// `(client, activeEntry, activePassword, epoch)`.
+  ///
+  /// When [expectedEpoch] or [expectedEntryId] is provided, the command is
+  /// rejected with [StalePortfolioEpochException] before running if an earlier
+  /// job replaced the portfolio or bumped the epoch.
+  Future<T> runActorCommand<T>(
+    Future<T> Function(PortfolioActorContext ctx) action, {
+    int? expectedEpoch,
+    String? expectedEntryId,
+    bool trackAsLocalMutation = false,
+  }) async {
     final completer = Completer<void>();
     final prevChain = _activeMutationChain;
     _activeMutationChain = completer.future;
-    _mutationSeq++;
-    _inFlightMutations++;
+    if (trackAsLocalMutation) {
+      _mutationSeq++;
+      _inFlightMutations++;
+    }
     try {
       if (prevChain != null) {
         try {
           await prevChain;
         } catch (_) {}
       }
-      return await action();
+      if (expectedEpoch != null && expectedEpoch != _portfolioEpoch) {
+        throw StalePortfolioEpochException(
+          expectedEpoch: expectedEpoch,
+          actualEpoch: _portfolioEpoch,
+          expectedEntryId: expectedEntryId,
+          actualEntryId: state.activeEntry?.id,
+        );
+      }
+      if (expectedEntryId != null && state.activeEntry?.id != expectedEntryId) {
+        throw StalePortfolioEpochException(
+          expectedEpoch: expectedEpoch ?? _portfolioEpoch,
+          actualEpoch: _portfolioEpoch,
+          expectedEntryId: expectedEntryId,
+          actualEntryId: state.activeEntry?.id,
+        );
+      }
+      return await action(PortfolioActorContext._(this));
     } finally {
-      _inFlightMutations--;
-      _mutationCompletedSeq++;
+      if (trackAsLocalMutation) {
+        _inFlightMutations--;
+        _mutationCompletedSeq++;
+      }
       if (identical(_activeMutationChain, completer.future)) {
         _activeMutationChain = null;
       }
       if (!completer.isCompleted) completer.complete();
     }
   }
+
+  /// Enqueues [action] on the single-writer command queue and returns `null`
+  /// cleanly (without executing [action]) if [expectedEpoch] or [expectedEntryId]
+  /// became stale while waiting in the queue.
+  Future<T?> runActorCommandIfCurrent<T>(
+    Future<T> Function(PortfolioActorContext ctx) action, {
+    required int expectedEpoch,
+    String? expectedEntryId,
+    bool trackAsLocalMutation = false,
+  }) async {
+    try {
+      return await runActorCommand(
+        action,
+        expectedEpoch: expectedEpoch,
+        expectedEntryId: expectedEntryId,
+        trackAsLocalMutation: trackAsLocalMutation,
+      );
+    } on StalePortfolioEpochException {
+      return null;
+    }
+  }
+
+  Future<T> runSerializedMutation<T>(Future<T> Function() action) =>
+      runActorCommand((_) => action(), trackAsLocalMutation: true);
 
   void updateState(PortfolioState Function(PortfolioState current) updater) {
     state = updater(state);
@@ -525,39 +687,41 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     final epoch = _portfolioEpoch;
     final initialEntryId = state.activeEntry?.id;
 
-    await runSerializedMutation(() async {
-      if (epoch != _portfolioEpoch) return;
-      final client = state.client;
-      if (client == null || !identical(client, initialClient)) return;
-      if (initialEntryId != null && state.activeEntry?.id != initialEntryId) return;
+    await runActorCommandIfCurrent(
+      (ctx) async {
+        final client = ctx.client;
+        if (client == null || !identical(client, initialClient)) return;
 
-      final rollback = mutator(client);
-      if (rollback == null) return;
+        final rollback = mutator(client);
+        if (rollback == null) return;
 
-      if (persist) {
-        final entry = state.activeEntry;
-        if (entry != null) {
-          await _persistMutationUnlocked(
-            client: client,
-            entry: entry,
-            epoch: epoch,
-            onErrorRollback: rollback,
+        if (persist) {
+          final entry = ctx.activeEntry;
+          if (entry != null) {
+            await _persistMutationUnlocked(
+              client: client,
+              entry: entry,
+              epoch: ctx.epoch,
+              onErrorRollback: rollback,
+            );
+          }
+        }
+        if (syncBackgroundAlerts) {
+          unawaited(
+            homeWidget.syncBackgroundAlerts(
+              client,
+              requestPermission: requestNotificationPermission,
+            ),
           );
         }
-      }
-      if (syncBackgroundAlerts) {
-        unawaited(
-          homeWidget.syncBackgroundAlerts(
-            client,
-            requestPermission: requestNotificationPermission,
-          ),
-        );
-      }
-    });
+      },
+      expectedEpoch: epoch,
+      expectedEntryId: initialEntryId,
+      trackAsLocalMutation: true,
+    );
   }
 
   Future<void> persistMutation({
-    bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool? includeCachedQuotes,
     VoidCallback? onErrorRollback,
@@ -568,28 +732,30 @@ class PortfolioController extends StateNotifier<PortfolioState> {
     final epoch = _portfolioEpoch;
     final entryId = initialEntry.id;
 
-    await runSerializedMutation(() async {
-      if (!isSameSession(epoch, entryId)) return;
-      final client = state.client;
-      final entry = state.activeEntry;
-      if (client == null || entry == null || !identical(client, initialClient)) return;
-      await _persistMutationUnlocked(
-        client: client,
-        entry: entry,
-        epoch: epoch,
-        markUnsynced: markUnsynced,
-        forceOverwriteSaf: forceOverwriteSaf,
-        includeCachedQuotes: includeCachedQuotes,
-        onErrorRollback: onErrorRollback,
-      );
-    });
+    await runActorCommandIfCurrent(
+      (ctx) async {
+        final client = ctx.client;
+        final entry = ctx.activeEntry;
+        if (client == null || entry == null || !identical(client, initialClient)) return;
+        await _persistMutationUnlocked(
+          client: client,
+          entry: entry,
+          epoch: ctx.epoch,
+          forceOverwriteSaf: forceOverwriteSaf,
+          includeCachedQuotes: includeCachedQuotes,
+          onErrorRollback: onErrorRollback,
+        );
+      },
+      expectedEpoch: epoch,
+      expectedEntryId: entryId,
+      trackAsLocalMutation: true,
+    );
   }
 
   Future<void> _persistMutationUnlocked({
     required PortfolioClient client,
     required PortfolioFileEntry entry,
     required int epoch,
-    bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool? includeCachedQuotes,
     VoidCallback? onErrorRollback,
@@ -602,7 +768,6 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         entry,
         client,
         password: capturedPwd,
-        markUnsynced: markUnsynced,
         forceOverwriteSaf: forceOverwriteSaf,
         includeCachedQuotes: writeCachedQuotes,
       );

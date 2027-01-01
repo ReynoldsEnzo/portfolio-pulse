@@ -36,7 +36,6 @@ class _FakeStorageRepository extends PortfolioStorageRepository {
     PortfolioFileEntry entry,
     PortfolioClient client, {
     String? password,
-    bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool includeCachedQuotes = true,
   }) async {
@@ -262,7 +261,8 @@ void main() {
       ),
     );
 
-    final pendingSec = Security(
+    const pendingSec = SecurityDraft(
+      uuid: 'sec-pdf-pending-1',
       name: 'PDF Pending ETF',
       isin: 'IE00B4L5Y983',
       currencyCode: 'EUR',
@@ -363,7 +363,8 @@ void main() {
       ),
     );
 
-    final pendingSec = Security(
+    const pendingSec = SecurityDraft(
+      uuid: 'sec-pdf-div-1',
       name: 'PDF Dividend Stock',
       isin: 'US0378331005',
       currencyCode: 'EUR',

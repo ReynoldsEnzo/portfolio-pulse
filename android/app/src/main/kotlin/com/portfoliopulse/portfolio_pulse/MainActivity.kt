@@ -431,20 +431,36 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                 return
             }
             if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
-                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName)
+                !SafUriValidator.isValidSafUriString(uri.toString(), packageName) ||
+                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
+                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
             ) {
                 cb.error("INVALID_SAF_URI", "Only external content:// SAF URIs are permitted.", null)
                 return
             }
+            val rawFlags = data?.flags ?: 0
+            val grantedFlags = rawFlags and
+                (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            val persistFlags = if (grantedFlags != 0) {
+                grantedFlags
+            } else {
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            }
             try {
-                val flags = (data?.flags ?: 0) and
-                    (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    if (flags != 0) flags else (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                )
+                contentResolver.takePersistableUriPermission(uri, persistFlags)
             } catch (_: Exception) {
-                // Some providers only grant read permission; fall back gracefully
+                // Some providers advertise write flags (or none) on the Intent yet only
+                // allow persisting READ permission; retry strictly with READ before giving up.
+                if ((persistFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Exception) {
+                        // Provider does not support persistable URI permissions at all.
+                    }
+                }
             }
             submitSafe(
                 safExecutor,
@@ -583,7 +599,8 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         }
         val uri = Uri.parse(uriStr)
         if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
-            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName)
+            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
+            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
         ) {
             throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
         }
@@ -619,7 +636,9 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
 
     private fun writeSafDocumentBytes(uri: Uri, bytes: ByteArray) {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
-            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName)
+            !SafUriValidator.isValidSafUriString(uri.toString(), packageName) ||
+            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
+            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
         ) {
             throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
         }

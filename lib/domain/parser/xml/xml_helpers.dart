@@ -14,6 +14,7 @@ class _XmlCodecHelpers {
   static const String _internalAnchorAttr = '_pp_xstream_anchor';
   static const int _maxXmlRecursionDepth = 128;
   static const int _maxPreservedNodes = 250000;
+  static const int _maxClassificationNodes = 100000;
   static final RegExp _numericIdRegex = RegExp(r'^\d+$');
   static final RegExp _legacyXStreamDateRegex = RegExp(
     r'^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(?:\s+(UTC|GMT|Z|[+-]\d{2}:?\d{2}))?$',

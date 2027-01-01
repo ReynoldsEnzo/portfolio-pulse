@@ -557,10 +557,15 @@ void main() {
         final files = PortfolioFilesService(ctrl);
         await ctrl.initialize();
 
+        final reauthProof = await files.verifyCurrentPasswordForReauth('original-password');
+
         // 1. Fail decrypting to ZIP with an I/O error -> Keystore MUST NOT delete 'original-password'!
         repo.failNextConvertWith = const FileSystemException('Disk full');
         await expectLater(
-          files.convertActivePortfolioFormat(targetFormat: PortfolioFileFormat.zip),
+          files.convertActivePortfolioFormat(
+            targetFormat: PortfolioFileFormat.zip,
+            reauthProof: reauthProof,
+          ),
           throwsA(isA<FileSystemException>()),
         );
         expect(await vault.readPortfolioPassword(entry.id), 'original-password');
@@ -575,6 +580,7 @@ void main() {
           files.convertActivePortfolioFormat(
             targetFormat: PortfolioFileFormat.encryptedXml,
             password: 'new-unsaved-password',
+            reauthProof: reauthProof,
           ),
           throwsA(isA<SafConflictException>()),
         );

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../../core/config/build_config.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/security/native_bridge.dart';
 
@@ -409,9 +410,8 @@ class GitHubUpdateService {
         .whereType<Map<String, dynamic>>()
         .toList();
 
-    const isFossBuild = bool.fromEnvironment('FOSS_BUILD', defaultValue: false);
     final abi = await NativeBridge.getDeviceAbi();
-    final apkAsset = selectBestApkAsset(assets, abi, foss: isFossBuild);
+    final apkAsset = selectBestApkAsset(assets, abi, foss: kIsFossBuild);
     final shaAsset = assets
         .where((a) => (a['name'] as String? ?? '').toUpperCase() == 'SHA256SUMS.TXT')
         .firstOrNull;

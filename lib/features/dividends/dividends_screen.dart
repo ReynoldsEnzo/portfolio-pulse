@@ -6,6 +6,7 @@ import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../state/portfolio_providers.dart';
 
 class DividendsScreen extends ConsumerStatefulWidget {
@@ -26,14 +27,14 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
     final forecast = ref.watch(dividendForecastProvider);
     final client = ref.watch(filteredClientProvider);
     final discreet = ref.watch(appSettingsProvider).discreetMode;
+    final l10n = context.l10n;
 
     if (div == null || client == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return PortfolioScreenGuard(title: l10n.dividends);
     }
 
     final curr = client.baseCurrency;
     final theme = Theme.of(context);
-    final l10n = context.l10n;
 
     // Prepare bar chart data
     final bars = <(String, double)>[];

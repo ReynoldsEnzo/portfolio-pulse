@@ -45,14 +45,17 @@ jobs:
       - name: Run static analysis
         run: flutter analyze
 
-      - name: Run unit, widget & integration tests
+      - name: Run unit, widget, invariant & adversarial fuzz tests
         run: flutter test
 
       - name: Bootstrap Android Gradle wrapper & local.properties
         run: flutter build apk --debug --config-only
 
-      - name: Run Android Kotlin JVM unit tests
+      - name: Run Android Kotlin JVM unit & SAF fuzz tests
         run: cd android && ./gradlew :app:testDebugUnitTest
+
+      - name: Run Android Lint (:app:lintDebug)
+        run: cd android && ./gradlew :app:lintDebug
 
       - name: Verify Protobuf LocalDateTime & Instant west of UTC
         env:
@@ -71,3 +74,27 @@ jobs:
           flutter analyze lib test packages/portfolio_pulse_drive_sync_foss
           flutter test
           (cd android && ./gradlew -Pfoss=true verifyFossDependencies)
+
+  ios-build-verification:
+    name: iOS Build Verification (no-codesign)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Generate localizations
+        run: flutter gen-l10n
+
+      - name: Verify iOS release build (no-codesign)
+        run: flutter build ios --release --no-codesign

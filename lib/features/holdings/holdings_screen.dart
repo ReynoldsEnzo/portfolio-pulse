@@ -6,6 +6,7 @@ import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../state/portfolio_providers.dart';
 
@@ -26,14 +27,14 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
   Widget build(BuildContext context) {
     final stmt = ref.watch(statementOfAssetsProvider);
     final settings = ref.watch(appSettingsProvider);
+    final l10n = context.l10n;
     if (stmt == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return PortfolioScreenGuard(title: l10n.holdingsTitle);
     }
 
     final curr = stmt.baseCurrency;
     final discreet = settings.discreetMode;
     final theme = Theme.of(context);
-    final l10n = context.l10n;
 
     final filtered = stmt.positions.where((p) {
       if (_search.isEmpty) return true;

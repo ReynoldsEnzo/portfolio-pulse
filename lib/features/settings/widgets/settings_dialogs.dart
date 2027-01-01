@@ -50,6 +50,49 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
     };
   }
 
+  Future<PortfolioReauthProof?> _acquireEncryptionReauthProof(
+    PortfolioFileEntry targetEntry,
+  ) async {
+    if (!targetEntry.format.isEncrypted) return null;
+    final l10n = context.l10n;
+    final files = ref.read(portfolioFilesProvider);
+    final bio = ref.read(biometricLockServiceProvider);
+    final currentSettings = ref.read(appSettingsProvider);
+    if (bio.isPlatformSupported &&
+        (currentSettings.biometricLockEnabled || await bio.isBiometricAvailable())) {
+      if (!mounted) return null;
+      try {
+        return await files.verifyBiometricForReauth(
+          bio,
+          reason: l10n.setBiometricRemoveEncryptionReason,
+          biometricOnly:
+              currentSettings.biometricLockEnabled && currentSettings.biometricStrictOnly,
+        );
+      } catch (_) {
+        if (mounted) _snack(l10n.setVerificationCancelledEncryptionKept);
+        return null;
+      }
+    }
+
+    final entered = await _askPasswordDialog(
+      title: l10n.setConfirmCurrentAesPasswordTitle,
+    );
+    if (!mounted) return null;
+    if (entered == null || entered.isEmpty) {
+      _snack(l10n.setVerificationCancelledEncryptionKept);
+      return null;
+    }
+    try {
+      return await files.verifyCurrentPasswordForReauth(entered);
+    } on IncorrectPortfolioPasswordException {
+      if (mounted) _snack(l10n.setWrongPasswordEncryptionKept);
+      return null;
+    } catch (_) {
+      if (mounted) _snack(l10n.setVerificationCancelledEncryptionKept);
+      return null;
+    }
+  }
+
   Future<void> _configureEncryption({required bool useProtobuf}) async {
     final l10n = context.l10n;
     final pState = ref.read(portfolioProvider);
@@ -85,6 +128,12 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
       allowLossy = true;
     }
 
+    PortfolioReauthProof? reauthProof;
+    if (activeEntry.format.isEncrypted) {
+      reauthProof = await _acquireEncryptionReauthProof(activeEntry);
+      if (reauthProof == null || !mounted) return;
+    }
+
     final pwd = await _askPasswordDialog(
       title: useProtobuf
           ? l10n.setEncryptProtobufDialogTitle
@@ -98,6 +147,7 @@ extension _SettingsDialogs on _SettingsAndSyncScreenState {
             targetFormat: targetFormat,
             password: pwd,
             allowLossyCrossFormatConversion: allowLossy,
+            reauthProof: reauthProof,
           );
       if (!mounted) return;
       await _loadSnapshots();

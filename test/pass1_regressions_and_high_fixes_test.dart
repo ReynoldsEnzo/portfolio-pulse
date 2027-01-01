@@ -529,7 +529,7 @@ Taxe : 1,00 EUR
       await vault.savePortfolioPassword(entry.id, 'old-password');
       final dirtyEntry = (await storage.updateEntryMetadata(
         entry.id,
-        (c) => c.copyWith(hasUnsyncedChanges: true, lastSyncedMd5: 'stale-md5'),
+        (c) => c.copyWith(driveLastSyncedMd5: 'stale-md5'),
       ))!;
       controller.applyLoadedSession(
         client: loadedClient,
@@ -555,8 +555,9 @@ Taxe : 1,00 EUR
       );
       final upToDateRes = await sync.syncWithGoogleDrive();
       expect(upToDateRes.status, SyncStatus.upToDate);
+      expect(controller.currentState.activeEntry!.hasDriveUnsyncedChanges, isFalse);
       expect(controller.currentState.activeEntry!.hasUnsyncedChanges, isFalse);
-      expect(controller.currentState.activeEntry!.lastSyncedMd5, localMd5);
+      expect(controller.currentState.activeEntry!.driveLastSyncedMd5, localMd5);
 
       // Now remote password changed on Desktop -> returns requiresPassword: true, retry succeeds
       final newEncBytes = PortfolioXmlCodec.encodeBytes(
@@ -826,9 +827,9 @@ Taxe : 1,00 EUR
       );
 
       await crud.addBuyOrSell(
-        portfolio: port,
-        account: acc,
-        security: sec,
+        portfolioUuid: port.uuid,
+        accountUuid: acc.uuid,
+        securityUuid: sec.uuid,
         date: DateTime(2026, 1, 15),
         type: PortfolioTransactionType.buy,
         shares: 5.0,
@@ -839,7 +840,12 @@ Taxe : 1,00 EUR
       expect(acc.transactions.single.sharesRaw, 0);
 
       // Must terminate cleanly despite cyclic classification tree
-      await crud.toggleVehicleAssignment(child, InvestmentVehicleType.security, sec.uuid);
+      await crud.toggleVehicleAssignment(
+        child.id,
+        InvestmentVehicleType.security,
+        sec.uuid,
+        taxonomyId: tax.id,
+      );
       expect(child.assignments.length, 1);
     });
 

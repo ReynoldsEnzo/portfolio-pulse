@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/security/native_bridge.dart';
@@ -249,18 +250,18 @@ class _PdfImportScreenState extends ConsumerState<PdfImportScreen> {
     final p = _parsed;
     if (p == null) return;
     final l10n = context.l10n;
-    Security? pendingNewSec;
+    SecurityDraft? pendingNewSec;
 
     if (matched == null && p.isin != null) {
-      pendingNewSec = Security(
+      pendingNewSec = SecurityDraft(
+        uuid: const Uuid().v4(),
         name: p.securityNameHint ?? l10n.pdfFallbackSecurityName(p.isin!),
         isin: p.isin,
         currencyCode: p.currencyCode,
         feed: 'YAHOO',
+        initialPrice: p.unitPrice > 0 ? p.unitPrice : null,
+        initialPriceDate: p.unitPrice > 0 ? p.date : null,
       );
-      if (p.unitPrice > 0) {
-        pendingNewSec.upsertPrice(p.date, p.unitPrice);
-      }
     }
 
     Navigator.of(context).push(

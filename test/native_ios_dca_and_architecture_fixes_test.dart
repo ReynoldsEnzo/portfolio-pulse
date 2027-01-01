@@ -508,7 +508,7 @@ void main() {
       final okClient = buildClient();
       final okCrud = PortfolioCrudService.inMemory(okClient);
       await okCrud.executeInvestmentPlanNow(
-        okClient.plans.single,
+        okClient.plans.single.internalId,
         customDate: DateTime(2026, 6, 15),
       );
       expect(okClient.portfolios.single.transactions, hasLength(1));
@@ -525,7 +525,7 @@ void main() {
       final failCrud = PortfolioCrudService.inMemory(failClient, failPersist: true);
       await expectLater(
         failCrud.executeInvestmentPlanNow(
-          failClient.plans.single,
+          failClient.plans.single.internalId,
           customDate: DateTime(2026, 6, 15),
         ),
         throwsStateError,
@@ -696,7 +696,7 @@ void main() {
       final snapshots = await files.listSnapshotsForActive();
       expect(snapshots, hasLength(1));
 
-      await crud.saveAccount(Account(uuid: 'acc-added', name: 'Added Via Crud', currencyCode: 'EUR'));
+      await crud.saveAccount(uuid: 'acc-added', name: 'Added Via Crud', currencyCode: 'EUR');
       expect(
         container.read(portfolioProvider).client?.accounts.any((a) => a.uuid == 'acc-added'),
         isTrue,

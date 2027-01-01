@@ -273,8 +273,8 @@ class WebDavSyncTransport implements SyncTransport {
       }
 
       final isLinked = effectiveEntry.webdavHref != null;
-      final localChanged = effectiveEntry.hasUnsyncedChanges ||
-          (effectiveEntry.lastSyncedMd5 != null && computedMd5 != effectiveEntry.lastSyncedMd5);
+      final baselineMd5 = effectiveEntry.webdavLastSyncedMd5;
+      final localChanged = baselineMd5 == null || computedMd5 != baselineMd5;
 
       if (isLinked && !forceOverwriteRemote) {
         final baselineEtag = effectiveEntry.webdavEtag?.trim();
@@ -352,8 +352,7 @@ class WebDavSyncTransport implements SyncTransport {
                 versionTag: effectiveEtag,
               );
             }
-            if (effectiveEntry.lastSyncedMd5 != null &&
-                computedMd5 == effectiveEntry.lastSyncedMd5) {
+            if (computedMd5 == baselineMd5) {
               return SyncTransportResult(
                 kind: SyncTransportKind.webDav,
                 status: SyncStatus.downloaded,

@@ -279,7 +279,8 @@ void main() {
             webdavHref: 'https://cloud.example/dav/meta.portfolio',
             webdavEtag: '"etag-v2"',
             driveFileId: 'drive-id-123',
-            lastSyncedMd5: 'abc123md5',
+            driveLastSyncedMd5: 'abc123md5',
+            webdavLastSyncedMd5: 'def456md5',
           ),
         );
 
@@ -289,7 +290,8 @@ void main() {
         expect(saved.webdavHref, 'https://cloud.example/dav/meta.portfolio');
         expect(saved.webdavEtag, '"etag-v2"');
         expect(saved.driveFileId, 'drive-id-123');
-        expect(saved.lastSyncedMd5, 'abc123md5');
+        expect(saved.driveLastSyncedMd5, 'abc123md5');
+        expect(saved.webdavLastSyncedMd5, 'def456md5');
         expect(saved.lastKnownSafSha256, sha256.convert(externalSafBytes).toString());
 
         // Also verify restoreBackup with the original staleEntry preserves the metadata!
@@ -987,7 +989,7 @@ void main() {
 
         // 2. Subsequent transaction save while opt-in is OFF still keeps master file clean of cached quotes
         await crud1.addAccountTransaction(
-          account: ctrl1.currentTestState.client!.findAccountByUuid('acc-1')!,
+          accountUuid: 'acc-1',
           date: DateTime(2026, 6, 6),
           type: AccountTransactionType.deposit,
           amount: 500.0,

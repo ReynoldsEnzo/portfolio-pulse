@@ -65,12 +65,18 @@ class SecurityDetailScreen extends ConsumerWidget {
           IconButton(
             tooltip: l10n.secEnterQuoteTooltip,
             icon: const Icon(Icons.price_change_rounded),
-            onPressed: () => _showManualPriceDialog(context, ref, sec),
+            onPressed: () => _showManualPriceDialog(
+              context,
+              ref,
+              securityUuid: sec.uuid,
+              initialPrice: sec.latestPrice,
+              currencyCode: sec.currencyCode,
+            ),
           ),
           IconButton(
             tooltip: l10n.secEditTitle,
             icon: const Icon(Icons.edit_rounded),
-            onPressed: () => showSecurityEditorDialog(context, ref, existing: sec),
+            onPressed: () => showSecurityEditorDialog(context, ref, securityUuid: sec.uuid),
           ),
         ],
       ),
@@ -302,14 +308,25 @@ class SecurityDetailScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _showManualPriceDialog(BuildContext context, WidgetRef ref, Security sec) async {
+  Future<void> _showManualPriceDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    required String securityUuid,
+    required double initialPrice,
+    required String currencyCode,
+  }) async {
     final result = await showDialog<({DateTime date, double price})>(
       context: context,
-      builder: (_) => _ManualPriceDialog(security: sec),
+      builder: (_) => _ManualPriceDialog(
+        initialPrice: initialPrice,
+        currencyCode: currencyCode,
+      ),
     );
     if (result != null && result.price > 0 && context.mounted) {
       try {
-        await ref.read(portfolioCrudProvider).upsertSecurityPrice(sec, result.date, result.price);
+        await ref
+            .read(portfolioCrudProvider)
+            .upsertSecurityPrice(securityUuid, result.date, result.price);
       } catch (e) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -320,9 +337,13 @@ class SecurityDetailScreen extends ConsumerWidget {
 }
 
 class _ManualPriceDialog extends StatefulWidget {
-  final Security security;
+  final double initialPrice;
+  final String currencyCode;
 
-  const _ManualPriceDialog({required this.security});
+  const _ManualPriceDialog({
+    required this.initialPrice,
+    required this.currencyCode,
+  });
 
   @override
   State<_ManualPriceDialog> createState() => _ManualPriceDialogState();
@@ -337,7 +358,7 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
   void initState() {
     super.initState();
     _priceCtrl = TextEditingController(
-      text: AppFormatters.editablePrice(widget.security.latestPrice),
+      text: AppFormatters.editablePrice(widget.initialPrice),
     );
   }
 
@@ -377,7 +398,7 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
             controller: _priceCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              labelText: l10n.dashPriceWithCurrency(widget.security.currencyCode),
+              labelText: l10n.dashPriceWithCurrency(widget.currencyCode),
               errorText: _priceError,
             ),
             onChanged: (_) {
@@ -875,49 +896,69 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
 Future<void> showSecurityEditorDialog(
   BuildContext context,
   WidgetRef ref, {
-  Security? existing,
+  String? securityUuid,
 }) async {
+  final openedEpoch = ref.read(portfolioProvider.notifier).portfolioEpoch;
+  final client = ref.read(portfolioProvider).client;
+  final existing = securityUuid != null ? client?.findSecurityByUuid(securityUuid) : null;
+  final hasTransactions = existing != null &&
+      client != null &&
+      (client.portfolios.any((p) => p.transactions.any((t) => t.securityUuid == existing.uuid)) ||
+          client.accounts.any((a) => a.transactions.any((t) => t.securityUuid == existing.uuid)));
   final result = await showDialog<
       ({
         String name,
         String? ticker,
         String? isin,
         String currency,
-        String feed,
+        String? feed,
         String? note,
         double? initPrice,
       })>(
     context: context,
-    builder: (_) => _SecurityEditorDialog(existing: existing),
+    builder: (_) => _SecurityEditorDialog(
+      isEdit: existing != null,
+      initialName: existing?.name,
+      initialTicker: existing?.tickerSymbol,
+      initialIsin: existing?.isin,
+      initialCurrency: existing?.currencyCode ?? 'EUR',
+      currencyLocked: hasTransactions,
+      initialNote: existing?.note,
+      initialLatestPrice: existing?.latestPrice ?? 0.0,
+      initialFeed: existing != null ? existing.feed : 'YAHOO',
+    ),
   );
 
   if (result == null || !context.mounted) return;
 
-  final sec = existing != null
-      ? existing.copyWithMetadata(
-          name: result.name,
-          tickerSymbol: () => result.ticker,
-          isin: () => result.isin,
-          currencyCode: result.currency,
-          feed: () => result.feed,
-          note: () => result.note,
-          updatedAt: DateTime.now(),
-        )
-      : Security(
-          name: result.name,
-          tickerSymbol: result.ticker,
-          isin: result.isin,
-          currencyCode: result.currency,
-          feed: result.feed,
-          note: result.note,
-          updatedAt: DateTime.now(),
-        );
-
-  if (existing == null && result.initPrice != null && result.initPrice! > 0) {
-    sec.upsertPrice(DateTime.now(), result.initPrice!);
-  }
   try {
-    await ref.read(portfolioCrudProvider).saveSecurity(sec);
+    final crud = ref.read(portfolioCrudProvider);
+    if (securityUuid != null) {
+      await crud.updateSecurity(
+        uuid: securityUuid,
+        name: result.name,
+        currencyCode: result.currency,
+        tickerSymbol: result.ticker,
+        clearTickerSymbol: result.ticker == null,
+        isin: result.isin,
+        clearIsin: result.isin == null,
+        feed: result.feed,
+        clearFeed: result.feed == null,
+        note: result.note,
+        clearNote: result.note == null,
+        expectedEpoch: openedEpoch,
+      );
+    } else {
+      await crud.createSecurity(
+        name: result.name,
+        currencyCode: result.currency,
+        tickerSymbol: result.ticker,
+        isin: result.isin,
+        feed: result.feed,
+        note: result.note,
+        initialPrice: result.initPrice,
+      );
+    }
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -926,9 +967,27 @@ Future<void> showSecurityEditorDialog(
 }
 
 class _SecurityEditorDialog extends StatefulWidget {
-  final Security? existing;
+  final bool isEdit;
+  final String? initialName;
+  final String? initialTicker;
+  final String? initialIsin;
+  final String initialCurrency;
+  final bool currencyLocked;
+  final String? initialNote;
+  final double initialLatestPrice;
+  final String? initialFeed;
 
-  const _SecurityEditorDialog({this.existing});
+  const _SecurityEditorDialog({
+    required this.isEdit,
+    this.initialName,
+    this.initialTicker,
+    this.initialIsin,
+    required this.initialCurrency,
+    this.currencyLocked = false,
+    this.initialNote,
+    required this.initialLatestPrice,
+    required this.initialFeed,
+  });
 
   @override
   State<_SecurityEditorDialog> createState() => _SecurityEditorDialogState();
@@ -941,24 +1000,23 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
   late final TextEditingController _currCtrl;
   late final TextEditingController _noteCtrl;
   late final TextEditingController _priceCtrl;
-  late String _feed;
+  String? _feed;
   String? _priceError;
 
   @override
   void initState() {
     super.initState();
-    final existing = widget.existing;
-    _nameCtrl = TextEditingController(text: existing?.name ?? '');
-    _tickerCtrl = TextEditingController(text: existing?.tickerSymbol ?? '');
-    _isinCtrl = TextEditingController(text: existing?.isin ?? '');
-    _currCtrl = TextEditingController(text: existing?.currencyCode ?? 'EUR');
-    _noteCtrl = TextEditingController(text: existing?.note ?? '');
+    _nameCtrl = TextEditingController(text: widget.initialName ?? '');
+    _tickerCtrl = TextEditingController(text: widget.initialTicker ?? '');
+    _isinCtrl = TextEditingController(text: widget.initialIsin ?? '');
+    _currCtrl = TextEditingController(text: widget.initialCurrency);
+    _noteCtrl = TextEditingController(text: widget.initialNote ?? '');
     _priceCtrl = TextEditingController(
-      text: existing != null && existing.latestPrice > 0
-          ? AppFormatters.editablePrice(existing.latestPrice)
+      text: widget.isEdit && widget.initialLatestPrice > 0
+          ? AppFormatters.editablePrice(widget.initialLatestPrice)
           : '',
     );
-    _feed = existing?.feed ?? 'YAHOO';
+    _feed = widget.initialFeed;
   }
 
   @override
@@ -975,9 +1033,9 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final existing = widget.existing;
+    final isEdit = widget.isEdit;
     return AlertDialog(
-      title: Text(existing == null ? l10n.newSecurity : l10n.secEditTitle),
+      title: Text(isEdit ? l10n.secEditTitle : l10n.newSecurity),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1008,25 +1066,28 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
                   width: 82,
                   child: TextField(
                     controller: _currCtrl,
+                    enabled: !widget.currencyLocked,
                     decoration: InputDecoration(labelText: l10n.commonCurrency),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
+            DropdownButtonFormField<String?>(
               initialValue: _feed,
               decoration: InputDecoration(labelText: l10n.secQuoteFeedLabel),
               items: [
-                const DropdownMenuItem(value: 'YAHOO', child: Text('Yahoo Finance')),
-                DropdownMenuItem(value: 'COINGECKO', child: Text(l10n.secFeedCoinGecko)),
-                DropdownMenuItem(value: 'MANUAL', child: Text(l10n.secFeedManual)),
-                if (!const {'YAHOO', 'COINGECKO', 'MANUAL'}.contains(_feed))
-                  DropdownMenuItem(value: _feed, child: Text(_feed)),
+                if (_feed == null)
+                  DropdownMenuItem<String?>(value: null, child: Text(l10n.commonNone)),
+                const DropdownMenuItem<String?>(value: 'YAHOO', child: Text('Yahoo Finance')),
+                DropdownMenuItem<String?>(value: 'COINGECKO', child: Text(l10n.secFeedCoinGecko)),
+                DropdownMenuItem<String?>(value: 'MANUAL', child: Text(l10n.secFeedManual)),
+                if (_feed != null && !const {'YAHOO', 'COINGECKO', 'MANUAL'}.contains(_feed))
+                  DropdownMenuItem<String?>(value: _feed, child: Text(_feed!)),
               ],
-              onChanged: (v) => setState(() => _feed = v ?? 'YAHOO'),
+              onChanged: (v) => setState(() => _feed = v),
             ),
-            if (existing == null) ...[
+            if (!isEdit) ...[
               const SizedBox(height: 10),
               TextField(
                 controller: _priceCtrl,
@@ -1057,7 +1118,7 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
             if (name.isEmpty) return;
             final rawPrice = _priceCtrl.text.trim();
             double? initPrice;
-            if (existing == null && rawPrice.isNotEmpty) {
+            if (!isEdit && rawPrice.isNotEmpty) {
               initPrice = AppFormatters.parseNumber(rawPrice);
               if (initPrice == null || initPrice <= 0) {
                 setState(() => _priceError = l10n.txInvalidAmountError);
@@ -1068,7 +1129,9 @@ class _SecurityEditorDialogState extends State<_SecurityEditorDialog> {
               name: name,
               ticker: _tickerCtrl.text.trim().isEmpty ? null : _tickerCtrl.text.trim(),
               isin: _isinCtrl.text.trim().isEmpty ? null : _isinCtrl.text.trim().toUpperCase(),
-              currency: PortfolioClient.normalizeCurrencyCode(_currCtrl.text, fallback: 'EUR'),
+              currency: widget.currencyLocked
+                  ? widget.initialCurrency
+                  : PortfolioClient.normalizeCurrencyCode(_currCtrl.text, fallback: 'EUR'),
               feed: _feed,
               note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
               initPrice: initPrice,

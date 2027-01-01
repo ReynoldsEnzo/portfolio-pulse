@@ -10,6 +10,7 @@ import '../../core/security/native_bridge.dart';
 import '../../core/security/secure_vault_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../state/portfolio_providers.dart';
 
@@ -284,7 +285,7 @@ class AlertsScreen extends ConsumerStatefulWidget {
 }
 
 class _AlertsScreenState extends ConsumerState<AlertsScreen> {
-  final Set<int> _executingPlanIndices = <int>{};
+  final Set<String> _executingPlanIds = <String>{};
 
   @override
   Widget build(BuildContext context) {
@@ -294,11 +295,10 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     final platform = ref.watch(platformBridgeProvider);
     final theme = Theme.of(context);
 
-    if (client == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
     final l10n = context.l10n;
+    if (client == null) {
+      return PortfolioScreenGuard(title: l10n.alertsAppBar);
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -324,7 +324,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _addAlertDialog(client),
+        onPressed: () => _addAlertDialog(),
         icon: const Icon(Icons.add_alert_rounded),
         label: Text(l10n.alertNewFab),
       ),
@@ -429,8 +429,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                             tooltip: l10n.delete,
                             icon: const Icon(Icons.delete_outline_rounded, size: 20),
                             onPressed: () => _confirmDeleteAlert(
-                              r,
-                              client,
+                              r.id,
                               sec?.name ?? l10n.alertDeletedSecurity,
                             ),
                           ),
@@ -465,8 +464,10 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                 itemBuilder: (context, i) {
                   final plan = client.plans[i];
                   final sec = client.findSecurityByUuid(plan.securityUuid);
+                  final acc = client.findAccountByUuid(plan.accountUuid);
+                  final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
                   final nextDate = computeNextDcaDate(plan.startDate, plan.intervalMonths);
-                  final isBusy = _executingPlanIndices.contains(i);
+                  final isBusy = _executingPlanIds.contains(plan.internalId);
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: FintechCard(
@@ -481,7 +482,15 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                           l10n.alertNextDcaDue(sec?.name ?? '', AppFormatters.dateShort(nextDate)),
                         ),
                         trailing: FilledButton(
-                          onPressed: isBusy ? null : () => _confirmAndExecutePlan(client, plan, i),
+                          onPressed: isBusy
+                              ? null
+                              : () => _confirmAndExecutePlan(
+                                    planId: plan.internalId,
+                                    planName: plan.name,
+                                    securityName: sec?.name ?? l10n.commonSecurity,
+                                    amount: plan.amount,
+                                    currencyCode: planCurrency,
+                                  ),
                           child: isBusy
                               ? const SizedBox(
                                   width: 16,
@@ -501,24 +510,23 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     );
   }
 
-  Future<void> _confirmAndExecutePlan(
-    PortfolioClient client,
-    InvestmentPlan plan,
-    int index,
-  ) async {
-    if (_executingPlanIndices.contains(index)) return;
+  Future<void> _confirmAndExecutePlan({
+    required String planId,
+    required String planName,
+    required String securityName,
+    required double amount,
+    required String currencyCode,
+  }) async {
+    if (_executingPlanIds.contains(planId)) return;
     final l10n = context.l10n;
-    final sec = client.findSecurityByUuid(plan.securityUuid);
-    final acc = client.findAccountByUuid(plan.accountUuid);
-    final planCurrency = acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
     final discreet = ref.read(appSettingsProvider).discreetMode;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(l10n.dashExecutePlanTitle(plan.name)),
+        title: Text(l10n.dashExecutePlanTitle(planName)),
         content: Text(
-          '${sec?.name ?? l10n.commonSecurity} • '
-          '${AppFormatters.currency(plan.amount, currencyCode: planCurrency, discreet: discreet)}',
+          '$securityName • '
+          '${AppFormatters.currency(amount, currencyCode: currencyCode, discreet: discreet)}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
@@ -530,14 +538,14 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    if (_executingPlanIndices.contains(index)) return;
+    if (_executingPlanIds.contains(planId)) return;
 
-    setState(() => _executingPlanIndices.add(index));
+    setState(() => _executingPlanIds.add(planId));
     try {
-      await ref.read(portfolioCrudProvider).executeInvestmentPlanNow(plan);
+      await ref.read(portfolioCrudProvider).executeInvestmentPlanNow(planId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.alertPlanExecutedSnack(plan.name))),
+          SnackBar(content: Text(l10n.alertPlanExecutedSnack(planName))),
         );
       }
     } catch (e) {
@@ -548,14 +556,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
       }
     } finally {
       if (mounted) {
-        setState(() => _executingPlanIndices.remove(index));
+        setState(() => _executingPlanIds.remove(planId));
       }
     }
   }
 
   Future<void> _confirmDeleteAlert(
-    PriceAlertRule rule,
-    PortfolioClient client,
+    String ruleId,
     String securityLabel,
   ) async {
     final l10n = context.l10n;
@@ -576,7 +583,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     );
     if (ok != true || !mounted) return;
     try {
-      await ref.read(priceAlertsProvider.notifier).removeRule(rule.id, client: client);
+      final liveClient = ref.read(portfolioProvider).client;
+      await ref.read(priceAlertsProvider.notifier).removeRule(ruleId, client: liveClient);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -584,15 +592,21 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     }
   }
 
-  Future<void> _addAlertDialog(PortfolioClient client) async {
-    if (client.securities.isEmpty) return;
+  Future<void> _addAlertDialog() async {
+    final initialClient = ref.read(portfolioProvider).client;
+    if (initialClient == null || initialClient.securities.isEmpty) return;
+    final securityOptions = [
+      for (final s in initialClient.securities)
+        (uuid: s.uuid, name: s.name, latestPrice: s.latestPrice),
+    ];
     final rule = await showDialog<PriceAlertRule>(
       context: context,
-      builder: (_) => _AddPriceAlertDialog(client: client),
+      builder: (_) => _AddPriceAlertDialog(securityOptions: securityOptions),
     );
     if (rule == null || !mounted) return;
     try {
-      await ref.read(priceAlertsProvider.notifier).addRule(rule, client: client);
+      final liveClient = ref.read(portfolioProvider).client;
+      await ref.read(priceAlertsProvider.notifier).addRule(rule, client: liveClient);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -602,9 +616,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
 }
 
 class _AddPriceAlertDialog extends StatefulWidget {
-  final PortfolioClient client;
+  final List<({String uuid, String name, double latestPrice})> securityOptions;
 
-  const _AddPriceAlertDialog({required this.client});
+  const _AddPriceAlertDialog({required this.securityOptions});
 
   @override
   State<_AddPriceAlertDialog> createState() => _AddPriceAlertDialogState();
@@ -619,7 +633,7 @@ class _AddPriceAlertDialogState extends State<_AddPriceAlertDialog> {
   @override
   void initState() {
     super.initState();
-    final first = widget.client.securities.first;
+    final first = widget.securityOptions.first;
     _secUuid = first.uuid;
     _priceCtrl = TextEditingController(text: AppFormatters.editablePrice(first.latestPrice));
   }
@@ -633,7 +647,6 @@ class _AddPriceAlertDialogState extends State<_AddPriceAlertDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final client = widget.client;
     return AlertDialog(
       title: Text(l10n.alertCreateDialogTitle),
       content: Column(
@@ -643,7 +656,7 @@ class _AddPriceAlertDialogState extends State<_AddPriceAlertDialog> {
             initialValue: _secUuid,
             isExpanded: true,
             decoration: InputDecoration(labelText: l10n.commonSecurity),
-            items: client.securities
+            items: widget.securityOptions
                 .map((s) => DropdownMenuItem(
                       value: s.uuid,
                       child: Text(s.name, overflow: TextOverflow.ellipsis),
@@ -654,7 +667,7 @@ class _AddPriceAlertDialogState extends State<_AddPriceAlertDialog> {
               setState(() {
                 _secUuid = v;
                 _priceError = null;
-                final s = client.findSecurityByUuid(v);
+                final s = widget.securityOptions.where((e) => e.uuid == v).firstOrNull;
                 if (s != null) _priceCtrl.text = AppFormatters.editablePrice(s.latestPrice);
               });
             },

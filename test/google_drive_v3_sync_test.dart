@@ -383,8 +383,7 @@ void main() {
         format: PortfolioFileFormat.zip,
         lastModifiedLocal: DateTime.utc(2026, 6, 1),
         driveFileId: 'drive-dl-conflict',
-        lastSyncedMd5: localMd5,
-        hasUnsyncedChanges: false,
+        driveLastSyncedMd5: localMd5,
       );
 
       final result = await service.syncEntry(
@@ -463,8 +462,7 @@ void main() {
         format: PortfolioFileFormat.zip,
         lastModifiedLocal: DateTime.utc(2026, 6, 1),
         driveFileId: 'drive-up-weak',
-        lastSyncedMd5: baseMd5,
-        hasUnsyncedChanges: true,
+        driveLastSyncedMd5: baseMd5,
       );
 
       // Normal sync detects concurrent remote change under weak ETag -> conflict, zero PATCHes
@@ -487,6 +485,74 @@ void main() {
       expect(forcedRes.status, SyncStatus.uploaded);
       expect(patchCalls, 1);
       expect(forcedRes.remoteInfo?.md5Checksum, localEditedMd5);
+    });
+
+    test('fails closed as conflict when remote omits md5Checksum and modifiedTime regressed or local changed', () async {
+      final baseBytes = Uint8List.fromList(utf8.encode('base-v1'));
+      final localEditedBytes = Uint8List.fromList(utf8.encode('local-v2'));
+      final baseMd5 = md5.convert(baseBytes).toString();
+      final localEditedMd5 = md5.convert(localEditedBytes).toString();
+
+      String remoteModIso = '2026-06-01T10:00:00.000Z';
+      int patchCalls = 0;
+      final mockHttp = MockClient.streaming((req, _) async {
+        if (req.method == 'GET') {
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(
+                jsonEncode({
+                  'id': 'drive-nomd5-guard',
+                  'name': 'p.portfolio',
+                  'modifiedTime': remoteModIso,
+                  'version': '2',
+                }),
+              ),
+            ),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (req.method == 'PATCH') {
+          patchCalls++;
+        }
+        return http.StreamedResponse(const Stream.empty(), 404);
+      });
+
+      final service = GoogleDriveSyncService(
+        transport: _ClientBackedDriveTransport(
+          () => GoogleDriveTransport.createSessionForClient(mockHttp),
+        ),
+      );
+      final baselineMod = DateTime.utc(2026, 6, 1, 10, 0);
+      final entry = PortfolioFileEntry(
+        id: 'entry-nomd5',
+        name: 'p',
+        localPath: '/tmp/unused.portfolio',
+        format: PortfolioFileFormat.zip,
+        lastModifiedLocal: baselineMod,
+        driveFileId: 'drive-nomd5-guard',
+        driveLastSyncedMd5: baseMd5,
+        lastSyncedRemoteModified: baselineMod,
+      );
+
+      // Case 1: local edited + remote md5 absent + same modifiedTime -> MUST conflict (never overwrite)
+      final localEditRes = await service.syncEntry(
+        entry,
+        localMd5: localEditedMd5,
+        localBytes: localEditedBytes,
+      );
+      expect(localEditRes.status, SyncStatus.conflict);
+      expect(patchCalls, 0);
+
+      // Case 2: local unchanged + remote md5 absent + older modifiedTime (rollback) -> MUST conflict
+      remoteModIso = '2026-05-31T10:00:00.000Z';
+      final rollbackRes = await service.syncEntry(
+        entry,
+        localMd5: baseMd5,
+        localBytes: baseBytes,
+      );
+      expect(rollbackRes.status, SyncStatus.conflict);
+      expect(patchCalls, 0);
     });
   }, skip: !kGoogleDriveSupportedBuild ? 'Google Drive transport is disabled in FOSS builds' : false);
 }

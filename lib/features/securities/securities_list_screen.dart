@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../state/portfolio_providers.dart';
 import 'security_detail_screen.dart';
 
@@ -20,8 +21,9 @@ class _SecuritiesListScreenState extends ConsumerState<SecuritiesListScreen> {
   @override
   Widget build(BuildContext context) {
     final client = ref.watch(portfolioProvider).client;
+    final l10n = context.l10n;
     if (client == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return PortfolioScreenGuard(title: l10n.allSecuritiesTitle);
     }
 
     final secs = client.securities.where((s) {
@@ -31,8 +33,6 @@ class _SecuritiesListScreenState extends ConsumerState<SecuritiesListScreen> {
           (s.tickerSymbol?.toLowerCase().contains(q) ?? false) ||
           (s.isin?.toLowerCase().contains(q) ?? false);
     }).toList();
-
-    final l10n = context.l10n;
 
     return Scaffold(
       appBar: AppBar(

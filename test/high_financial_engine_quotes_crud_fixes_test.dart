@@ -1063,15 +1063,23 @@ void main() {
       );
       final failingCrud = PortfolioCrudService.inMemory(client, failPersist: true);
 
-      // 1. Editing Security via copyWithMetadata preserves original on rollback + keeps cache provenance
+      // 1. Editing Security via ID resolves live entity, preserves cache provenance & rolls back cleanly
       final editedSec = sec.copyWithMetadata(name: 'Edited Name');
       expect(editedSec.hasCachedQuotes, isTrue);
-      await expectLater(failingCrud.saveSecurity(editedSec), throwsStateError);
+      await expectLater(
+        failingCrud.saveSecurity(uuid: sec.uuid, name: 'Edited Name'),
+        throwsStateError,
+      );
       expect(client.securities.single.name, 'Original Name');
 
       // 2. addClassification rolls back tax.root.children on save failure
       await expectLater(
-        failingCrud.addClassification(tax.root, Classification(name: 'Equities', weight: 6000)),
+        failingCrud.addClassification(
+          taxonomyId: tax.id,
+          parentClassificationId: tax.root.id,
+          name: 'Equities',
+          weight: 6000,
+        ),
         throwsStateError,
       );
       expect(tax.root.children, isEmpty);
@@ -1209,9 +1217,9 @@ void main() {
 
       // 1. Create BUY with paired AccountTransaction carrying custom desktop metadata
       await crud.addBuyOrSell(
-        portfolio: port,
-        account: eurAcc,
-        security: sec,
+        portfolioUuid: port.uuid,
+        accountUuid: eurAcc.uuid,
+        securityUuid: sec.uuid,
         date: DateTime(2026, 6, 1),
         type: PortfolioTransactionType.buy,
         shares: 10.0,
@@ -1225,18 +1233,18 @@ void main() {
 
       // Edit note on BUY -> paired AccountTransaction UUID & preserved metadata MUST survive
       await crud.addBuyOrSell(
-        portfolio: port,
-        account: eurAcc,
-        security: sec,
+        portfolioUuid: port.uuid,
+        accountUuid: eurAcc.uuid,
+        securityUuid: sec.uuid,
         date: DateTime(2026, 6, 1),
         type: PortfolioTransactionType.buy,
         shares: 10.0,
         totalAmount: 1000.0,
         currencyCode: 'EUR',
         note: 'Updated note',
-        existingTx: origPTx,
-        originalPortfolio: port,
-        originalAccount: eurAcc,
+        existingTxUuid: origPTx.uuid,
+        originalPortfolioUuid: port.uuid,
+        originalAccountUuid: eurAcc.uuid,
       );
       expect(eurAcc.transactions.single.uuid, origATx.uuid);
       expect(eurAcc.transactions.single.preservedChildrenXml, contains('<customDesktopTag>keep</customDesktopTag>'));
@@ -1244,11 +1252,11 @@ void main() {
 
       // 2. Cross-currency bank transfer with real credited amount 1082.50 USD (NOT 1100.00 market rate)
       await crud.addAccountTransaction(
-        account: eurAcc,
+        accountUuid: eurAcc.uuid,
         date: DateTime(2026, 6, 2),
         type: AccountTransactionType.transferOut,
         amount: 1000.0,
-        transferTargetAccount: usdAcc,
+        transferTargetAccountUuid: usdAcc.uuid,
         transferTargetAmount: 1082.50,
         note: 'Wire 1',
       );
@@ -1258,14 +1266,14 @@ void main() {
 
       // Edit only the note -> real credited 1082.50 USD and inTx UUID MUST be preserved!
       await crud.addAccountTransaction(
-        account: eurAcc,
+        accountUuid: eurAcc.uuid,
         date: DateTime(2026, 6, 2),
         type: AccountTransactionType.transferOut,
         amount: 1000.0,
-        transferTargetAccount: usdAcc,
+        transferTargetAccountUuid: usdAcc.uuid,
         note: 'Wire 1 edited',
-        existingTx: origOut,
-        originalAccount: eurAcc,
+        existingTxUuid: origOut.uuid,
+        originalAccountUuid: eurAcc.uuid,
       );
       expect(usdAcc.transactions.single.uuid, origIn.uuid);
       expect(usdAcc.transactions.single.amount, closeTo(1082.50, 1e-2));
@@ -1319,41 +1327,48 @@ void main() {
       final crud = PortfolioCrudService.inMemory(client);
 
       // 1. Execute valid plan -> delete tx -> plan.transactionUuids MUST be pruned!
-      await crud.executeInvestmentPlanNow(plan);
+      await crud.executeInvestmentPlanNow(plan.internalId);
       expect(plan.transactionUuids, hasLength(1));
       final bookedTx = port.transactions.single;
-      await crud.deletePortfolioTransaction(port, bookedTx);
+      await crud.deletePortfolioTransaction(port.uuid, bookedTx.uuid);
       expect(plan.transactionUuids, isEmpty);
 
       // 2. Zero-price plan and cash-only plan MUST throw (never silent no-op or 0-share BUY)
-      await expectLater(crud.executeInvestmentPlanNow(zeroPlan), throwsStateError);
+      await expectLater(crud.executeInvestmentPlanNow(zeroPlan.internalId), throwsStateError);
       expect(port.transactions, isEmpty);
-      await expectLater(crud.executeInvestmentPlanNow(cashPlan), throwsStateError);
+      await expectLater(crud.executeInvestmentPlanNow(cashPlan.internalId), throwsStateError);
 
       // 3. Account with existing transaction refuses currency change
       await crud.addAccountTransaction(
-        account: acc,
+        accountUuid: acc.uuid,
         date: DateTime(2026, 6, 1),
         type: AccountTransactionType.deposit,
         amount: 500.0,
       );
       await expectLater(
         crud.saveAccount(
-          Account(
-            uuid: acc.uuid,
-            name: acc.name,
-            currencyCode: 'USD',
-            transactions: acc.transactions,
-          ),
+          uuid: acc.uuid,
+          name: acc.name,
+          currencyCode: 'USD',
         ),
         throwsStateError,
       );
 
       // 4. toggleVehicleAssignment caps sibling classifications in same taxonomy at 100%
-      await crud.toggleVehicleAssignment(catA, InvestmentVehicleType.security, secPriced.uuid);
+      await crud.toggleVehicleAssignment(
+        catA.id,
+        InvestmentVehicleType.security,
+        secPriced.uuid,
+        taxonomyId: tax.id,
+      );
       expect(catA.assignments.single.weight, PpScale.weightFactor);
       // Assigning to sibling catB moves it instead of creating 200% double-count!
-      await crud.toggleVehicleAssignment(catB, InvestmentVehicleType.security, secPriced.uuid);
+      await crud.toggleVehicleAssignment(
+        catB.id,
+        InvestmentVehicleType.security,
+        secPriced.uuid,
+        taxonomyId: tax.id,
+      );
       final totalWeight = catA.assignments.fold(0, (s, a) => s + a.weight) +
           catB.assignments.fold(0, (s, a) => s + a.weight);
       expect(totalWeight, PpScale.weightFactor);
@@ -1362,7 +1377,12 @@ void main() {
 
       // Partial split: 60% in catB -> toggling catA gives 40% remainder (total == 100%)
       catB.assignments.single.weight = 6000;
-      await crud.toggleVehicleAssignment(catA, InvestmentVehicleType.security, secPriced.uuid);
+      await crud.toggleVehicleAssignment(
+        catA.id,
+        InvestmentVehicleType.security,
+        secPriced.uuid,
+        taxonomyId: tax.id,
+      );
       expect(catA.assignments.single.weight, 4000);
       expect(catB.assignments.single.weight, 6000);
     });
@@ -1411,8 +1431,17 @@ void main() {
       expect(() => sec.upsertPrice(DateTime(2026, 6, 1), double.nan), throwsArgumentError);
       expect(() => sec.upsertPrice(DateTime(2026, 6, 1), double.infinity), throwsArgumentError);
 
-      // Even if someone manually pushed a duplicate date, upsertPrice cleans all duplicates
-      sec.prices.add(SecurityPrice.fromDouble(date: DateTime(2026, 6, 1), price: 99.0));
+      // Effective and persisted price views are unmodifiable so external callers
+      // can never inject duplicate dates or corrupt sidecar provenance.
+      expect(
+        () => sec.prices.add(SecurityPrice.fromDouble(date: DateTime(2026, 6, 1), price: 99.0)),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => sec.persistedPrices
+            .add(SecurityPrice.fromDouble(date: DateTime(2026, 6, 1), price: 99.0)),
+        throwsUnsupportedError,
+      );
       final origLatestPreserved = sec.latest!.preservedChildrenXml;
       sec.upsertPrice(DateTime(2026, 6, 1), 107.0);
       expect(sec.prices, hasLength(1));

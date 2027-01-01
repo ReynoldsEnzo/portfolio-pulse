@@ -322,17 +322,17 @@ void main() {
 
         final crud = PortfolioCrudService(env.ctrl.mutateClient);
         await tester.runAsync(() async {
-          // 1. Edit amount from 1000 EUR to 2000 EUR without explicit grossValueUnit
+          // 1. Edit amount from 1000 EUR to 2000 EUR without explicitForexGrossAmount
           await crud.addBuyOrSell(
-            portfolio: livePort,
-            account: liveEurAcc,
-            security: liveSec,
+            portfolioUuid: livePort.uuid,
+            accountUuid: liveEurAcc.uuid,
+            securityUuid: liveSec.uuid,
             date: DateTime(2026, 3, 1),
             type: PortfolioTransactionType.buy,
             shares: 20.0,
             totalAmount: 2000.0,
             currencyCode: 'EUR',
-            existingTx: livePort.transactions.single,
+            existingTxUuid: livePort.transactions.single.uuid,
           );
         });
 
@@ -345,15 +345,15 @@ void main() {
         await tester.runAsync(() async {
           // 2. Switch to USD account (same currency as security) -> stale GROSS_VALUE dropped
           await crud.addBuyOrSell(
-            portfolio: livePort,
-            account: liveUsdAcc,
-            security: liveSec,
+            portfolioUuid: livePort.uuid,
+            accountUuid: liveUsdAcc.uuid,
+            securityUuid: liveSec.uuid,
             date: DateTime(2026, 3, 1),
             type: PortfolioTransactionType.buy,
             shares: 20.0,
             totalAmount: 2200.0,
             currencyCode: 'USD',
-            existingTx: tx,
+            existingTxUuid: tx.uuid,
           );
         });
 
@@ -363,9 +363,9 @@ void main() {
         // 3. Negative fees/taxes rejected defensively
         await expectLater(
           () => crud.addBuyOrSell(
-            portfolio: livePort,
-            account: liveUsdAcc,
-            security: liveSec,
+            portfolioUuid: livePort.uuid,
+            accountUuid: liveUsdAcc.uuid,
+            securityUuid: liveSec.uuid,
             date: DateTime(2026, 3, 1),
             type: PortfolioTransactionType.buy,
             shares: 1.0,

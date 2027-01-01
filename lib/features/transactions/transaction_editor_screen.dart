@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/broker_pdf_importer.dart';
@@ -29,7 +30,7 @@ class TransactionEditorScreen extends ConsumerStatefulWidget {
   final UnifiedTransaction? existing;
   final String? preselectedSecurityUuid;
   final ParsedBrokerTransaction? prefilledFromPdf;
-  final Security? pendingNewSecurity;
+  final SecurityDraft? pendingNewSecurity;
 
   const TransactionEditorScreen({
     super.key,
@@ -61,7 +62,17 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   final _taxesCtrl = TextEditingController(text: '0');
   final _noteCtrl = TextEditingController();
 
-  UnifiedTransaction? _canonicalExisting;
+  bool _isUnsupportedPairedTransfer = false;
+  int? _openedEpoch;
+  String? _existingPortfolioTxUuid;
+  String? _existingAccountTxUuid;
+  AccountTransactionType? _originalAccountTxType;
+  String? _originalPortfolioUuid;
+  String? _originalAccountUuid;
+  String? _originalPortfolioTxCurrencyCode;
+  String? _originalPortfolioTxSecurityUuid;
+  String? _originalDividendSecurityUuid;
+  double _originalDividendShares = 0.0;
 
   ({String securityUuid, String txCurrency, String secCurrency, DateTime date, double secToTxRate})?
       _preservedFx;
@@ -69,23 +80,39 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   static bool _isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
-  Security? _selectedSecurity(PortfolioClient client) {
+  ({String uuid, String name, String currencyCode, double latestPrice})? _selectedSecurityInfo(
+    PortfolioClient client,
+  ) {
+    final live = client.findSecurityByUuid(_securityUuid);
+    if (live != null) {
+      return (
+        uuid: live.uuid,
+        name: live.name,
+        currencyCode: live.currencyCode,
+        latestPrice: live.latestPrice,
+      );
+    }
     final pendingSec = widget.pendingNewSecurity;
     if (pendingSec != null && _securityUuid == pendingSec.uuid) {
-      return client.findSecurityByUuid(pendingSec.uuid) ?? pendingSec;
+      return (
+        uuid: pendingSec.uuid,
+        name: pendingSec.name,
+        currencyCode: pendingSec.currencyCode,
+        latestPrice: pendingSec.initialPrice ?? 0.0,
+      );
     }
-    return client.findSecurityByUuid(_securityUuid);
+    return null;
   }
 
   String _resolveTradeCurrency(PortfolioClient client) {
-    final sec = _selectedSecurity(client);
+    final sec = _selectedSecurityInfo(client);
     if (_needsAccount) {
       final acc = client.findAccountByUuid(_accountUuid);
       return acc?.currencyCode ?? sec?.currencyCode ?? client.baseCurrency;
     }
-    final existingPortTx = _canonicalExisting?.portfolioTx;
-    if (existingPortTx != null && existingPortTx.securityUuid == _securityUuid) {
-      return existingPortTx.currencyCode;
+    if (_originalPortfolioTxCurrencyCode != null &&
+        _originalPortfolioTxSecurityUuid == _securityUuid) {
+      return _originalPortfolioTxCurrencyCode!;
     }
     return sec?.currencyCode ?? client.baseCurrency;
   }
@@ -122,6 +149,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   @override
   void initState() {
     super.initState();
+    _openedEpoch = ref.read(portfolioProvider.notifier).portfolioEpoch;
     final client = ref.read(portfolioProvider).client;
     _mode = TransactionEditorMode.buy;
 
@@ -146,8 +174,23 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     final ex = (rawExisting != null && client != null)
         ? (PortfolioAnalyticsEngine.resolveCanonicalTransaction(client, rawExisting) ?? rawExisting)
         : rawExisting;
-    _canonicalExisting = ex;
     if (ex != null) {
+      _existingPortfolioTxUuid = ex.portfolioTx?.uuid;
+      _existingAccountTxUuid = ex.accountTx?.uuid;
+      _originalAccountTxType = ex.accountTx?.type;
+      _originalPortfolioUuid = ex.portfolio?.uuid;
+      _originalAccountUuid = ex.account?.uuid;
+      _originalPortfolioTxCurrencyCode = ex.portfolioTx?.currencyCode;
+      _originalPortfolioTxSecurityUuid = ex.portfolioTx?.securityUuid;
+      if (ex.accountTx?.type == AccountTransactionType.dividends) {
+        _originalDividendSecurityUuid = ex.accountTx?.securityUuid;
+        _originalDividendShares = ex.accountTx?.shares ?? 0.0;
+      }
+      final pType = ex.portfolioTx?.type;
+      _isUnsupportedPairedTransfer = pType == PortfolioTransactionType.transferIn ||
+          pType == PortfolioTransactionType.transferOut ||
+          ex.accountTx?.type == AccountTransactionType.transferIn;
+
       _date = ex.date;
       _securityUuid = ex.security?.uuid ?? _securityUuid;
       _portfolioUuid = ex.portfolio?.uuid ?? _portfolioUuid;
@@ -250,8 +293,9 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       }
 
       final targetTxCurr = selectedAcc?.currencyCode ?? p.currencyCode;
-      final selectedSec = client != null ? _selectedSecurity(client) : widget.pendingNewSecurity;
-      final unitPriceCurr = selectedSec?.currencyCode ?? p.currencyCode;
+      final selectedSec = client != null ? _selectedSecurityInfo(client) : null;
+      final unitPriceCurr =
+          selectedSec?.currencyCode ?? widget.pendingNewSecurity?.currencyCode ?? p.currencyCode;
 
       if (p.shares > 0) _sharesCtrl.text = p.shares.toString();
       if (p.unitPrice > 0) {
@@ -269,19 +313,6 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         _priceCtrl.text = AppFormatters.editablePrice(sec.latestPrice);
       }
     }
-  }
-
-  bool get _isUnsupportedPairedTransfer {
-    final ex = _canonicalExisting;
-    final pType = ex?.portfolioTx?.type;
-    if (pType == PortfolioTransactionType.transferIn ||
-        pType == PortfolioTransactionType.transferOut) {
-      return true;
-    }
-    if (ex?.accountTx?.type == AccountTransactionType.transferIn) {
-      return true;
-    }
-    return false;
   }
 
   TransactionEditorMode _modeFromExisting(UnifiedTransaction ex) {
@@ -342,7 +373,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     final taxes = _parseNum(_taxesCtrl.text);
     if (shares != null && shares > 0 && price != null && price > 0) {
       final grossInSecCurrency = shares * price;
-      final sec = _selectedSecurity(client);
+      final sec = _selectedSecurityInfo(client);
       final txCurr = _resolveTradeCurrency(client);
       final grossInTxCurrency = (sec != null &&
               !PortfolioClient.isSameCurrencyUnit(txCurr, sec.currencyCode))
@@ -364,19 +395,31 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
   @override
   Widget build(BuildContext context) {
     final client = ref.watch(portfolioProvider).client;
-    if (client == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
     final isEdit = widget.existing != null;
     final l10n = context.l10n;
+    if (client == null) {
+      return PortfolioScreenGuard(
+        title: isEdit ? l10n.editTransaction : l10n.addTransaction,
+      );
+    }
     final pendingSec = widget.pendingNewSecurity;
-    final availableSecurities = <Security>[
+    final availableSecurities = <({String uuid, String name, String currencyCode, double latestPrice})>[
       if (pendingSec != null && !client.securities.any((s) => s.uuid == pendingSec.uuid))
-        pendingSec,
-      ...client.securities,
+        (
+          uuid: pendingSec.uuid,
+          name: pendingSec.name,
+          currencyCode: pendingSec.currencyCode,
+          latestPrice: pendingSec.initialPrice ?? 0.0,
+        ),
+      for (final s in client.securities)
+        (
+          uuid: s.uuid,
+          name: s.name,
+          currencyCode: s.currencyCode,
+          latestPrice: s.latestPrice,
+        ),
     ];
-    final selectedSec = _selectedSecurity(client);
+    final selectedSec = _selectedSecurityInfo(client);
     final txCurr = _resolveTradeCurrency(client);
     final isCrossCurrencyTrade = _isSecurityTrade &&
         selectedSec != null &&
@@ -783,13 +826,6 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         _securityUuid == pendingSec.uuid &&
         client.findSecurityByUuid(pendingSec.uuid) == null;
 
-    final rawExisting = widget.existing;
-    final ex = rawExisting != null
-        ? (PortfolioAnalyticsEngine.resolveCanonicalTransaction(client, rawExisting) ??
-            _canonicalExisting ??
-            rawExisting)
-        : null;
-
     if (_isSecurityTrade) {
       final shares = _parseNum(_sharesCtrl.text);
       final price = _priceCtrl.text.trim().isEmpty ? null : _parseNum(_priceCtrl.text);
@@ -797,13 +833,15 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       if (parsedFees == null || parsedFees < 0 || parsedTaxes == null || parsedTaxes < 0) return;
       if (_priceCtrl.text.trim().isNotEmpty && (price == null || price < 0)) return;
 
-      final port = client.findPortfolioByUuid(_portfolioUuid);
-      final sec = usePendingSec ? pendingSec : client.findSecurityByUuid(_securityUuid);
-      final acc = _needsAccount ? client.findAccountByUuid(_accountUuid) : null;
-      if (port == null || sec == null) return;
+      final portUuid = _portfolioUuid;
+      final secInfo = _selectedSecurityInfo(client);
+      final accUuid = _needsAccount ? _accountUuid : null;
+      if (portUuid == null || client.findPortfolioByUuid(portUuid) == null || secInfo == null) {
+        return;
+      }
 
       final txCurr = _resolveTradeCurrency(client);
-      final isCrossCurrency = !PortfolioClient.isSameCurrencyUnit(txCurr, sec.currencyCode);
+      final isCrossCurrency = !PortfolioClient.isSameCurrencyUnit(txCurr, secInfo.currencyCode);
       final pType = switch (_mode) {
         TransactionEditorMode.buy => PortfolioTransactionType.buy,
         TransactionEditorMode.sell => PortfolioTransactionType.sell,
@@ -811,62 +849,57 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         _ => PortfolioTransactionType.deliveryOutbound,
       };
 
-      TransactionUnit? grossValueUnit;
-      if (isCrossCurrency) {
-        final grossInTxCurrency = pType.isPurchaseOrInbound
-            ? (amount - parsedFees - parsedTaxes).clamp(0.0, double.infinity)
-            : (amount + parsedFees + parsedTaxes).clamp(0.0, double.infinity);
-        if (grossInTxCurrency > 1e-9) {
-          final grossInSecCurrency = (price != null && price > 0)
-              ? shares * price
-              : client.convertCurrency(grossInTxCurrency, txCurr, sec.currencyCode, _date);
-          if (grossInSecCurrency > 1e-9) {
-            final grossAmtRaw = PpScale.doubleToAmount(grossInTxCurrency);
-            final forexAmtRaw = PpScale.doubleToAmount(grossInSecCurrency);
-            final existingPtx = ex?.portfolioTx;
-            final matchingOld = existingPtx != null && existingPtx.securityUuid == sec.uuid
-                ? _findMatchingGrossUnit(existingPtx, txCurr, sec.currencyCode)
-                : null;
-            final preserveMetadata = matchingOld != null &&
-                matchingOld.amountRaw == grossAmtRaw &&
-                matchingOld.forexAmountRaw == forexAmtRaw;
-            grossValueUnit = TransactionUnit(
-              type: TransactionUnitType.grossValue,
-              currencyCode: txCurr,
-              amountRaw: grossAmtRaw,
-              forexCurrencyCode: sec.currencyCode,
-              forexAmountRaw: forexAmtRaw,
-              exchangeRate: grossInTxCurrency / grossInSecCurrency,
-              preservedChildrenXml:
-                  preserveMetadata ? matchingOld.preservedChildrenXml.toList() : null,
-              preservedProtobufFields:
-                  preserveMetadata ? matchingOld.preservedProtobufFields.toList() : null,
-            );
-          }
+      double? explicitForexGrossAmount;
+      if (isCrossCurrency && price != null && price > 0) {
+        final candidate = shares * price;
+        if (candidate > 1e-9) {
+          explicitForexGrossAmount = candidate;
         }
       }
 
       setState(() => _isSaving = true);
       try {
-        await crud.addBuyOrSell(
-          portfolio: port,
-          account: acc,
-          security: sec,
-          date: _date,
-          type: pType,
-          shares: shares,
-          totalAmount: amount,
-          currencyCode: txCurr,
-          fees: parsedFees,
-          taxes: parsedTaxes,
-          note: note,
-          grossValueUnit: grossValueUnit,
-          existingTx: ex?.portfolioTx,
-          originalPortfolio: ex?.portfolio,
-          originalAccount: ex?.account,
-          originalAccountTx: ex?.portfolioTx == null ? ex?.accountTx : null,
-          pendingNewSecurity: usePendingSec ? pendingSec : null,
-        );
+        final isUpdating =
+            _existingPortfolioTxUuid != null || _existingAccountTxUuid != null;
+        if (isUpdating) {
+          await crud.updateBuyOrSell(
+            portfolioUuid: portUuid,
+            accountUuid: accUuid,
+            securityUuid: secInfo.uuid,
+            date: _date,
+            type: pType,
+            shares: shares,
+            totalAmount: amount,
+            currencyCode: txCurr,
+            fees: parsedFees,
+            taxes: parsedTaxes,
+            note: note,
+            explicitForexGrossAmount: explicitForexGrossAmount,
+            existingTxUuid: _existingPortfolioTxUuid,
+            originalPortfolioUuid: _originalPortfolioUuid,
+            originalAccountUuid: _originalAccountUuid,
+            originalAccountTxUuid:
+                _existingPortfolioTxUuid == null ? _existingAccountTxUuid : null,
+            expectedEpoch: _openedEpoch,
+            pendingNewSecurity: usePendingSec ? pendingSec : null,
+          );
+        } else {
+          await crud.createBuyOrSell(
+            portfolioUuid: portUuid,
+            accountUuid: accUuid,
+            securityUuid: secInfo.uuid,
+            date: _date,
+            type: pType,
+            shares: shares,
+            totalAmount: amount,
+            currencyCode: txCurr,
+            fees: parsedFees,
+            taxes: parsedTaxes,
+            note: note,
+            explicitForexGrossAmount: explicitForexGrossAmount,
+            pendingNewSecurity: usePendingSec ? pendingSec : null,
+          );
+        }
         if (mounted) Navigator.of(context).pop(true);
       } catch (e) {
         if (mounted) {
@@ -878,8 +911,8 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
         if (mounted) setState(() => _isSaving = false);
       }
     } else {
-      final acc = client.findAccountByUuid(_accountUuid);
-      if (acc == null) return;
+      final accUuid = _accountUuid;
+      if (accUuid == null || client.findAccountByUuid(accUuid) == null) return;
       final supportsFeesAndTaxes = _mode == TransactionEditorMode.dividend;
       if (supportsFeesAndTaxes &&
           (parsedFees == null || parsedFees < 0 || parsedTaxes == null || parsedTaxes < 0)) {
@@ -890,10 +923,11 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       // preserve existing dividend shares on edit AND PDF-extracted dividend shares on import.
       final double preservedDividendShares;
       if (_mode == TransactionEditorMode.dividend) {
-        if (ex?.accountTx?.type == AccountTransactionType.dividends &&
-            ex?.accountTx?.securityUuid == _securityUuid) {
-          preservedDividendShares = ex!.accountTx!.shares;
-        } else if (ex == null &&
+        if (_existingAccountTxUuid != null &&
+            _originalDividendSecurityUuid == _securityUuid &&
+            _originalDividendShares > 0) {
+          preservedDividendShares = _originalDividendShares;
+        } else if (widget.existing == null &&
             widget.prefilledFromPdf != null &&
             widget.prefilledFromPdf!.mode == ParsedBrokerMode.dividend &&
             widget.prefilledFromPdf!.shares > 0) {
@@ -921,25 +955,54 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           _ => AccountTransactionType.deposit,
         };
 
-        await crud.addAccountTransaction(
-          account: acc,
-          date: _date,
-          type: aType,
-          amount: amount,
-          securityUuid: _mode == TransactionEditorMode.dividend ? _securityUuid : null,
-          shares: preservedDividendShares,
-          fees: supportsFeesAndTaxes ? (parsedFees ?? 0.0) : 0.0,
-          taxes: supportsFeesAndTaxes ? (parsedTaxes ?? 0.0) : 0.0,
-          note: note,
-          transferTargetAccount: _mode == TransactionEditorMode.accountTransfer
-              ? client.findAccountByUuid(_targetAccountUuid)
-              : null,
-          existingTx: ex?.accountTx,
-          originalAccount: ex?.account,
-          originalPortfolio: ex?.portfolio,
-          originalPortfolioTx: ex?.portfolioTx,
-          pendingNewSecurity: usePendingSec ? pendingSec : null,
-        );
+        final isUpdating =
+            _existingAccountTxUuid != null || _existingPortfolioTxUuid != null;
+        if (isUpdating) {
+          final sameAccountTxType =
+              _existingAccountTxUuid != null && aType == _originalAccountTxType;
+          await crud.updateAccountTransaction(
+            accountUuid: accUuid,
+            date: _date,
+            type: aType,
+            amount: amount,
+            securityUuid: _mode == TransactionEditorMode.dividend ? _securityUuid : null,
+            preserveSecurityUuid:
+                sameAccountTxType && _mode != TransactionEditorMode.dividend,
+            shares: _mode == TransactionEditorMode.dividend
+                ? preservedDividendShares
+                : (sameAccountTxType ? null : 0.0),
+            fees: supportsFeesAndTaxes
+                ? (parsedFees ?? 0.0)
+                : (sameAccountTxType ? null : 0.0),
+            taxes: supportsFeesAndTaxes
+                ? (parsedTaxes ?? 0.0)
+                : (sameAccountTxType ? null : 0.0),
+            note: note,
+            transferTargetAccountUuid:
+                _mode == TransactionEditorMode.accountTransfer ? _targetAccountUuid : null,
+            existingTxUuid: _existingAccountTxUuid,
+            originalAccountUuid: _originalAccountUuid,
+            originalPortfolioUuid: _originalPortfolioUuid,
+            originalPortfolioTxUuid: _existingPortfolioTxUuid,
+            expectedEpoch: _openedEpoch,
+            pendingNewSecurity: usePendingSec ? pendingSec : null,
+          );
+        } else {
+          await crud.createAccountTransaction(
+            accountUuid: accUuid,
+            date: _date,
+            type: aType,
+            amount: amount,
+            securityUuid: _mode == TransactionEditorMode.dividend ? _securityUuid : null,
+            shares: preservedDividendShares,
+            fees: supportsFeesAndTaxes ? (parsedFees ?? 0.0) : 0.0,
+            taxes: supportsFeesAndTaxes ? (parsedTaxes ?? 0.0) : 0.0,
+            note: note,
+            transferTargetAccountUuid:
+                _mode == TransactionEditorMode.accountTransfer ? _targetAccountUuid : null,
+            pendingNewSecurity: usePendingSec ? pendingSec : null,
+          );
+        }
         if (mounted) Navigator.of(context).pop(true);
       } catch (e) {
         if (mounted) {
@@ -955,14 +1018,12 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
 
   Future<void> _confirmDelete() async {
     if (_isSaving) return;
-    final rawEx = widget.existing;
-    if (rawEx == null) return;
-    final client = ref.read(portfolioProvider).client;
-    final ex = client != null
-        ? (PortfolioAnalyticsEngine.resolveCanonicalTransaction(client, rawEx) ??
-            _canonicalExisting ??
-            rawEx)
-        : (_canonicalExisting ?? rawEx);
+    final portUuid = _originalPortfolioUuid;
+    final pTxUuid = _existingPortfolioTxUuid;
+    final accUuid = _originalAccountUuid;
+    final aTxUuid = _existingAccountTxUuid;
+    if ((portUuid == null || pTxUuid == null) && (accUuid == null || aTxUuid == null)) return;
+
     final l10n = context.l10n;
     final ok = await showDialog<bool>(
       context: context,
@@ -984,10 +1045,10 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
     setState(() => _isSaving = true);
     try {
       final crud = ref.read(portfolioCrudProvider);
-      if (ex.portfolio != null && ex.portfolioTx != null) {
-        await crud.deletePortfolioTransaction(ex.portfolio!, ex.portfolioTx!);
-      } else if (ex.account != null && ex.accountTx != null) {
-        await crud.deleteAccountTransaction(ex.account!, ex.accountTx!);
+      if (portUuid != null && pTxUuid != null) {
+        await crud.deletePortfolioTransaction(portUuid, pTxUuid);
+      } else if (accUuid != null && aTxUuid != null) {
+        await crud.deleteAccountTransaction(accUuid, aTxUuid);
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {

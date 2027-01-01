@@ -45,7 +45,6 @@ class _PausableStorageRepository extends PortfolioStorageRepository {
     PortfolioFileEntry entry,
     PortfolioClient client, {
     String? password,
-    bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool includeCachedQuotes = true,
   }) async {
@@ -59,7 +58,6 @@ class _PausableStorageRepository extends PortfolioStorageRepository {
       entry,
       client,
       password: password,
-      markUnsynced: markUnsynced,
       forceOverwriteSaf: forceOverwriteSaf,
       includeCachedQuotes: includeCachedQuotes,
     );
@@ -133,7 +131,9 @@ void main() {
         repo.allowSaveToProceed = Completer<void>();
 
         final editFuture = crud.saveAccount(
-          Account(uuid: 'acc-inflight', name: 'In-Flight Local Edit', currencyCode: 'EUR'),
+          uuid: 'acc-inflight',
+          name: 'In-Flight Local Edit',
+          currencyCode: 'EUR',
         );
         await repo.saveEntered!.future;
 
@@ -234,7 +234,9 @@ void main() {
         repo.saveEntered = Completer<void>();
         repo.allowSaveToProceed = Completer<void>();
         final editFuture = crud.saveAccount(
-          Account(uuid: 'acc-during-put', name: 'Edited During PUT', currencyCode: 'EUR'),
+          uuid: 'acc-during-put',
+          name: 'Edited During PUT',
+          currencyCode: 'EUR',
         );
         await repo.saveEntered!.future;
 
@@ -368,7 +370,9 @@ void main() {
         repo.saveEntered = Completer<void>();
         repo.allowSaveToProceed = Completer<void>();
         final editFuture = crud.saveAccount(
-          Account(uuid: 'acc-a-edit', name: 'Alpha Edit', currencyCode: 'EUR'),
+          uuid: 'acc-a-edit',
+          name: 'Alpha Edit',
+          currencyCode: 'EUR',
         );
         await repo.saveEntered!.future;
 

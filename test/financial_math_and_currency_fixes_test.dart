@@ -751,7 +751,8 @@ void main() {
               builder: (ctx) => Scaffold(
                 body: Consumer(
                   builder: (context, ref, _) => ElevatedButton(
-                    onPressed: () => showSecurityEditorDialog(context, ref, existing: sec),
+                    onPressed: () =>
+                        showSecurityEditorDialog(context, ref, securityUuid: sec.uuid),
                     child: const Text('EditSec'),
                   ),
                 ),
@@ -766,7 +767,7 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
-      expect(sec.currencyCode, 'GBp');
+      expect(client.findSecurityByUuid(sec.uuid)!.currencyCode, 'GBp');
 
       // 2. Open Account Editor for GBp account, tap Save without changing currency
       await tester.pumpWidget(
@@ -786,7 +787,7 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
-      expect(acc.currencyCode, 'GBp');
+      expect(client.findAccountByUuid(acc.uuid)!.currencyCode, 'GBp');
     });
   });
 

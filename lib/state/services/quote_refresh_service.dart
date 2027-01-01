@@ -5,7 +5,8 @@ import '../../data/storage/portfolio_storage.dart';
 import '../providers/portfolio_controller.dart';
 
 /// Dedicated service coordinating live quote/FX updates, local cache persistence,
-/// optional `.portfolio` write-back, and session state synchronization.
+/// optional `.portfolio` write-back, and session state synchronization through
+/// [PortfolioController]'s single-writer actor queue.
 class QuoteRefreshService {
   final PortfolioController _controller;
   final LiveQuoteService quotes;
@@ -38,33 +39,52 @@ class QuoteRefreshService {
     _controller.updateState((s) => s.copyWith(isUpdatingQuotes: true));
 
     bool isSameTarget() =>
-        epoch == _controller.portfolioEpoch && _controller.currentState.activeEntry?.id == entryId;
+        epoch == _controller.portfolioEpoch &&
+        _controller.currentState.activeEntry?.id == entryId &&
+        identical(_controller.currentState.client, client);
 
     try {
       final summary = await quotes.updateAllQuotes(client);
-      if (summary.updatedFxPairs > 0) {
-        await storage.saveFxRatesCache(client);
-      }
-      if (summary.updatedSecurities > 0) {
-        await storage.saveQuotesCache(
-          client,
-          securityUuids: summary.updatedSecurityUuids,
-        );
-      }
       if (!isSameTarget()) return summary;
 
-      if (summary.updatedSecurities > 0 || summary.updatedFxPairs > 0) {
-        final persistToFile =
-            summary.updatedSecurities > 0 && await shouldPersistQuotesToFile();
-        if (persistToFile) {
-          await _controller.persistMutation(includeCachedQuotes: true);
-        } else {
-          _controller.updateState((s) => s.copyWith(revision: s.revision + 1));
-          if (_controller.currentState.activeEntry != null) {
-            unawaited(_controller.refreshHomeWidgetNow());
+      // Persist caches and optional master `.portfolio` write-back inside the
+      // single-writer actor so quote persistence never races with format
+      // conversions, snapshot restores, sync downloads, or portfolio switches.
+      final persistToFile =
+          summary.updatedSecurities > 0 && await shouldPersistQuotesToFile();
+      if (!isSameTarget()) return summary;
+
+      await _controller.runActorCommandIfCurrent(
+        (ctx) async {
+          if (!identical(ctx.client, client)) return;
+          if (summary.updatedFxPairs > 0) {
+            await storage.saveFxRatesCache(client);
           }
-        }
-      }
+          if (summary.updatedSecurities > 0) {
+            await storage.saveQuotesCache(
+              client,
+              securityUuids: summary.updatedSecurityUuids,
+            );
+          }
+          if (!ctx.isSameSession(epoch, entryId) || !identical(ctx.client, client)) {
+            return;
+          }
+
+          if (summary.updatedSecurities > 0 || summary.updatedFxPairs > 0) {
+            if (persistToFile && ctx.activeEntry != null) {
+              await ctx.persistCurrentClient(includeCachedQuotes: true);
+            } else {
+              ctx.updateState((s) => s.copyWith(revision: s.revision + 1));
+              if (ctx.activeEntry != null) {
+                unawaited(_controller.refreshHomeWidgetNow());
+              }
+            }
+          }
+        },
+        expectedEpoch: epoch,
+        expectedEntryId: entryId,
+        trackAsLocalMutation: persistToFile,
+      );
       return summary;
     } catch (e) {
       if (isSameTarget()) {

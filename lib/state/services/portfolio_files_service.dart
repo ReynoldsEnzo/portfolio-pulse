@@ -1,12 +1,56 @@
 import 'dart:async' show unawaited;
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/logging/app_logger.dart';
+import '../../core/security/biometric_lock_service.dart';
 import '../../core/security/secure_vault_service.dart';
 import '../../data/storage/portfolio_storage.dart';
 import '../../domain/models/portfolio_models.dart';
+import '../../domain/parser/portfolio_crypto.dart';
 import '../providers/portfolio_controller.dart';
+
+/// Thrown when an operation on an encrypted portfolio (decrypting or
+/// re-encrypting) is attempted without an explicit verified [PortfolioReauthProof].
+class ReauthenticationRequiredException implements Exception {
+  final String message;
+
+  const ReauthenticationRequiredException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Unforgeable proof token issued exclusively by [PortfolioFilesService] after
+/// verifying the user's current password or biometrics against the active
+/// encrypted portfolio entry and epoch.
+class PortfolioReauthProof {
+  final String entryId;
+  final int epoch;
+
+  const PortfolioReauthProof._({
+    required this.entryId,
+    required this.epoch,
+  });
+}
+
+Future<bool> _verifyEncryptedPortfolioPasswordInIsolate(
+  Uint8List fileBytes,
+  String password,
+) async {
+  try {
+    await Isolate.run(
+      () => PortfolioCrypto.decryptPortfolioBytes(
+        encryptedBytes: fileBytes,
+        password: password,
+      ),
+    );
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Immutable metadata for a local `.bak` snapshot file loaded asynchronously off the UI thread.
 class SnapshotFileInfo {
@@ -154,84 +198,195 @@ class PortfolioFilesService {
     }
   }
 
+  /// Verifies [currentPassword] against the active encrypted portfolio (Keystore,
+  /// active session password, or on-disk ciphertext) and issues a session-bound
+  /// [PortfolioReauthProof] required by [convertActivePortfolioFormat].
+  Future<PortfolioReauthProof> verifyCurrentPasswordForReauth(
+    String currentPassword,
+  ) async {
+    final entry = _controller.currentState.activeEntry;
+    if (entry == null || _controller.currentState.client == null) {
+      throw StateError('No active unlocked portfolio to verify.');
+    }
+    if (currentPassword.isEmpty) {
+      throw const IncorrectPortfolioPasswordException();
+    }
+    final epoch = _controller.portfolioEpoch;
+    final entryId = entry.id;
+
+    String? stored;
+    try {
+      stored = await vault.readPortfolioPassword(entryId);
+    } catch (e) {
+      AppLogger.warn('SecureVault', 'Failed to read stored password during re-auth', e);
+    }
+    final inMemory = _controller.activePassword;
+    final expected = (stored != null && stored.isNotEmpty)
+        ? stored
+        : ((inMemory != null && inMemory.isNotEmpty) ? inMemory : null);
+
+    bool verified = false;
+    if (expected != null) {
+      verified = currentPassword == expected;
+    } else if (entry.format.isEncrypted) {
+      try {
+        final bytes = await File(entry.localPath).readAsBytes();
+        verified = await _verifyEncryptedPortfolioPasswordInIsolate(bytes, currentPassword);
+      } catch (_) {
+        verified = false;
+      }
+    }
+    if (!verified) {
+      throw const IncorrectPortfolioPasswordException();
+    }
+    if (!_controller.isSameSession(epoch, entryId)) {
+      throw const ReauthenticationRequiredException(
+        'Active portfolio changed during re-authentication.',
+      );
+    }
+    return PortfolioReauthProof._(entryId: entryId, epoch: epoch);
+  }
+
+  /// Verifies user biometrics via [biometricService] and issues a session-bound
+  /// [PortfolioReauthProof] required by [convertActivePortfolioFormat].
+  Future<PortfolioReauthProof> verifyBiometricForReauth(
+    BiometricLockService biometricService, {
+    required String reason,
+    bool biometricOnly = false,
+  }) async {
+    final entry = _controller.currentState.activeEntry;
+    if (entry == null || _controller.currentState.client == null) {
+      throw StateError('No active unlocked portfolio to verify.');
+    }
+    final epoch = _controller.portfolioEpoch;
+    final entryId = entry.id;
+    final ok = await biometricService.authenticate(
+      reason: reason,
+      biometricOnly: biometricOnly,
+    );
+    if (!ok) {
+      throw const ReauthenticationRequiredException('Biometric verification failed or cancelled.');
+    }
+    if (!_controller.isSameSession(epoch, entryId)) {
+      throw const ReauthenticationRequiredException(
+        'Active portfolio changed during re-authentication.',
+      );
+    }
+    return PortfolioReauthProof._(entryId: entryId, epoch: epoch);
+  }
+
   Future<void> convertActivePortfolioFormat({
     required PortfolioFileFormat targetFormat,
     String? password,
     bool allowLossyCrossFormatConversion = false,
+    PortfolioReauthProof? reauthProof,
   }) async {
-    final client = _controller.currentState.client;
-    final entry = _controller.currentState.activeEntry;
-    if (client == null || entry == null) {
+    final initialClient = _controller.currentState.client;
+    final initialEntry = _controller.currentState.activeEntry;
+    if (initialClient == null || initialEntry == null) {
       throw StateError('Cannot convert portfolio format while portfolio is locked or unloaded.');
     }
     final epoch = _controller.portfolioEpoch;
-    final entryId = entry.id;
+    final entryId = initialEntry.id;
+
+    if (initialEntry.format.isEncrypted &&
+        (reauthProof == null ||
+            reauthProof.entryId != entryId ||
+            reauthProof.epoch != epoch)) {
+      throw const ReauthenticationRequiredException(
+        'Re-authentication proof is required before decrypting or re-encrypting an encrypted portfolio.',
+      );
+    }
 
     if (targetFormat.isEncrypted && (password == null || password.isEmpty)) {
       throw ArgumentError('Password required for AES-256 encryption');
     }
 
-    final lostFields = client.getCrossFormatLossyFields(
-      fromFormat: entry.format,
-      targetFormat: targetFormat,
-    );
-    if (lostFields.isNotEmpty && !allowLossyCrossFormatConversion) {
-      throw LossyFormatConversionException(
-        fromFormat: entry.format,
-        targetFormat: targetFormat,
-        lostFields: lostFields,
-      );
-    }
-
     final targetPassword = targetFormat.isEncrypted ? password : null;
     final writeCachedQuotes = await _controller.shouldPersistQuotesToFile();
-    if (!_controller.isSameSession(epoch, entryId)) return;
 
-    final PortfolioFileEntry saved;
-    try {
-      saved = await _controller.runSerializedMutation(
-        () => storage.convertEntryFormat(
-          entry,
-          client,
+    // Run the entire format conversion, Keystore sync, and activePassword/state
+    // commit inside a single actor turn so no concurrent edit can ever encrypt
+    // with a stale password or race with the file extension rename.
+    await _controller.runActorCommandIfCurrent(
+      (ctx) async {
+        final client = ctx.client;
+        final entry = ctx.activeEntry;
+        if (client == null || entry == null || !identical(client, initialClient)) return;
+
+        if (entry.format.isEncrypted &&
+            (reauthProof == null ||
+                reauthProof.entryId != entry.id ||
+                reauthProof.epoch != ctx.epoch)) {
+          throw const ReauthenticationRequiredException(
+            'Re-authentication proof is required before decrypting or re-encrypting an encrypted portfolio.',
+          );
+        }
+
+        final lostFields = client.getCrossFormatLossyFields(
+          fromFormat: entry.format,
           targetFormat: targetFormat,
-          password: targetPassword,
-          includeCachedQuotes: writeCachedQuotes,
-        ),
-      );
-    } on SafConflictException catch (e) {
-      AppLogger.warn('SAF', 'External modification conflict detected during format conversion', e);
-      if (_controller.isSameSession(epoch, entryId)) {
-        _controller.updateState(
-          (s) => s.copyWith(pendingSafConflict: e.message, revision: s.revision + 1),
         );
-      }
-      rethrow;
-    }
+        if (lostFields.isNotEmpty && !allowLossyCrossFormatConversion) {
+          throw LossyFormatConversionException(
+            fromFormat: entry.format,
+            targetFormat: targetFormat,
+            lostFields: lostFields,
+          );
+        }
 
-    try {
-      if (targetFormat.isEncrypted) {
-        await vault.savePortfolioPassword(saved.id, targetPassword!);
-      } else {
-        await vault.deletePortfolioPassword(saved.id);
-      }
-    } catch (e) {
-      AppLogger.error('SecureVault', 'Failed to sync Keystore after format conversion', e);
-    }
+        final PortfolioFileEntry saved;
+        try {
+          saved = await storage.convertEntryFormat(
+            entry,
+            client,
+            targetFormat: targetFormat,
+            password: targetPassword,
+            includeCachedQuotes: writeCachedQuotes,
+          );
+        } on SafConflictException catch (e) {
+          AppLogger.warn(
+            'SAF',
+            'External modification conflict detected during format conversion',
+            e,
+          );
+          if (ctx.isSameSession(epoch, entryId)) {
+            ctx.updateState(
+              (s) => s.copyWith(pendingSafConflict: e.message, revision: s.revision + 1),
+            );
+          }
+          rethrow;
+        }
 
-    final entries = await storage.listEntries();
-    if (!_controller.isSameSession(epoch, entryId)) {
-      _controller.updateState((s) => s.copyWith(entries: entries));
-      return;
-    }
-    _controller.setActivePassword(targetPassword);
-    _controller.updateState(
-      (s) => s.copyWith(
-        activeEntry: saved,
-        entries: entries,
-        clearSafConflict: true,
-        clearError: true,
-        revision: s.revision + 1,
-      ),
+        try {
+          if (targetFormat.isEncrypted) {
+            await vault.savePortfolioPassword(saved.id, targetPassword!);
+          } else {
+            await vault.deletePortfolioPassword(saved.id);
+          }
+        } catch (e) {
+          AppLogger.error('SecureVault', 'Failed to sync Keystore after format conversion', e);
+        }
+
+        final entries = await storage.listEntries();
+        if (!ctx.isSameSession(epoch, entryId)) {
+          ctx.updateState((s) => s.copyWith(entries: entries));
+          return;
+        }
+        ctx.setActivePassword(targetPassword);
+        ctx.updateState(
+          (s) => s.copyWith(
+            activeEntry: saved,
+            entries: entries,
+            clearSafConflict: true,
+            clearError: true,
+            revision: s.revision + 1,
+          ),
+        );
+      },
+      expectedEpoch: epoch,
+      expectedEntryId: entryId,
+      trackAsLocalMutation: true,
     );
   }
 
@@ -271,43 +426,53 @@ class PortfolioFilesService {
   }
 
   Future<void> restoreSnapshot(File backupFile, {String? password}) async {
-    final entry = _controller.currentState.activeEntry;
-    if (entry == null) return;
+    final initialEntry = _controller.currentState.activeEntry;
+    if (initialEntry == null) return;
     final startEpoch = _controller.portfolioEpoch;
-    final entryId = entry.id;
-    final pwd = password ??
-        _controller.activePassword ??
-        (entry.format.isEncrypted ? await vault.readPortfolioPassword(entry.id) : null);
+    final entryId = initialEntry.id;
 
-    // Decode & restore BEFORE advancing _portfolioEpoch so a failed restore (wrong
-    // password, corrupt snapshot, SAF conflict) never invalidates the active session.
-    final (updated, decoded) = await storage.restoreBackup(entry, backupFile, password: pwd);
-    String? nextActivePwd;
-    if (pwd != null && decoded.format.isEncrypted) {
-      nextActivePwd = pwd;
-      await vault.savePortfolioPassword(updated.id, pwd);
-    } else if (!decoded.format.isEncrypted) {
-      nextActivePwd = null;
-      try {
-        await vault.deletePortfolioPassword(updated.id);
-      } catch (e) {
-        AppLogger.warn(
-          'SecureVault',
-          'Failed to clear stale password after decrypted snapshot restore',
-          e,
+    // Run snapshot restore inside the single-writer actor so it serializes
+    // against in-flight saves/syncs and atomically bumps epoch on success
+    // (rejecting any older queued edits) while leaving epoch intact on error.
+    await _controller.runActorCommandIfCurrent(
+      (ctx) async {
+        final entry = ctx.activeEntry;
+        if (entry == null) return;
+        final pwd = password ??
+            ctx.activePassword ??
+            (entry.format.isEncrypted ? await vault.readPortfolioPassword(entry.id) : null);
+
+        final (updated, decoded) = await storage.restoreBackup(entry, backupFile, password: pwd);
+        String? nextActivePwd;
+        if (pwd != null && decoded.format.isEncrypted) {
+          nextActivePwd = pwd;
+          await vault.savePortfolioPassword(updated.id, pwd);
+        } else if (!decoded.format.isEncrypted) {
+          nextActivePwd = null;
+          try {
+            await vault.deletePortfolioPassword(updated.id);
+          } catch (e) {
+            AppLogger.warn(
+              'SecureVault',
+              'Failed to clear stale password after decrypted snapshot restore',
+              e,
+            );
+          }
+        }
+
+        final entries = await storage.listEntries();
+        if (!ctx.isSameSession(startEpoch, entryId)) return;
+        ctx.replaceSession(
+          client: decoded.client,
+          entry: updated,
+          entries: entries,
+          activePassword: nextActivePwd,
+          updatePassword: true,
+          bumpEpoch: true,
         );
-      }
-    }
-
-    final entries = await storage.listEntries();
-    if (!_controller.isSameSession(startEpoch, entryId)) return;
-    _controller.beginEpoch();
-    _controller.applyLoadedSession(
-      client: decoded.client,
-      entry: updated,
-      entries: entries,
-      activePassword: nextActivePwd,
-      updatePassword: true,
+      },
+      expectedEpoch: startEpoch,
+      expectedEntryId: entryId,
     );
   }
 }

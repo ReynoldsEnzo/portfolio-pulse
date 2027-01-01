@@ -5,6 +5,7 @@ import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../state/portfolio_providers.dart';
 
@@ -22,7 +23,6 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
   @override
   Widget build(BuildContext context) {
     final pState = ref.watch(portfolioProvider);
-    final isComputing = ref.watch(isComputingAnalyticsProvider);
     final settings = ref.watch(appSettingsProvider);
     final perf = ref.watch(performanceReportProvider);
     final stmt = ref.watch(statementOfAssetsProvider);
@@ -30,21 +30,7 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
     final l10n = context.l10n;
 
     if (perf == null || stmt == null || client == null) {
-      if (pState.isLoading || (client != null && isComputing)) {
-        return const Scaffold(body: Center(child: CircularProgressIndicator()));
-      }
-      return Scaffold(
-        appBar: AppBar(title: Text(l10n.navPerformance)),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              pState.errorMessage ?? l10n.noData,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ),
-      );
+      return PortfolioScreenGuard(title: l10n.navPerformance);
     }
 
     final curr = stmt.baseCurrency;

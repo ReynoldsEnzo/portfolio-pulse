@@ -1,0 +1,180 @@
+{
+  "packageName": "com.portfoliopulse.portfolio_pulse",
+  "vectors": [
+    {
+      "label": "valid external storage document with percent-encoded path",
+      "uri": "content://com.android.externalstorage.documents/document/primary%3AFinance%2Fmy%20portfolio.portfolio",
+      "valid": true
+    },
+    {
+      "label": "valid downloads provider document",
+      "uri": "content://com.android.providers.downloads.documents/document/msf%3A1000042",
+      "valid": true
+    },
+    {
+      "label": "valid nextcloud provider with percent-encoded email in path",
+      "uri": "content://org.nextcloud.documents/document/a%40b.com%2Fportfolio.portfolio",
+      "valid": true
+    },
+    {
+      "label": "valid google drive provider with encoded path",
+      "uri": "content://com.google.android.apps.docs.storage/document/acc%3D1%3Bdoc%3Dencoded%3Dabc",
+      "valid": true
+    },
+    {
+      "label": "valid authority only without path",
+      "uri": "content://org.syncthing.android.provider",
+      "valid": true
+    },
+    {
+      "label": "reject empty string",
+      "uri": "",
+      "valid": false
+    },
+    {
+      "label": "reject leading whitespace",
+      "uri": " content://com.android.externalstorage.documents/doc",
+      "valid": false
+    },
+    {
+      "label": "reject trailing whitespace",
+      "uri": "content://com.android.externalstorage.documents/doc ",
+      "valid": false
+    },
+    {
+      "label": "reject file scheme",
+      "uri": "file:///data/user/0/com.portfoliopulse.portfolio_pulse/files/vault.portfolio",
+      "valid": false
+    },
+    {
+      "label": "reject https scheme",
+      "uri": "https://example.com/portfolio.portfolio",
+      "valid": false
+    },
+    {
+      "label": "reject android.resource scheme",
+      "uri": "android.resource://com.portfoliopulse.portfolio_pulse/raw/secret",
+      "valid": false
+    },
+    {
+      "label": "reject uppercase CONTENT scheme",
+      "uri": "CONTENT://com.android.externalstorage.documents/doc",
+      "valid": false
+    },
+    {
+      "label": "reject single slash content:/",
+      "uri": "content:/com.android.externalstorage.documents/doc",
+      "valid": false
+    },
+    {
+      "label": "reject empty authority content:///",
+      "uri": "content:///com.portfoliopulse.portfolio_pulse.fileprovider/a.apk",
+      "valid": false
+    },
+    {
+      "label": "reject own package authority exact",
+      "uri": "content://com.portfoliopulse.portfolio_pulse/files/vault.portfolio",
+      "valid": false
+    },
+    {
+      "label": "reject own fileprovider authority",
+      "uri": "content://com.portfoliopulse.portfolio_pulse.fileprovider/apk_updates/update.apk",
+      "valid": false
+    },
+    {
+      "label": "reject own fileprovider authority uppercase",
+      "uri": "content://COM.PORTFOLIOPULSE.PORTFOLIO_PULSE.FILEPROVIDER/apk_updates/update.apk",
+      "valid": false
+    },
+    {
+      "label": "reject 0%40 percent-encoded user-id smuggling to own fileprovider",
+      "uri": "content://0%40com.portfoliopulse.portfolio_pulse.fileprovider/apk_updates/update.apk",
+      "valid": false
+    },
+    {
+      "label": "reject 0%40 percent-encoded user-id smuggling to own package",
+      "uri": "content://0%40com.portfoliopulse.portfolio_pulse/files/vault.portfolio",
+      "valid": false
+    },
+    {
+      "label": "reject double-encoded 0%2540 smuggling",
+      "uri": "content://0%2540com.portfoliopulse.portfolio_pulse.fileprovider/apk_updates/update.apk",
+      "valid": false
+    },
+    {
+      "label": "reject triple-encoded 0%252540 smuggling",
+      "uri": "content://0%252540com.portfoliopulse.portfolio_pulse.fileprovider/apk_updates/update.apk",
+      "valid": false
+    },
+    {
+      "label": "reject percent-encoded user-id on external provider",
+      "uri": "content://0%40com.android.externalstorage.documents/document/primary%3Atest.portfolio",
+      "valid": false
+    },
+    {
+      "label": "reject literal 0@ user-id smuggling to own fileprovider",
+      "uri": "content://0@com.portfoliopulse.portfolio_pulse.fileprovider/apk_updates/update.apk",
+      "valid": false
+    },
+    {
+      "label": "reject literal 10@ user-id smuggling to own package",
+      "uri": "content://10@com.portfoliopulse.portfolio_pulse/internal",
+      "valid": false
+    },
+    {
+      "label": "reject literal user-id on external provider",
+      "uri": "content://0@com.android.externalstorage.documents/document/primary%3Atest.portfolio",
+      "valid": false
+    },
+    {
+      "label": "reject percent-encoded dot in authority",
+      "uri": "content://com%2eportfoliopulse.portfolio_pulse.fileprovider/a.apk",
+      "valid": false
+    },
+    {
+      "label": "reject explicit port on own fileprovider",
+      "uri": "content://com.portfoliopulse.portfolio_pulse.fileprovider:80/apk_updates/a.apk",
+      "valid": false
+    },
+    {
+      "label": "reject explicit port on external authority",
+      "uri": "content://com.android.externalstorage.documents:443/document/1",
+      "valid": false
+    },
+    {
+      "label": "reject backslash delimiter on own fileprovider",
+      "uri": "content://com.portfoliopulse.portfolio_pulse.fileprovider\\apk_updates/a.apk",
+      "valid": false
+    },
+    {
+      "label": "reject backslash delimiter on external authority",
+      "uri": "content://com.android.externalstorage.documents\\@evil/doc",
+      "valid": false
+    },
+    {
+      "label": "reject NUL byte in authority",
+      "uri": "content://com.android.externalstorage.documents\u0000/doc",
+      "valid": false
+    },
+    {
+      "label": "reject CRLF in authority",
+      "uri": "content://com.android.externalstorage.documents\r\n/doc",
+      "valid": false
+    },
+    {
+      "label": "reject space inside authority",
+      "uri": "content://com.android.externalstorage.documents /doc",
+      "valid": false
+    },
+    {
+      "label": "reject non-ASCII char in authority",
+      "uri": "content://com.android.éxternalstorage.documents/doc",
+      "valid": false
+    },
+    {
+      "label": "reject DEL control char in path",
+      "uri": "content://com.android.externalstorage.documents/doc\u007f",
+      "valid": false
+    }
+  ]
+}

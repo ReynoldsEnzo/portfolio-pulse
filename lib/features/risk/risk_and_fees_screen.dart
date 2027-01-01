@@ -4,6 +4,7 @@ import '../../core/formatting/formatters.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
+import '../../core/widgets/portfolio_screen_scaffold.dart';
 import '../../state/portfolio_providers.dart';
 
 class RiskAndFeesScreen extends ConsumerWidget {
@@ -11,28 +12,16 @@ class RiskAndFeesScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pState = ref.watch(portfolioProvider);
-    final isComputing = ref.watch(isComputingAnalyticsProvider);
+    final isRiskComputing = ref.watch(riskAndFeesBundleProvider.select((s) => s.isComputing));
     final riskData = ref.watch(riskAndFeesAnalyticsProvider);
     final perf = ref.watch(performanceReportProvider);
     final discreet = ref.watch(appSettingsProvider.select((s) => s.discreetMode));
     final l10n = context.l10n;
 
     if (riskData == null || perf == null) {
-      if (pState.isLoading || (pState.client != null && isComputing)) {
-        return const Scaffold(body: Center(child: CircularProgressIndicator()));
-      }
-      return Scaffold(
-        appBar: AppBar(title: Text(l10n.riskAppBar)),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              pState.errorMessage ?? l10n.noData,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ),
+      return PortfolioScreenGuard(
+        title: l10n.riskAppBar,
+        isComputing: isRiskComputing,
       );
     }
 

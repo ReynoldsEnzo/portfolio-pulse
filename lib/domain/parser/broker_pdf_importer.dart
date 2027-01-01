@@ -49,17 +49,27 @@ class ParsedBrokerTransaction {
 /// narrow no-break spaces (`\u202F`) and non-breaking spaces (`\u00A0`), and includes
 /// a pure-Dart fallback PDF text extractor for non-Android platforms & unit tests.
 class BrokerPdfImporter {
+  /// Hard security caps against PDF decompression bombs & memory exhaustion.
+  static const int maxPdfInputBytes = 25 * 1024 * 1024; // 25 MB raw input cap
+  static const int maxTotalDecompressedBytes = 20 * 1024 * 1024; // 20 MB cumulative inflate cap
+  static const int maxExtractedChars = 2 * 1024 * 1024; // 2M extracted text chars
+  static const int maxPdfStreams = 2000; // Max stream objects processed per PDF
+
   /// Extracts text from PDF bytes using a pure-Dart open-source extractor (FlateDecode
   /// + single-pass in-order content stream tokenizer) as cross-platform fallback when
   /// native PDFBox is unavailable (e.g. iOS and unit tests).
   static String extractTextPureDart(Uint8List pdfBytes) {
+    if (pdfBytes.length > maxPdfInputBytes) {
+      throw const FormatException('PDF exceeds maximum size limit (25 MB).');
+    }
     final rawLatin = latin1.decode(pdfBytes, allowInvalid: true);
     final out = StringBuffer();
 
-    // Cumulative decompression cap across ALL streams in the PDF (blocks multi-stream PDF bombs).
-    const maxTotalDecompressedBytes = 20 * 1024 * 1024;
-    const maxExtractedChars = 2 * 1024 * 1024;
+    // Cumulative decompression budget charged on EVERY inflated chunk across ALL streams
+    // (including streams that fail midway or exceed the limit) so multi-stream PDF bombs
+    // cannot reset or bypass the cap.
     int remainingDecompressBudget = maxTotalDecompressedBytes;
+    int streamCount = 0;
 
     // Require word-boundary before `stream` so `endstream\n` is never matched as a stream start.
     final streamStartPattern = RegExp(r'(?<![A-Za-z0-9_])stream(?:\r\n|\n)');
@@ -77,18 +87,27 @@ class BrokerPdfImporter {
       searchFrom = endMatch.end;
       foundAnyStream = true;
 
+      if (++streamCount > maxPdfStreams) break;
       if (dataEnd <= dataStart || dataEnd > pdfBytes.length) continue;
       if (remainingDecompressBudget <= 0) break;
 
       final slice = Uint8List.sublistView(pdfBytes, dataStart, dataEnd);
       String? streamContent;
       try {
-        final inflated = _inflateBounded(slice, remainingDecompressBudget);
-        remainingDecompressBudget -= inflated.length;
+        final inflated = _inflateBounded(
+          slice,
+          remainingDecompressBudget,
+          onInflatedBytes: (count) {
+            remainingDecompressBudget -= count;
+          },
+        );
         streamContent = latin1.decode(inflated, allowInvalid: true);
+      } on _PdfDecompressionBudgetExceededException {
+        remainingDecompressBudget = 0;
+        break;
       } catch (_) {
-        // Not a valid FlateDecode stream (could be an uncompressed text stream, image, or bomb).
-        if (slice.length <= remainingDecompressBudget) {
+        // Not a valid FlateDecode stream (could be an uncompressed text stream or image).
+        if (remainingDecompressBudget > 0 && slice.length <= remainingDecompressBudget) {
           final candidate = latin1.decode(slice, allowInvalid: true);
           if (_looksLikePdfTextStream(candidate)) {
             remainingDecompressBudget -= slice.length;
@@ -585,18 +604,23 @@ class BrokerPdfImporter {
     };
   }
 
-  static Uint8List _inflateBounded(Uint8List compressed, int maxBytes) {
+  static Uint8List _inflateBounded(
+    Uint8List compressed,
+    int maxBytes, {
+    void Function(int bytes)? onInflatedBytes,
+  }) {
     final builder = BytesBuilder(copy: false);
     int total = 0;
     final sink = _PdfBoundedSink(maxBytes, (chunk) {
       total += chunk.length;
+      onInflatedBytes?.call(chunk.length);
       if (total > maxBytes) {
-        throw const FormatException('PDF stream exceeded decompression limit.');
+        throw const _PdfDecompressionBudgetExceededException();
       }
       builder.add(chunk);
     });
     final conv = ZLibDecoder().startChunkedConversion(sink);
-    const chunkSize = 32 * 1024;
+    const chunkSize = 4 * 1024;
     for (int off = 0; off < compressed.length; off += chunkSize) {
       final end = (off + chunkSize < compressed.length) ? off + chunkSize : compressed.length;
       conv.add(Uint8List.sublistView(compressed, off, end));
@@ -1542,6 +1566,10 @@ class BrokerPdfImporter {
 }
 
 enum _NumberStyle { euCommaDecimal, usDotDecimal, unknown }
+
+class _PdfDecompressionBudgetExceededException implements Exception {
+  const _PdfDecompressionBudgetExceededException();
+}
 
 class _PdfBoundedSink implements Sink<List<int>> {
   final int maxBytes;

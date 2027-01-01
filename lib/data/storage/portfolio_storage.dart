@@ -78,10 +78,12 @@ class PortfolioFileEntry {
   final String? lastKnownSafSha256;
   final String? webdavHref;
   final String? webdavEtag;
-  final String? lastSyncedMd5;
+  final String? localMd5;
+  final String? driveLastSyncedMd5;
+  final String? webdavLastSyncedMd5;
   final DateTime? lastSyncedRemoteModified;
   final DateTime lastModifiedLocal;
-  final bool hasUnsyncedChanges;
+  final bool safDirty;
 
   PortfolioFileEntry({
     required this.id,
@@ -95,11 +97,35 @@ class PortfolioFileEntry {
     this.lastKnownSafSha256,
     this.webdavHref,
     this.webdavEtag,
-    this.lastSyncedMd5,
+    this.localMd5,
+    this.driveLastSyncedMd5,
+    this.webdavLastSyncedMd5,
     this.lastSyncedRemoteModified,
     required this.lastModifiedLocal,
-    this.hasUnsyncedChanges = false,
+    this.safDirty = false,
   });
+
+  /// True when Google Drive is linked and the local file has not been confirmed
+  /// in sync with Drive's last synced MD5.
+  bool get hasDriveUnsyncedChanges =>
+      driveFileId != null &&
+      (driveLastSyncedMd5 == null ||
+          (localMd5 != null && localMd5 != driveLastSyncedMd5));
+
+  /// True when WebDAV is linked and the local file has not been confirmed
+  /// in sync with WebDAV's last synced MD5.
+  bool get hasWebDavUnsyncedChanges =>
+      webdavHref != null &&
+      (webdavLastSyncedMd5 == null ||
+          (localMd5 != null && localMd5 != webdavLastSyncedMd5));
+
+  /// True when Android SAF is linked and local disk holds edits not yet written
+  /// to the external SAF document.
+  bool get hasSafUnsyncedChanges => safUri != null && safDirty;
+
+  /// Aggregate status across all linked remote backends (Drive, WebDAV, SAF).
+  bool get hasUnsyncedChanges =>
+      hasDriveUnsyncedChanges || hasWebDavUnsyncedChanges || hasSafUnsyncedChanges;
 
   PortfolioFileEntry copyWith({
     String? name,
@@ -114,10 +140,14 @@ class PortfolioFileEntry {
     String? webdavHref,
     String? webdavEtag,
     bool clearWebdavEtag = false,
-    String? lastSyncedMd5,
+    String? localMd5,
+    String? driveLastSyncedMd5,
+    bool clearDriveLastSyncedMd5 = false,
+    String? webdavLastSyncedMd5,
+    bool clearWebdavLastSyncedMd5 = false,
     DateTime? lastSyncedRemoteModified,
     DateTime? lastModifiedLocal,
-    bool? hasUnsyncedChanges,
+    bool? safDirty,
   }) {
     return PortfolioFileEntry(
       id: id,
@@ -131,10 +161,16 @@ class PortfolioFileEntry {
       lastKnownSafSha256: lastKnownSafSha256 ?? this.lastKnownSafSha256,
       webdavHref: webdavHref ?? this.webdavHref,
       webdavEtag: clearWebdavEtag ? null : (webdavEtag ?? this.webdavEtag),
-      lastSyncedMd5: lastSyncedMd5 ?? this.lastSyncedMd5,
+      localMd5: localMd5 ?? this.localMd5,
+      driveLastSyncedMd5: clearDriveLastSyncedMd5
+          ? null
+          : (driveLastSyncedMd5 ?? this.driveLastSyncedMd5),
+      webdavLastSyncedMd5: clearWebdavLastSyncedMd5
+          ? null
+          : (webdavLastSyncedMd5 ?? this.webdavLastSyncedMd5),
       lastSyncedRemoteModified: lastSyncedRemoteModified ?? this.lastSyncedRemoteModified,
       lastModifiedLocal: lastModifiedLocal ?? this.lastModifiedLocal,
-      hasUnsyncedChanges: hasUnsyncedChanges ?? this.hasUnsyncedChanges,
+      safDirty: safDirty ?? this.safDirty,
     );
   }
 
@@ -150,35 +186,57 @@ class PortfolioFileEntry {
         'lastKnownSafSha256': lastKnownSafSha256,
         'webdavHref': webdavHref,
         'webdavEtag': webdavEtag,
-        'lastSyncedMd5': lastSyncedMd5,
+        'localMd5': localMd5,
+        'driveLastSyncedMd5': driveLastSyncedMd5,
+        'webdavLastSyncedMd5': webdavLastSyncedMd5,
         'lastSyncedRemoteModified': lastSyncedRemoteModified?.toIso8601String(),
         'lastModifiedLocal': lastModifiedLocal.toIso8601String(),
-        'hasUnsyncedChanges': hasUnsyncedChanges,
+        'safDirty': safDirty,
       };
 
-  factory PortfolioFileEntry.fromJson(Map<String, dynamic> j) => PortfolioFileEntry(
-        id: j['id'] as String,
-        name: j['name'] as String,
-        localPath: j['localPath'] as String,
-        relativePath: j['relativePath'] as String?,
-        format: PortfolioFileFormat.values.firstWhere(
-          (f) => f.name == (j['format'] as String?),
-          orElse: () => PortfolioFileFormat.zip,
-        ),
-        zipEntryName: j['zipEntryName'] as String?,
-        driveFileId: j['driveFileId'] as String?,
-        safUri: j['safUri'] as String?,
-        lastKnownSafSha256: j['lastKnownSafSha256'] as String?,
-        webdavHref: j['webdavHref'] as String?,
-        webdavEtag: j['webdavEtag'] as String?,
-        lastSyncedMd5: j['lastSyncedMd5'] as String?,
-        lastSyncedRemoteModified: j['lastSyncedRemoteModified'] != null
-            ? DateTime.tryParse(j['lastSyncedRemoteModified'] as String)
-            : null,
-        lastModifiedLocal:
-            DateTime.tryParse(j['lastModifiedLocal'] as String? ?? '') ?? DateTime.now(),
-        hasUnsyncedChanges: j['hasUnsyncedChanges'] as bool? ?? false,
-      );
+  factory PortfolioFileEntry.fromJson(Map<String, dynamic> j) {
+    final driveFileId = j['driveFileId'] as String?;
+    final safUri = j['safUri'] as String?;
+    final webdavHref = j['webdavHref'] as String?;
+    final legacyMd5 = j['lastSyncedMd5'] as String?;
+    final legacyUnsynced = j['hasUnsyncedChanges'] as bool? ?? false;
+
+    final driveLastSyncedMd5 = j.containsKey('driveLastSyncedMd5')
+        ? j['driveLastSyncedMd5'] as String?
+        : (driveFileId != null ? legacyMd5 : null);
+    final webdavLastSyncedMd5 = j.containsKey('webdavLastSyncedMd5')
+        ? j['webdavLastSyncedMd5'] as String?
+        : (webdavHref != null ? legacyMd5 : null);
+    final safDirty = j.containsKey('safDirty')
+        ? (j['safDirty'] as bool? ?? false)
+        : (safUri != null && legacyUnsynced);
+
+    return PortfolioFileEntry(
+      id: j['id'] as String,
+      name: j['name'] as String,
+      localPath: j['localPath'] as String,
+      relativePath: j['relativePath'] as String?,
+      format: PortfolioFileFormat.values.firstWhere(
+        (f) => f.name == (j['format'] as String?),
+        orElse: () => PortfolioFileFormat.zip,
+      ),
+      zipEntryName: j['zipEntryName'] as String?,
+      driveFileId: driveFileId,
+      safUri: safUri,
+      lastKnownSafSha256: j['lastKnownSafSha256'] as String?,
+      webdavHref: webdavHref,
+      webdavEtag: j['webdavEtag'] as String?,
+      localMd5: j['localMd5'] as String?,
+      driveLastSyncedMd5: driveLastSyncedMd5,
+      webdavLastSyncedMd5: webdavLastSyncedMd5,
+      lastSyncedRemoteModified: j['lastSyncedRemoteModified'] != null
+          ? DateTime.tryParse(j['lastSyncedRemoteModified'] as String)
+          : null,
+      lastModifiedLocal:
+          DateTime.tryParse(j['lastModifiedLocal'] as String? ?? '') ?? DateTime.now(),
+      safDirty: safDirty,
+    );
+  }
 }
 
 /// Manages local `.portfolio` storage, multi-portfolio registry, Android SAF in-place
@@ -391,23 +449,51 @@ class PortfolioStorageRepository {
     return (entry, false);
   }
 
+  Future<(PortfolioFileEntry, bool)> _backfillLocalMd5IfNeeded(
+    PortfolioFileEntry entry,
+    bool alreadyChanged,
+  ) async {
+    if (entry.localMd5 != null) return (entry, alreadyChanged);
+    final file = File(entry.localPath);
+    if (!await file.exists()) return (entry, alreadyChanged);
+    try {
+      final bytes = await file.readAsBytes();
+      final digest = md5.convert(bytes).toString();
+      return (entry.copyWith(localMd5: digest), true);
+    } catch (e) {
+      AppLogger.warn('Storage', 'Failed to backfill localMd5 during entry rebase', e);
+      return (entry, alreadyChanged);
+    }
+  }
+
   Future<(List<PortfolioFileEntry>, bool)> _readRebasedEntriesUnlocked() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_entriesKey);
     if (raw == null) return (<PortfolioFileEntry>[], false);
-    final list = (jsonDecode(raw) as List<dynamic>)
-        .map((e) => PortfolioFileEntry.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    final list = <PortfolioFileEntry>[];
+    bool changed = false;
+    for (final rawItem in decoded) {
+      final map = rawItem as Map<String, dynamic>;
+      if (map.containsKey('lastSyncedMd5') ||
+          map.containsKey('hasUnsyncedChanges') ||
+          !map.containsKey('driveLastSyncedMd5') ||
+          !map.containsKey('webdavLastSyncedMd5') ||
+          !map.containsKey('safDirty')) {
+        changed = true;
+      }
+      list.add(PortfolioFileEntry.fromJson(map));
+    }
     if (list.isEmpty) return (list, false);
 
     final appRootDir = await _appRootDir();
     final portfoliosDir = await _portfoliosDir();
     final rebased = <PortfolioFileEntry>[];
-    bool changed = false;
     for (final e in list) {
       final (resolved, didChange) = await _rebaseEntry(e, appRootDir, portfoliosDir);
-      rebased.add(resolved);
-      if (didChange) changed = true;
+      final (withMd5, finalChanged) = await _backfillLocalMd5IfNeeded(resolved, didChange);
+      rebased.add(withMd5);
+      if (finalChanged) changed = true;
     }
     return (rebased, changed);
   }
@@ -511,6 +597,7 @@ class PortfolioStorageRepository {
       localPath: filePath,
       relativePath: _computeRelativePath(filePath, appRoot),
       format: PortfolioFileFormat.zip,
+      localMd5: md5.convert(bytes).toString(),
       lastModifiedLocal: DateTime.now(),
     );
 
@@ -550,6 +637,7 @@ class PortfolioStorageRepository {
       localPath: filePath,
       relativePath: _computeRelativePath(filePath, appRoot),
       format: PortfolioFileFormat.zip,
+      localMd5: md5.convert(bytes).toString(),
       lastModifiedLocal: DateTime.now(),
     );
     await _mutateRegistry((entries) => [...entries, entry]);
@@ -578,6 +666,8 @@ class PortfolioStorageRepository {
       final decoded = jsonDecode(await f.readAsString());
       if (decoded is! Map<String, dynamic>) return;
 
+      final staleSplitUuids = <String>{};
+
       for (final sec in client.securities) {
         final canHydrateYahooHist = LiveQuoteService.isYahooFeed(sec.feed);
         final canHydrateCoinGeckoHist = LiveQuoteService.isCoinGeckoFeed(sec.feed);
@@ -589,6 +679,11 @@ class PortfolioStorageRepository {
         if (secData is! Map<String, dynamic>) continue;
 
         final rawPrices = secData['prices'];
+        final rawLatest = secData['latest'];
+        final cacheLatestFetchedAt = rawLatest is Map<String, dynamic> &&
+                rawLatest['fetchedAt'] is String
+            ? DateTime.tryParse(rawLatest['fetchedAt'] as String)
+            : null;
         final isSplitAdjustedCache = secData['splitAdjusted'] == true;
         bool overwriteLatestForSplit = false;
         bool staleSplitCacheSkipped = false;
@@ -598,7 +693,7 @@ class PortfolioStorageRepository {
           DateTime? newestCacheDate;
           rawPrices.forEach((dateStr, priceVal) {
             final dt = DateTime.tryParse(dateStr);
-            if (dt != null && priceVal is num && priceVal > 0) {
+            if (dt != null && priceVal is num && priceVal.isFinite && priceVal > 0) {
               final day = DateTime(dt.year, dt.month, dt.day);
               batch[day] = priceVal.toDouble();
               if (earliestCacheDate == null || day.isBefore(earliestCacheDate!)) {
@@ -611,47 +706,74 @@ class PortfolioStorageRepository {
           });
           if (batch.isNotEmpty) {
             bool overwriteForSplit = false;
-            if (canHydrateYahooHist && sec.prices.isNotEmpty) {
+            final persistedPrices = sec.persistedPrices;
+            if (canHydrateYahooHist && persistedPrices.isNotEmpty) {
               final existingByKey = <int, double>{
-                for (final sp in sec.prices)
+                for (final sp in persistedPrices)
                   sp.date.year * 10000 + sp.date.month * 100 + sp.date.day: sp.value,
               };
-              final overlapRatios = <double>[];
+              final overlapByDate = <(DateTime date, double ratio)>[];
               for (final entry in batch.entries) {
                 final k = entry.key.year * 10000 + entry.key.month * 100 + entry.key.day;
                 final oldVal = existingByKey[k];
                 if (oldVal != null && oldVal > 1e-9) {
-                  overlapRatios.add(entry.value / oldVal);
+                  overlapByDate.add((entry.key, entry.value / oldVal));
                 }
               }
-              overlapRatios.sort();
+              overlapByDate.sort((a, b) => a.$1.compareTo(b.$1));
+              final overlapRatios = [for (final e in overlapByDate) e.$2]..sort();
               final double? medianRatio =
                   overlapRatios.isNotEmpty ? overlapRatios[overlapRatios.length ~/ 2] : null;
+              final double? boundaryRatio =
+                  overlapByDate.isNotEmpty ? overlapByDate.first.$2 : null;
               final ratioThreshold =
                   LiveQuoteService.isYahooAdjustedCloseFeed(sec.feed) ? 0.001 : 0.15;
-              final bool splitRatioDetected =
+              final bool medianShifted =
                   medianRatio != null && (medianRatio - 1.0).abs() > ratioThreshold;
+              final bool boundaryShifted =
+                  boundaryRatio != null && (boundaryRatio - 1.0).abs() > ratioThreshold;
+              final bool splitRatioDetected = medianShifted || boundaryShifted;
 
               if (splitRatioDetected) {
+                final lastPersistedDate = persistedPrices.last.date;
                 final cacheHasNewerDates =
-                    newestCacheDate != null && newestCacheDate!.isAfter(sec.prices.last.date);
-                if (isSplitAdjustedCache || cacheHasNewerDates) {
+                    newestCacheDate != null && newestCacheDate!.isAfter(lastPersistedDate);
+                final cacheNotOlderThanPersisted =
+                    newestCacheDate != null && !newestCacheDate!.isBefore(lastPersistedDate);
+                final persistedIsNewerByTimestamp = sec.persistedUpdatedAt != null &&
+                    cacheLatestFetchedAt != null &&
+                    sec.persistedUpdatedAt!.isAfter(cacheLatestFetchedAt);
+                if (!persistedIsNewerByTimestamp &&
+                    (cacheHasNewerDates ||
+                        (isSplitAdjustedCache && cacheNotOlderThanPersisted))) {
                   overwriteForSplit = true;
                   overwriteLatestForSplit = true;
                   // Rescale any even-older persisted points predating the cached history
-                  // when overlapping ratios are consistent, preventing any residual cliff.
+                  // when the pre-split boundary ratio is consistent, preventing any cliff.
+                  final rescaleRatio = boundaryShifted ? boundaryRatio : medianRatio;
                   if (earliestCacheDate != null &&
-                      overlapRatios.every((r) => (r / medianRatio - 1.0).abs() <= 0.10)) {
-                    for (final sp in sec.prices) {
-                      if (sp.date.isBefore(earliestCacheDate!)) {
-                        final day = DateTime(sp.date.year, sp.date.month, sp.date.day);
-                        batch.putIfAbsent(day, () => sp.value * medianRatio);
+                      rescaleRatio != null &&
+                      (rescaleRatio - 1.0).abs() > ratioThreshold) {
+                    final preSplitPrefixRatios = <double>[];
+                    for (final item in overlapByDate) {
+                      if ((item.$2 / rescaleRatio - 1.0).abs() <= 0.10) {
+                        preSplitPrefixRatios.add(item.$2);
+                      } else {
+                        break;
+                      }
+                    }
+                    if (preSplitPrefixRatios.isNotEmpty) {
+                      for (final sp in persistedPrices) {
+                        if (sp.date.isBefore(earliestCacheDate!)) {
+                          final day = DateTime(sp.date.year, sp.date.month, sp.date.day);
+                          batch.putIfAbsent(day, () => sp.value * rescaleRatio);
+                        }
                       }
                     }
                   }
                 } else {
-                  // Desktop already updated `.portfolio` to post-split prices while the
-                  // sidecar cache is stale pre-split — skip mixing mismatched cached quotes.
+                  // Desktop already updated `.portfolio` to newer post-split prices while
+                  // the sidecar cache is stale pre-split — skip mixing mismatched cached quotes.
                   staleSplitCacheSkipped = true;
                 }
               }
@@ -662,64 +784,113 @@ class PortfolioStorageRepository {
                 batch,
                 overwriteExisting: overwriteForSplit,
                 updateLatestFromNewest: false,
-                isSplitAdjusted:
-                    canHydrateYahooHist && (overwriteForSplit || isSplitAdjustedCache),
+                isSplitAdjusted: canHydrateYahooHist && overwriteForSplit,
               );
+            } else {
+              staleSplitUuids.add(sec.uuid);
             }
           }
         }
 
-        final rawLatest = secData['latest'];
         if (!staleSplitCacheSkipped && rawLatest is Map<String, dynamic> && canHydrateLatest) {
           final dateStr = rawLatest['date'] as String?;
           final dt = dateStr != null ? DateTime.tryParse(dateStr) : null;
           final val = rawLatest['value'];
-          if (dt != null && val is num && val > 0) {
+          if (dt != null && val is num && val.isFinite && val > 0) {
             final day = DateTime(dt.year, dt.month, dt.day);
-            final fetchedAtStr = rawLatest['fetchedAt'] as String?;
-            final fetchedAt = fetchedAtStr != null ? DateTime.tryParse(fetchedAtStr) : null;
             final allowSameDay = overwriteLatestForSplit ||
-                (fetchedAt != null &&
-                    (sec.updatedAt == null || fetchedAt.isAfter(sec.updatedAt!)));
+                (cacheLatestFetchedAt != null &&
+                    (sec.persistedUpdatedAt == null ||
+                        cacheLatestFetchedAt.isAfter(sec.persistedUpdatedAt!)));
             sec.applyCachedLatestPrice(
               day,
               val.toDouble(),
               high: (rawLatest['high'] as num?)?.toDouble(),
               low: (rawLatest['low'] as num?)?.toDouble(),
               volume: (rawLatest['volume'] as num?)?.toInt(),
-              fetchedAt: fetchedAt,
+              fetchedAt: cacheLatestFetchedAt,
               allowSameDayOverwrite: allowSameDay,
+              forceOverwrite: overwriteLatestForSplit,
             );
           }
+        } else if (!staleSplitCacheSkipped &&
+            overwriteLatestForSplit &&
+            canHydrateLatest &&
+            sec.persistedLatest != null &&
+            sec.cachedPrices.isNotEmpty) {
+          // Historical split-adjusted cache lacked a separate `<latest>` entry:
+          // override the stale pre-split persisted `<latest>` with the newest
+          // post-split cached close so `latestPrice` never stays 10x inflated.
+          final newestPostSplit = sec.cachedPrices.last;
+          sec.applyCachedLatestPrice(
+            newestPostSplit.date,
+            newestPostSplit.value,
+            fetchedAt: cacheLatestFetchedAt,
+            allowSameDayOverwrite: true,
+            forceOverwrite: true,
+          );
         }
+      }
+
+      if (staleSplitUuids.isNotEmpty) {
+        await _pruneQuotesCacheUuids(staleSplitUuids);
       }
     } catch (e) {
       AppLogger.warn('Storage', 'Failed to hydrate quotes cache', e);
     }
   }
 
-  /// Merges sidecar-cached security quotes into `quotes_cache.json` atomically via a
-  /// unique temp file so other portfolios' cached quotes are preserved and the master
-  /// `.portfolio` file is not touched.
+  Future<void> _pruneQuotesCacheUuids(Set<String> uuidsToRemove) async {
+    if (uuidsToRemove.isEmpty) return;
+    await _enqueueRegistry(() async {
+      try {
+        final f = await _quotesCacheFile();
+        if (!await f.exists()) return;
+        final existing = jsonDecode(await f.readAsString());
+        if (existing is! Map<String, dynamic>) return;
+        final next = Map<String, dynamic>.from(existing);
+        bool removedAny = false;
+        for (final uuid in uuidsToRemove) {
+          if (next.remove(uuid) != null) removedAny = true;
+        }
+        if (!removedAny) return;
+        final tmp = File('${f.path}.${_uuid.v4()}.tmp');
+        try {
+          await tmp.writeAsString(jsonEncode(next), flush: true);
+          await tmp.rename(f.path);
+        } catch (e) {
+          AppLogger.warn('Storage', 'Failed to prune stale quotes cache entries', e);
+          if (await tmp.exists()) await tmp.delete();
+        }
+      } catch (e) {
+        AppLogger.warn('Storage', 'Failed to prune quotes cache', e);
+      }
+    });
+  }
+
+  /// Replaces (or deletes when empty) each targeted security's sidecar entry in
+  /// `quotes_cache.json` atomically via a unique temp file.
+  ///
+  /// Never merges onto arbitrary pre-existing disk prices for an active security:
+  /// `sec.exportCachedQuotesJson()` already represents the complete sidecar overlay
+  /// for that security, while entries belonging to other portfolios are preserved.
   Future<void> saveQuotesCache(
     PortfolioClient client, {
     Set<String>? securityUuids,
   }) async {
-    final updates = <String, Map<String, dynamic>>{};
+    final updates = <String, Map<String, dynamic>?>{};
     for (final sec in client.securities) {
       if (securityUuids != null && !securityUuids.contains(sec.uuid)) continue;
-      final exported = sec.exportCachedQuotesJson();
-      if (exported != null) {
-        updates[sec.uuid] = exported;
-      }
+      updates[sec.uuid] = sec.exportCachedQuotesJson();
     }
     if (updates.isEmpty) return;
 
     await _enqueueRegistry(() async {
       try {
         final f = await _quotesCacheFile();
+        final fileExists = await f.exists();
         final merged = <String, Map<String, dynamic>>{};
-        if (await f.exists()) {
+        if (fileExists) {
           final existing = jsonDecode(await f.readAsString());
           if (existing is Map<String, dynamic>) {
             existing.forEach((uuid, val) {
@@ -730,28 +901,19 @@ class PortfolioStorageRepository {
           }
         }
 
+        bool changed = false;
         updates.forEach((uuid, snapshot) {
-          final target = merged.putIfAbsent(uuid, () => <String, dynamic>{});
-          final newPrices = snapshot['prices'];
-          final isSplitAdjusted = snapshot['splitAdjusted'] == true;
-          if (newPrices is Map<String, dynamic>) {
-            if (isSplitAdjusted) {
-              // Replace any older pre-split cached points cleanly so stale 10x values
-              // never remain mixed into `quotes_cache.json`.
-              target['prices'] = Map<String, dynamic>.from(newPrices);
-              target['splitAdjusted'] = true;
-            } else {
-              final existingPrices = target['prices'] is Map<String, dynamic>
-                  ? Map<String, dynamic>.from(target['prices'] as Map<String, dynamic>)
-                  : <String, dynamic>{};
-              existingPrices.addAll(newPrices);
-              target['prices'] = existingPrices;
+          if (snapshot == null) {
+            if (merged.remove(uuid) != null) {
+              changed = true;
             }
-          }
-          if (snapshot['latest'] != null) {
-            target['latest'] = snapshot['latest'];
+          } else {
+            merged[uuid] = Map<String, dynamic>.from(snapshot);
+            changed = true;
           }
         });
+        if (!changed && fileExists) return;
+        if (!fileExists && merged.isEmpty) return;
 
         final tmp = File('${f.path}.${_uuid.v4()}.tmp');
         try {
@@ -779,7 +941,7 @@ class PortfolioStorageRepository {
           final batch = <DateTime, double>{};
           seriesVal.forEach((dateStr, rateVal) {
             final dt = DateTime.tryParse(dateStr);
-            if (dt != null && rateVal is num && rateVal > 0) {
+            if (dt != null && rateVal is num && rateVal.isFinite && rateVal > 0) {
               batch[DateTime(dt.year, dt.month, dt.day)] = rateVal.toDouble();
             }
           });
@@ -806,20 +968,37 @@ class PortfolioStorageRepository {
           if (existing is Map<String, dynamic>) {
             existing.forEach((pair, val) {
               if (val is Map<String, dynamic>) {
-                merged[pair] = {
-                  for (final e in val.entries)
-                    if (e.value is num) e.key: (e.value as num).toDouble(),
-                };
+                final normPair = PortfolioClient.normalizeFxPairKey(pair);
+                final target = merged.putIfAbsent(normPair, () => {});
+                for (final e in val.entries) {
+                  if (e.value is num) {
+                    final d = (e.value as num).toDouble();
+                    if (d.isFinite && d > 0) {
+                      target[e.key] = d;
+                    }
+                  }
+                }
               }
             });
           }
         }
-        client.exchangeRates.forEach((pair, map) {
-          final target = merged.putIfAbsent(pair, () => {});
+        final clientRates = client.exchangeRates;
+        clientRates.forEach((pair, map) {
+          final normPair = PortfolioClient.normalizeFxPairKey(pair);
+          final target = merged.putIfAbsent(normPair, () => {});
+          final invPair = PortfolioClient.inverseFxPairKey(normPair);
+          final mergedInv = invPair != null ? merged[invPair] : null;
+          final clientInv = invPair != null ? clientRates[invPair] : null;
           map.forEach((dt, rate) {
+            if (!rate.isFinite || rate <= 0) return;
             final iso =
                 '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
             target[iso] = rate;
+            if (mergedInv != null &&
+                mergedInv.containsKey(iso) &&
+                (clientInv == null || !clientInv.containsKey(dt))) {
+              mergedInv[iso] = 1.0 / rate;
+            }
           });
         });
         final tmp = File('${f.path}.${_uuid.v4()}.tmp');
@@ -845,6 +1024,7 @@ class PortfolioStorageRepository {
     String? webdavHref,
     String? webdavEtag,
     String? driveMd5,
+    String? webdavMd5,
     DateTime? driveModifiedTime,
   }) async {
     final decoded = await decodePortfolioInIsolate(bytes, password: password);
@@ -857,6 +1037,7 @@ class PortfolioStorageRepository {
     final filePath = p.join(dir.path, 'pp_$id$ext');
     await File(filePath).writeAsBytes(bytes, flush: true);
     await _excludeFromBackup(filePath);
+    final contentMd5 = md5.convert(bytes).toString();
 
     final entry = PortfolioFileEntry(
       id: id,
@@ -870,10 +1051,12 @@ class PortfolioStorageRepository {
       lastKnownSafSha256: safUri != null ? sha256.convert(bytes).toString() : null,
       webdavHref: webdavHref,
       webdavEtag: webdavEtag,
-      lastSyncedMd5: driveMd5 ?? md5.convert(bytes).toString(),
+      localMd5: contentMd5,
+      driveLastSyncedMd5: driveFileId != null ? (driveMd5 ?? contentMd5) : null,
+      webdavLastSyncedMd5: webdavHref != null ? (webdavMd5 ?? contentMd5) : null,
       lastSyncedRemoteModified: driveModifiedTime,
       lastModifiedLocal: DateTime.now(),
-      hasUnsyncedChanges: false,
+      safDirty: false,
     );
 
     await _mutateRegistry((entries) => [...entries, entry]);
@@ -934,11 +1117,11 @@ class PortfolioStorageRepository {
     Uint8List bytes;
     // If linked to an Android SAF document URI (Syncthing, Nextcloud, Drive app, etc.),
     // read the latest bytes directly from the SAF URI and keep local cache + baseline hash in sync.
-    // When `hasUnsyncedChanges` is true (e.g., after an offline edit) and the external SAF
+    // When `safDirty` is true (e.g., after an offline edit or failed SAF write) and the external SAF
     // document diverges from the local cache, NEVER silently overwrite local edits — raise a
     // SafConflictException unless the caller explicitly requested a reload (`resetUnsyncedOnSafReload`).
     String? updatedSafHash;
-    bool clearUnsyncedBecauseIdentical = false;
+    bool clearSafDirtyBecauseIdentical = false;
     if (initialEntry.safUri != null && !skipSafRead) {
       Uint8List? safBytes;
       try {
@@ -948,7 +1131,7 @@ class PortfolioStorageRepository {
       }
       if (safBytes != null && safBytes.isNotEmpty) {
         final safHash = sha256.convert(safBytes).toString();
-        if (initialEntry.hasUnsyncedChanges && !resetUnsyncedOnSafReload) {
+        if (initialEntry.safDirty && !resetUnsyncedOnSafReload) {
           final localFile = File(initialEntry.localPath);
           if (await localFile.exists()) {
             final localBytes = await localFile.readAsBytes();
@@ -959,7 +1142,7 @@ class PortfolioStorageRepository {
                 message: currentAppL10n.dataSafConflictMessage,
               );
             }
-            clearUnsyncedBecauseIdentical = true;
+            clearSafDirtyBecauseIdentical = true;
           }
         }
         bytes = safBytes;
@@ -985,10 +1168,10 @@ class PortfolioStorageRepository {
         final current = await _findRawEntryInRegistry(entry.id);
         if (current == null) return;
 
-        bool identicalUnderLock = clearUnsyncedBecauseIdentical;
+        bool identicalUnderLock = clearSafDirtyBecauseIdentical;
         if (!resetUnsyncedOnSafReload) {
           final localFile = File(current.localPath);
-          if (current.hasUnsyncedChanges) {
+          if (current.safDirty) {
             if (await localFile.exists()) {
               final localBytes = await localFile.readAsBytes();
               final localHash = sha256.convert(localBytes).toString();
@@ -1043,36 +1226,28 @@ class PortfolioStorageRepository {
 
         if (!localCacheRefreshed) return;
 
+        final newLocalMd5 = md5.convert(bytes).toString();
         if (updatedSafHash != current.lastKnownSafSha256 ||
             resetUnsyncedOnSafReload ||
             identicalUnderLock ||
+            newLocalMd5 != current.localMd5 ||
             decoded.format != current.format ||
             decoded.zipEntryName != current.zipEntryName ||
             newLocalPath != current.localPath) {
           await updateEntryMetadata(
             current.id,
-            (curr) {
-              final hasRemoteCloudSync = curr.driveFileId != null || curr.webdavHref != null;
-              final bool nextUnsynced;
-              if (hasRemoteCloudSync) {
-                nextUnsynced = identicalUnderLock ? curr.hasUnsyncedChanges : true;
-              } else {
-                nextUnsynced = (resetUnsyncedOnSafReload || identicalUnderLock)
-                    ? false
-                    : curr.hasUnsyncedChanges;
-              }
-              return curr.copyWith(
-                format: decoded.format,
-                zipEntryName: decoded.zipEntryName,
-                clearZipEntryName: decoded.zipEntryName == null,
-                localPath: newLocalPath,
-                relativePath: newRelativePath,
-                lastKnownSafSha256: updatedSafHash,
-                hasUnsyncedChanges: nextUnsynced,
-                lastModifiedLocal:
-                    resetUnsyncedOnSafReload ? DateTime.now() : curr.lastModifiedLocal,
-              );
-            },
+            (curr) => curr.copyWith(
+              format: decoded.format,
+              zipEntryName: decoded.zipEntryName,
+              clearZipEntryName: decoded.zipEntryName == null,
+              localPath: newLocalPath,
+              relativePath: newRelativePath,
+              localMd5: newLocalMd5,
+              lastKnownSafSha256: updatedSafHash,
+              safDirty: (resetUnsyncedOnSafReload || identicalUnderLock) ? false : curr.safDirty,
+              lastModifiedLocal:
+                  resetUnsyncedOnSafReload ? DateTime.now() : curr.lastModifiedLocal,
+            ),
           );
           if (newLocalPath != current.localPath && await oldFile.exists()) {
             try {
@@ -1084,14 +1259,17 @@ class PortfolioStorageRepository {
         }
       });
     } else if ((decoded.format != initialEntry.format ||
-            decoded.zipEntryName != initialEntry.zipEntryName) &&
+            decoded.zipEntryName != initialEntry.zipEntryName ||
+            initialEntry.localMd5 == null) &&
         !_deletedEntryIds.contains(entry.id)) {
+      final loadedMd5 = md5.convert(bytes).toString();
       await updateEntryMetadata(
         entry.id,
         (curr) => curr.copyWith(
           format: decoded.format,
           zipEntryName: decoded.zipEntryName,
           clearZipEntryName: decoded.zipEntryName == null,
+          localMd5: curr.localMd5 ?? loadedMd5,
         ),
       );
     }
@@ -1112,9 +1290,9 @@ class PortfolioStorageRepository {
     String? webdavHref,
     String? webdavEtag,
     bool clearWebdavEtag = false,
-    String? lastSyncedMd5,
+    String? driveLastSyncedMd5,
+    String? webdavLastSyncedMd5,
     DateTime? lastSyncedRemoteModified,
-    bool hasUnsyncedChanges = false,
     String? expectedLocalMd5,
     bool forceOverwriteSaf = false,
   }) {
@@ -1168,7 +1346,7 @@ class PortfolioStorageRepository {
             safSyncFailed = true;
             AppLogger.warn(
               'Storage',
-              'SAF write returned false during atomic replace; marking entry unsynced',
+              'SAF write returned false during atomic replace; marking SAF dirty',
             );
           }
         }
@@ -1193,6 +1371,7 @@ class PortfolioStorageRepository {
         rethrow;
       }
 
+      final newLocalMd5 = md5.convert(bytes).toString();
       late PortfolioFileEntry updated;
       await _mutateRegistry((entries) {
         final idx = entries.indexWhere((e) => e.id == current.id);
@@ -1203,15 +1382,17 @@ class PortfolioStorageRepository {
           clearZipEntryName: clearZipEntryName,
           localPath: newLocalPath,
           relativePath: newRelativePath,
+          localMd5: newLocalMd5,
           driveFileId: driveFileId ?? base.driveFileId,
           lastKnownSafSha256: newSafHash ?? base.lastKnownSafSha256,
           webdavHref: webdavHref ?? base.webdavHref,
           webdavEtag: clearWebdavEtag ? null : (webdavEtag ?? base.webdavEtag),
           clearWebdavEtag: clearWebdavEtag,
-          lastSyncedMd5: lastSyncedMd5 ?? base.lastSyncedMd5,
+          driveLastSyncedMd5: driveLastSyncedMd5 ?? base.driveLastSyncedMd5,
+          webdavLastSyncedMd5: webdavLastSyncedMd5 ?? base.webdavLastSyncedMd5,
           lastSyncedRemoteModified: lastSyncedRemoteModified ?? base.lastSyncedRemoteModified,
           lastModifiedLocal: DateTime.now(),
-          hasUnsyncedChanges: safSyncFailed ? true : hasUnsyncedChanges,
+          safDirty: base.safUri != null ? safSyncFailed : false,
         );
         if (idx >= 0) {
           entries[idx] = updated;
@@ -1241,7 +1422,6 @@ class PortfolioStorageRepository {
     PortfolioFileEntry entry,
     PortfolioClient client, {
     String? password,
-    bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool includeCachedQuotes = true,
   }) {
@@ -1251,6 +1431,12 @@ class PortfolioStorageRepository {
       final targetFile = File(current.localPath);
 
       final format = current.format;
+      final sidecarSnapshots = includeCachedQuotes
+          ? [
+              for (final sec in client.securities)
+                (sec: sec, snap: sec.captureSidecarPersistenceSnapshot()),
+            ]
+          : null;
       final bytes = await encodePortfolioInIsolate(
         client,
         format,
@@ -1259,6 +1445,7 @@ class PortfolioStorageRepository {
         includeCachedQuotes: includeCachedQuotes,
       );
       _ensureNotDeleted(current.id);
+      final newLocalMd5 = md5.convert(bytes).toString();
 
       final tmpFile = File('${current.localPath}.${_uuid.v4()}.tmp');
       File? backupFile;
@@ -1279,9 +1466,9 @@ class PortfolioStorageRepository {
           await saveFxRatesCache(client);
           await tmpFile.rename(current.localPath);
           await _excludeFromBackup(current.localPath);
-          if (includeCachedQuotes) {
-            for (final sec in client.securities) {
-              sec.markAllPricesPersisted();
+          if (sidecarSnapshots != null) {
+            for (final item in sidecarSnapshots) {
+              item.sec.markSidecarSnapshotPersisted(item.snap);
             }
           }
           late PortfolioFileEntry conflictEntry;
@@ -1289,8 +1476,9 @@ class PortfolioStorageRepository {
             final idx = entries.indexWhere((e) => e.id == current.id);
             final base = idx >= 0 ? entries[idx] : current;
             conflictEntry = base.copyWith(
+              localMd5: newLocalMd5,
               lastModifiedLocal: DateTime.now(),
-              hasUnsyncedChanges: true,
+              safDirty: true,
             );
             if (idx >= 0) entries[idx] = conflictEntry;
             return entries;
@@ -1327,9 +1515,9 @@ class PortfolioStorageRepository {
         rethrow;
       }
 
-      if (includeCachedQuotes) {
-        for (final sec in client.securities) {
-          sec.markAllPricesPersisted();
+      if (sidecarSnapshots != null) {
+        for (final item in sidecarSnapshots) {
+          item.sec.markSidecarSnapshotPersisted(item.snap);
         }
       }
 
@@ -1337,19 +1525,11 @@ class PortfolioStorageRepository {
       await _mutateRegistry((entries) {
         final idx = entries.indexWhere((e) => e.id == current.id);
         final base = idx >= 0 ? entries[idx] : current;
-        final hasRemoteCloudSync = base.driveFileId != null || base.webdavHref != null;
-        final bool nextUnsynced;
-        if (hasRemoteCloudSync) {
-          nextUnsynced = markUnsynced ? true : base.hasUnsyncedChanges;
-        } else {
-          nextUnsynced = syncedViaSaf
-              ? false
-              : ((current.safUri != null || markUnsynced) ? true : base.hasUnsyncedChanges);
-        }
         updated = base.copyWith(
+          localMd5: newLocalMd5,
           lastKnownSafSha256: syncedViaSaf ? newSafHash : base.lastKnownSafSha256,
           lastModifiedLocal: DateTime.now(),
-          hasUnsyncedChanges: nextUnsynced,
+          safDirty: base.safUri != null ? !syncedViaSaf : false,
         );
         if (idx >= 0) {
           entries[idx] = updated;
@@ -1384,6 +1564,12 @@ class PortfolioStorageRepository {
           current.format != PortfolioFileFormat.xml &&
           targetFormat != PortfolioFileFormat.xml;
       final nextZipEntryName = samePayloadFamily ? current.zipEntryName : null;
+      final sidecarSnapshots = includeCachedQuotes
+          ? [
+              for (final sec in client.securities)
+                (sec: sec, snap: sec.captureSidecarPersistenceSnapshot()),
+            ]
+          : null;
       final bytes = await encodePortfolioInIsolate(
         client,
         targetFormat,
@@ -1459,26 +1645,27 @@ class PortfolioStorageRepository {
         rethrow;
       }
 
-      if (includeCachedQuotes) {
-        for (final sec in client.securities) {
-          sec.markAllPricesPersisted();
+      if (sidecarSnapshots != null) {
+        for (final item in sidecarSnapshots) {
+          item.sec.markSidecarSnapshotPersisted(item.snap);
         }
       }
 
+      final newLocalMd5 = md5.convert(bytes).toString();
       late PortfolioFileEntry updated;
       await _mutateRegistry((entries) {
         final idx = entries.indexWhere((e) => e.id == current.id);
         final base = idx >= 0 ? entries[idx] : current;
-        final hasRemoteCloudSync = base.driveFileId != null || base.webdavHref != null;
         updated = base.copyWith(
           format: targetFormat,
           zipEntryName: nextZipEntryName,
           clearZipEntryName: nextZipEntryName == null,
           localPath: newLocalPath,
           relativePath: newRelativePath,
+          localMd5: newLocalMd5,
           lastKnownSafSha256: syncedViaSaf ? newSafHash : base.lastKnownSafSha256,
           lastModifiedLocal: DateTime.now(),
-          hasUnsyncedChanges: (syncedViaSaf && !hasRemoteCloudSync) ? false : true,
+          safDirty: base.safUri != null ? !syncedViaSaf : false,
         );
         if (idx >= 0) {
           entries[idx] = updated;
@@ -1660,20 +1847,21 @@ class PortfolioStorageRepository {
         }
       }
 
+      final newLocalMd5 = md5.convert(backupBytes).toString();
       late PortfolioFileEntry updated;
       await _mutateRegistry((entries) {
         final idx = entries.indexWhere((e) => e.id == current.id);
         final base = idx >= 0 ? entries[idx] : current;
-        final hasRemoteCloudSync = base.driveFileId != null || base.webdavHref != null;
         updated = base.copyWith(
           format: decoded.format,
           zipEntryName: decoded.zipEntryName,
           clearZipEntryName: decoded.zipEntryName == null,
           localPath: newLocalPath,
           relativePath: newRelativePath,
+          localMd5: newLocalMd5,
           lastKnownSafSha256: syncedViaSaf ? newSafHash : base.lastKnownSafSha256,
           lastModifiedLocal: DateTime.now(),
-          hasUnsyncedChanges: (syncedViaSaf && !hasRemoteCloudSync) ? false : true,
+          safDirty: base.safUri != null ? !syncedViaSaf : false,
         );
         if (idx >= 0) {
           entries[idx] = updated;

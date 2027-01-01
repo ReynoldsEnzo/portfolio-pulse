@@ -452,6 +452,8 @@ class _ProtoTxDecoder {
     );
   }
 
+  static const int _maxTaxonomyDepth = 128;
+
   static Taxonomy _decodeTaxonomy(Uint8List bytes) {
     final r = _ProtoReader(bytes);
     String? id, name, source;
@@ -483,15 +485,23 @@ class _ProtoTxDecoder {
       byId.putIfAbsent(item.$2.id, () => item.$2);
     }
 
-    final parentOf = Map<Classification, Classification>.identity();
-    bool isAncestor(Classification candidateAncestor, Classification node) {
-      Classification? cur = node;
-      final seen = Set<Classification>.identity();
-      while (cur != null && seen.add(cur)) {
-        if (identical(cur, candidateAncestor)) return true;
-        cur = parentOf[cur];
+    // Disjoint-set union (Union-Find) detects cyclic parent edges in O(N * alpha(N))
+    // instead of O(N^2) ancestor walks on deep classification chains.
+    final dsuParent = Map<Classification, Classification>.identity();
+    Classification findRoot(Classification node) {
+      var cur = node;
+      while (true) {
+        final p = dsuParent[cur];
+        if (p == null || identical(p, cur)) break;
+        cur = p;
       }
-      return false;
+      var x = node;
+      while (!identical(x, cur)) {
+        final next = dsuParent[x]!;
+        dsuParent[x] = cur;
+        x = next;
+      }
+      return cur;
     }
 
     final explicitRoots = <Classification>[];
@@ -502,13 +512,15 @@ class _ProtoTxDecoder {
         continue;
       }
       final parent = byId[parentId];
-      if (parent == null || identical(parent, cls) || isAncestor(cls, parent)) {
+      if (parent == null ||
+          identical(parent, cls) ||
+          identical(findRoot(parent), findRoot(cls))) {
         // Missing parent (orphan) or cyclic parent edge: keep as top-level node
         // so no classifications are dropped and no cycles can ever form.
         orphanRoots.add(cls);
       } else {
         parent.children.add(cls);
-        parentOf[cls] = parent;
+        dsuParent[cls] = findRoot(parent);
       }
     }
 
@@ -530,6 +542,23 @@ class _ProtoTxDecoder {
       root.children.addAll(orphanRoots);
     } else {
       root = Classification(name: name ?? 'Root', weight: PpScale.weightFactor);
+    }
+
+    // Iterative depth check (zero Dart call-stack recursion) blocks deep protobuf
+    // taxonomy chains that would otherwise trigger StackOverflowError downstream.
+    final depthStack = <(Classification, int)>[(root, 0)];
+    final visitedDepth = Set<Classification>.identity();
+    while (depthStack.isNotEmpty) {
+      final (node, depth) = depthStack.removeLast();
+      if (!visitedDepth.add(node)) continue;
+      if (depth > _maxTaxonomyDepth) {
+        throw const FormatException(
+          'Protobuf taxonomy hierarchy exceeds maximum depth ($_maxTaxonomyDepth).',
+        );
+      }
+      for (final child in node.children) {
+        depthStack.add((child, depth + 1));
+      }
     }
 
     return Taxonomy(

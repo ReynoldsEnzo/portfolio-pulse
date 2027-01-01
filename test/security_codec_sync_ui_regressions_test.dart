@@ -102,7 +102,6 @@ class _FailingSaveStorageRepository extends PortfolioStorageRepository {
     PortfolioFileEntry entry,
     PortfolioClient client, {
     String? password,
-    bool markUnsynced = true,
     bool forceOverwriteSaf = false,
     bool includeCachedQuotes = true,
   }) async {
@@ -120,7 +119,6 @@ class _FailingSaveStorageRepository extends PortfolioStorageRepository {
       entry,
       client,
       password: password,
-      markUnsynced: markUnsynced,
       forceOverwriteSaf: forceOverwriteSaf,
       includeCachedQuotes: includeCachedQuotes,
     );
@@ -1000,7 +998,7 @@ void main() {
       final acc = ctrl.testState.client!.findAccountByUuid('acc-1')!;
       await expectLater(
         crud.addAccountTransaction(
-          account: acc,
+          accountUuid: acc.uuid,
           date: DateTime(2026, 6, 1),
           type: AccountTransactionType.deposit,
           amount: 500.0,
@@ -1327,8 +1325,7 @@ void main() {
         format: PortfolioFileFormat.zip,
         lastModifiedLocal: DateTime.utc(2026, 6, 1),
         driveFileId: 'drive-skew',
-        lastSyncedMd5: localMd5,
-        hasUnsyncedChanges: false,
+        driveLastSyncedMd5: localMd5,
       );
       final skewRes = await skewDrive.syncEntry(
         entryRemoteChanged,
@@ -1380,8 +1377,7 @@ void main() {
         format: PortfolioFileFormat.zip,
         lastModifiedLocal: DateTime.utc(2026, 6, 1),
         driveFileId: 'drive-weak',
-        lastSyncedMd5: localMd5,
-        hasUnsyncedChanges: true,
+        driveLastSyncedMd5: localMd5,
       );
       final weakUploadRes = await weakUploadDrive.syncEntry(
         entryLocalChanged,
@@ -1458,7 +1454,9 @@ void main() {
       repo.allowSaveToProceed = Completer<void>();
 
       final editFuture = crud.saveAccount(
-        Account(uuid: 'acc-local-edit', name: 'In-Flight Local Edit', currencyCode: 'EUR'),
+        uuid: 'acc-local-edit',
+        name: 'In-Flight Local Edit',
+        currencyCode: 'EUR',
       );
       await repo.saveEntered!.future;
 
@@ -1537,7 +1535,7 @@ void main() {
       // 1. saveSecurity
       repo.failNextSave = true;
       await expectLater(
-        crud.saveSecurity(Security(uuid: 'sec-new', name: 'New ETF')),
+        crud.saveSecurity(uuid: 'sec-new', name: 'New ETF'),
         throwsA(isA<FileSystemException>()),
       );
       expect(c.securities, hasLength(1));
@@ -1546,7 +1544,7 @@ void main() {
       repo.failNextSave = true;
       final liveSec = c.securities.single;
       await expectLater(
-        crud.upsertSecurityPrice(liveSec, DateTime(2026, 2, 1), 150.0),
+        crud.upsertSecurityPrice(liveSec.uuid, DateTime(2026, 2, 1), 150.0),
         throwsA(isA<FileSystemException>()),
       );
       expect(liveSec.prices, hasLength(1));
@@ -1555,7 +1553,7 @@ void main() {
       // 3. saveAccount
       repo.failNextSave = true;
       await expectLater(
-        crud.saveAccount(Account(uuid: 'acc-new', name: 'Fail Acc')),
+        crud.saveAccount(uuid: 'acc-new', name: 'Fail Acc'),
         throwsA(isA<FileSystemException>()),
       );
       expect(c.accounts, hasLength(1));
@@ -1563,7 +1561,7 @@ void main() {
       // 4. savePortfolio
       repo.failNextSave = true;
       await expectLater(
-        crud.savePortfolio(Portfolio(uuid: 'port-new', name: 'Fail Port')),
+        crud.savePortfolio(uuid: 'port-new', name: 'Fail Port'),
         throwsA(isA<FileSystemException>()),
       );
       expect(c.portfolios, hasLength(1));
@@ -1571,16 +1569,17 @@ void main() {
       // 5. saveTaxonomy
       repo.failNextSave = true;
       await expectLater(
-        crud.saveTaxonomy(Taxonomy(id: 'tax-new', name: 'Fail Tax', root: Classification(name: 'R'))),
+        crud.saveTaxonomy(id: 'tax-new', name: 'Fail Tax', rootName: 'R'),
         throwsA(isA<FileSystemException>()),
       );
       expect(c.taxonomies, hasLength(1));
 
       // 6. updateClassificationTargetWeight
-      final liveCls = c.taxonomies.single.root.children.single;
+      final liveTax = c.taxonomies.single;
+      final liveCls = liveTax.root.children.single;
       repo.failNextSave = true;
       await expectLater(
-        crud.updateClassificationTargetWeight(liveCls, 9000),
+        crud.updateClassificationTargetWeight(liveCls.id, 9000, taxonomyId: liveTax.id),
         throwsA(isA<FileSystemException>()),
       );
       expect(liveCls.weight, 6000);
@@ -1588,7 +1587,12 @@ void main() {
       // 7. toggleVehicleAssignment
       repo.failNextSave = true;
       await expectLater(
-        crud.toggleVehicleAssignment(liveCls, InvestmentVehicleType.security, liveSec.uuid),
+        crud.toggleVehicleAssignment(
+          liveCls.id,
+          InvestmentVehicleType.security,
+          liveSec.uuid,
+          taxonomyId: liveTax.id,
+        ),
         throwsA(isA<FileSystemException>()),
       );
       expect(liveCls.assignments, isEmpty);
@@ -1596,7 +1600,7 @@ void main() {
       // 8. saveWatchlist
       repo.failNextSave = true;
       await expectLater(
-        crud.saveWatchlist(Watchlist(name: 'Fail WL')),
+        crud.saveWatchlist(name: 'Fail WL'),
         throwsA(isA<FileSystemException>()),
       );
       expect(c.watchlists, hasLength(1));
@@ -1604,7 +1608,7 @@ void main() {
       // 9. deleteWatchlist
       repo.failNextSave = true;
       await expectLater(
-        crud.deleteWatchlist(0),
+        crud.deleteWatchlist(c.watchlists.single.internalId),
         throwsA(isA<FileSystemException>()),
       );
       expect(c.watchlists, hasLength(1));
@@ -1613,7 +1617,9 @@ void main() {
       repo.failNextSave = true;
       await expectLater(
         crud.saveInvestmentPlan(
-          InvestmentPlan(name: 'Fail Plan', startDate: DateTime(2026, 3, 1), amountRaw: 5000),
+          name: 'Fail Plan',
+          startDate: DateTime(2026, 3, 1),
+          amount: 50.0,
         ),
         throwsA(isA<FileSystemException>()),
       );
@@ -1624,7 +1630,7 @@ void main() {
       repo.failNextSave = true;
       await expectLater(
         crud.executeInvestmentPlanNow(
-          livePlan,
+          livePlan.internalId,
           customUnitPrice: 222.0,
           customDate: DateTime(2026, 3, 1),
         ),

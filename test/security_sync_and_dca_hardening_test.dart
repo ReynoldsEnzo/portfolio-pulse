@@ -177,7 +177,7 @@ void main() {
         driveFileId: 'drive-a',
         driveMd5: 'old-md5-a',
       );
-      await repo.updateEntryMetadata(entryA.id, (c) => c.copyWith(hasUnsyncedChanges: true));
+      expect(entryA.hasDriveUnsyncedChanges, isTrue);
 
       final clientB = DemoPortfolioGenerator.generate(referenceDate: DateTime(2026, 6, 15));
       clientB.securities.first.name = 'BETA_SECURITY';
@@ -244,8 +244,7 @@ void main() {
       expect(ctrl.testState.client?.securities.first.name, 'BETA_SECURITY');
 
       // Next mutation on B MUST write to B's file, leaving A's file intact!
-      final newAcc = Account(name: 'B Cash Account', currencyCode: 'EUR');
-      await crud.saveAccount(newAcc);
+      await crud.saveAccount(name: 'B Cash Account', currencyCode: 'EUR');
 
       final decodedA = await repo.loadFromEntry(entryA);
       final decodedB = await repo.loadFromEntry(entryB);
@@ -272,7 +271,7 @@ void main() {
         driveFileId: 'drive-a',
         driveMd5: 'old-md5-a',
       );
-      await repo.updateEntryMetadata(entryA.id, (c) => c.copyWith(hasUnsyncedChanges: true));
+      expect(entryA.hasDriveUnsyncedChanges, isTrue);
 
       final uploadStarted = Completer<void>();
       final finishUpload = Completer<DriveFileSummary>();
@@ -307,7 +306,7 @@ void main() {
       await uploadStarted.future;
 
       // User makes a local edit while upload is in flight
-      await crud.saveAccount(Account(name: 'Edited During Upload', currencyCode: 'EUR'));
+      await crud.saveAccount(name: 'Edited During Upload', currencyCode: 'EUR');
 
       // Upload finishes for the pre-edit snapshot
       finishUpload.complete(
@@ -349,7 +348,7 @@ void main() {
       final fakeQuotes = _FakeLiveQuoteService();
 
       // Part 1: Upload while non-persisted refreshLiveQuotes bumps revision
-      await repo.updateEntryMetadata(entryA.id, (c) => c.copyWith(hasUnsyncedChanges: true));
+      expect(entryA.hasDriveUnsyncedChanges, isTrue);
       final uploadStarted = Completer<void>();
       final finishUpload = Completer<DriveFileSummary>();
       final driveUpload = GoogleDriveSyncService(
@@ -476,7 +475,7 @@ void main() {
 
       // 1. Mid-upload local edit preserves hasUnsyncedChanges == true
       final snap1 = ctrl.captureSyncSnapshot()!;
-      await crud.saveAccount(Account(name: 'Mid-Upload Edit', currencyCode: 'EUR'));
+      await crud.saveAccount(name: 'Mid-Upload Edit', currencyCode: 'EUR');
       await sync.updateActiveEntryWebDav(
         href: '/remote/a.portfolio',
         etag: 'etag-1',
@@ -569,7 +568,7 @@ void main() {
       await ctrl.switchPortfolio(entryA);
 
       // Start an in-flight SAF save on A so deleteEntry(A) waits on the write queue.
-      final pendingSave = crud.saveAccount(Account(name: 'Trigger Queue', currencyCode: 'EUR'));
+      final pendingSave = crud.saveAccount(name: 'Trigger Queue', currencyCode: 'EUR');
       await safWriteStarted.future;
 
       // Start deleting active Portfolio A while the write queue is busy.
@@ -619,7 +618,7 @@ void main() {
         ),
       );
 
-      // Case A: hasUnsyncedChanges == false, lastSyncedMd5 == null -> MUST be conflict, NOT upToDate
+      // Case A: driveLastSyncedMd5 == null with divergent remote MD5 -> MUST be conflict, NOT upToDate
       final entryClean = PortfolioFileEntry(
         id: '1',
         name: 'p',
@@ -627,15 +626,14 @@ void main() {
         format: PortfolioFileFormat.zip,
         lastModifiedLocal: DateTime(2026),
         driveFileId: 'drive-1',
-        lastSyncedMd5: null,
-        hasUnsyncedChanges: false,
+        driveLastSyncedMd5: null,
       );
       final resClean = await drive.syncEntry(entryClean, localMd5: localMd5);
       expect(resClean.status, SyncStatus.conflict);
       expect(updateCalled, isFalse);
 
-      // Case B: hasUnsyncedChanges == true, lastSyncedMd5 == null -> MUST be conflict, NOT silent overwrite
-      final entryDirty = entryClean.copyWith(hasUnsyncedChanges: true);
+      // Case B: driveLastSyncedMd5 == null with local changes -> MUST be conflict, NOT silent overwrite
+      final entryDirty = entryClean.copyWith(localMd5: 'edited-local-md5');
       final resDirty = await drive.syncEntry(entryDirty, localMd5: localMd5);
       expect(resDirty.status, SyncStatus.conflict);
       expect(updateCalled, isFalse);
@@ -652,7 +650,7 @@ void main() {
           ),
         ),
       );
-      final entryWithBaseline = entryClean.copyWith(lastSyncedMd5: localMd5);
+      final entryWithBaseline = entryClean.copyWith(driveLastSyncedMd5: localMd5);
       final resNullRemote = await driveNullRemoteMd5.syncEntry(
         entryWithBaseline,
         localMd5: localMd5,
@@ -823,7 +821,7 @@ void main() {
 
       final loadedPlan = ctrl.testState.client!.plans.first;
       await crud.executeInvestmentPlanNow(
-        loadedPlan,
+        loadedPlan.internalId,
         customDate: DateTime(2026, 6, 15),
       );
 

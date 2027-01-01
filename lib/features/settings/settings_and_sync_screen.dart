@@ -1,11 +1,11 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+import '../../core/config/build_config.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/theme/app_theme.dart';
@@ -21,30 +21,8 @@ import '../../state/portfolio_providers.dart';
 part 'widgets/settings_dialogs.dart';
 part 'widgets/settings_sync_actions.dart';
 
-/// Top-level Isolate runner with zero lexical `this` capture to verify an AES-256
-/// portfolio password directly against the encrypted file bytes off the UI thread.
-Future<bool> _verifyEncryptedBytesPasswordInIsolate(
-  Uint8List fileBytes,
-  String password,
-) async {
-  try {
-    await Isolate.run(
-      () => PortfolioCrypto.decryptPortfolioBytes(
-        encryptedBytes: fileBytes,
-        password: password,
-      ),
-    );
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
 class SettingsAndSyncScreen extends ConsumerStatefulWidget {
-  static const bool isFossBuild = bool.fromEnvironment(
-    'FOSS_BUILD',
-    defaultValue: !kGoogleDriveSupportedBuild,
-  );
+  static const bool isFossBuild = kIsFossBuild;
 
   const SettingsAndSyncScreen({super.key});
 
@@ -358,77 +336,9 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                               ? null
                               : () async {
                                   final targetEntry = activeEntry;
-                                  final bio = ref.read(biometricLockServiceProvider);
-                                  final currentSettings = ref.read(appSettingsProvider);
-                                  if (bio.isPlatformSupported &&
-                                      (currentSettings.biometricLockEnabled ||
-                                          await bio.isBiometricAvailable())) {
-                                    if (!mounted) return;
-                                    final ok = await bio.authenticate(
-                                      reason: l10n.setBiometricRemoveEncryptionReason,
-                                      biometricOnly: currentSettings.biometricLockEnabled &&
-                                          currentSettings.biometricStrictOnly,
-                                    );
-                                    if (!mounted) return;
-                                    if (!ok) {
-                                      _snack(l10n.setVerificationCancelledEncryptionKept);
-                                      return;
-                                    }
-                                  } else {
-                                    // Fail-closed: always require current AES password verification
-                                    // when biometric/device authentication is unavailable.
-                                    final entered = await _askPasswordDialog(
-                                      title: l10n.setConfirmCurrentAesPasswordTitle,
-                                    );
-                                    if (!mounted) return;
-                                    if (entered == null || entered.isEmpty) {
-                                      _snack(l10n.setVerificationCancelledEncryptionKept);
-                                      return;
-                                    }
-                                    String? stored;
-                                    try {
-                                      stored = await ref
-                                          .read(secureVaultProvider)
-                                          .readPortfolioPassword(targetEntry.id);
-                                    } catch (e) {
-                                      AppLogger.warn(
-                                        'SecureVault',
-                                        'Failed to read stored password during decrypt verification',
-                                        e,
-                                      );
-                                    }
-                                    if (!mounted) return;
-                                    final inMemory =
-                                        ref.read(portfolioProvider.notifier).activePassword;
-                                    final expected = (stored != null && stored.isNotEmpty)
-                                        ? stored
-                                        : ((inMemory != null && inMemory.isNotEmpty)
-                                            ? inMemory
-                                            : null);
-                                    bool verified = false;
-                                    if (expected != null) {
-                                      verified = entered == expected;
-                                    } else {
-                                      // Neither Keystore nor in-memory password available:
-                                      // verify directly against the encrypted file on disk off the UI thread.
-                                      try {
-                                        final fileBytes =
-                                            await File(targetEntry.localPath).readAsBytes();
-                                        verified = await _verifyEncryptedBytesPasswordInIsolate(
-                                          fileBytes,
-                                          entered,
-                                        );
-                                      } catch (_) {
-                                        verified = false;
-                                      }
-                                    }
-                                    if (!mounted) return;
-                                    if (!verified) {
-                                      _snack(l10n.setWrongPasswordEncryptionKept);
-                                      return;
-                                    }
-                                  }
-                                  if (!mounted) return;
+                                  final reauthProof =
+                                      await _acquireEncryptionReauthProof(targetEntry);
+                                  if (reauthProof == null || !mounted) return;
                                   final liveState = ref.read(portfolioProvider);
                                   if (liveState.client == null ||
                                       liveState.activeEntry?.id != targetEntry.id) {
@@ -443,6 +353,7 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                                         .read(portfolioFilesProvider)
                                         .convertActivePortfolioFormat(
                                           targetFormat: targetFormat,
+                                          reauthProof: reauthProof,
                                         );
                                     if (!mounted) return;
                                     _snack(

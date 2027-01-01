@@ -99,6 +99,11 @@ android {
         versionName = flutter.versionName
     }
 
+    lint {
+        fatal.add("NewApi")
+        abortOnError = true
+    }
+
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {

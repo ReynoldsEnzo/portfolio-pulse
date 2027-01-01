@@ -382,8 +382,10 @@ class _ProtoEncoder {
     }
 
     final visitedCls = Set<Classification>.identity();
-    void emitCls(Classification cls, String? parentId) {
-      if (!visitedCls.add(cls)) return;
+    final stack = <(Classification cls, String? parentId)>[(tax.root, null)];
+    while (stack.isNotEmpty) {
+      final (cls, parentId) = stack.removeLast();
+      if (!visitedCls.add(cls)) continue;
       final cw = _ProtoWriter()..writeStringField(1, cls.id);
       if (parentId != null) cw.writeStringField(2, parentId);
       cw.writeStringField(3, cls.name);
@@ -405,12 +407,10 @@ class _ProtoEncoder {
         cw.writeRawBytes(raw);
       }
       w.writeBytesField(5, cw.toBytes());
-      for (final child in cls.children) {
-        emitCls(child, cls.id);
+      for (int i = cls.children.length - 1; i >= 0; i--) {
+        stack.add((cls.children[i], cls.id));
       }
     }
-
-    emitCls(tax.root, null);
     for (final raw in tax.preservedProtobufFields) {
       w.writeRawBytes(raw);
     }
