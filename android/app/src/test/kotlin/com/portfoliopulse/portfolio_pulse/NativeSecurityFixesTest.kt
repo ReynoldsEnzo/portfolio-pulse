@@ -21,7 +21,7 @@ class NativeSecurityFixesTest {
         val enc1 = NativeEncryptedStore.encryptWithKey(sensitivePayload, key)
         val enc2 = NativeEncryptedStore.encryptWithKey(sensitivePayload, key)
 
-        assertTrue(enc1.startsWith("enc:v1:"))
+        assertTrue(enc1.startsWith("enc:v2:"))
         // Randomized IV produces distinct ciphertexts for identical plaintext.
         assertNotEquals(enc1, enc2)
         // Zero plaintext financial leakage in persisted string.

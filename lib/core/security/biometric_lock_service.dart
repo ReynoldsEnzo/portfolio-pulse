@@ -1,18 +1,25 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 
 /// Wraps [LocalAuthentication] safely across Android, iOS, and desktop platforms.
 class BiometricLockService {
   final LocalAuthentication _auth;
-  bool _isAuthenticating = false;
+  @visibleForTesting
+  final bool? platformSupportedOverride;
+  int _activeAuthCount = 0;
 
-  BiometricLockService({LocalAuthentication? auth}) : _auth = auth ?? LocalAuthentication();
+  BiometricLockService({
+    LocalAuthentication? auth,
+    this.platformSupportedOverride,
+  }) : _auth = auth ?? LocalAuthentication();
 
-  bool get isPlatformSupported => Platform.isAndroid || Platform.isIOS;
+  bool get isPlatformSupported =>
+      platformSupportedOverride ?? (Platform.isAndroid || Platform.isIOS);
 
   /// True while a platform biometric prompt initiated through this service is open.
-  bool get isAuthenticating => _isAuthenticating;
+  bool get isAuthenticating => _activeAuthCount > 0;
 
   /// True when the device supports biometrics OR device credentials (PIN/pattern/password).
   Future<bool> isBiometricAvailable() async {
@@ -46,12 +53,23 @@ class BiometricLockService {
     }
   }
 
+  /// Prompts the OS biometric / device-credential authenticator.
+  ///
+  /// Concurrency & lockout invariants:
+  /// - Overlapping calls while a prompt is already in flight fail closed immediately
+  ///   without invoking the OS prompt again and without clearing [isAuthenticating]
+  ///   for the active outer call.
+  /// - OS lockouts (`LockedOut` / `PermanentlyLockedOut`) always fail closed without
+  ///   falling back from `biometricOnly: true` to device credentials or bypassing
+  ///   OS lockout state.
   Future<bool> authenticate({
     String reason = 'Authenticate to unlock Portfolio Pulse',
     bool biometricOnly = false,
   }) async {
     if (!isPlatformSupported) return false; // Fail-closed on unsupported platforms
-    _isAuthenticating = true;
+    if (_activeAuthCount > 0) return false; // Reject overlapping calls without clearing active state
+
+    _activeAuthCount++;
     try {
       final available = biometricOnly
           ? await hasEnrolledBiometrics()
@@ -70,7 +88,7 @@ class BiometricLockService {
     } catch (_) {
       return false;
     } finally {
-      _isAuthenticating = false;
+      _activeAuthCount = _activeAuthCount > 0 ? _activeAuthCount - 1 : 0;
     }
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -37,9 +38,11 @@ class GitHubReleaseInfo {
 }
 
 /// Checks GitHub Releases for newer versions of Portfolio Pulse, downloads the
-/// ABI-matched APK over HTTPS, computes its SHA-256 in streaming O(1) RAM,
-/// strictly enforces fail-closed checksum verification against `SHA256SUMS.txt`,
-/// and invokes the native Android package installer.
+/// ABI-matched APK over HTTPS from strictly pinned repository release URLs,
+/// computes its SHA-256 in streaming O(1) RAM into a unique temp file,
+/// strictly enforces fail-closed checksum & version downgrade verification,
+/// atomically renames the verified APK, cleans up stale APKs, and invokes
+/// the native Android package installer.
 class GitHubUpdateService {
   /// Fallback version (used on non-Android platforms or tests); on Android,
   /// [getInstalledVersion] dynamically reads PackageManager's `versionName`.
@@ -59,7 +62,10 @@ class GitHubUpdateService {
   static const Duration streamChunkTimeout = Duration(seconds: 30);
   static const Duration totalDownloadTimeout = Duration(minutes: 5);
 
+  static final Random _secureRandom = Random.secure();
+
   final http.Client _http;
+  final PlatformBridge? platform;
   final Directory? cacheDirOverride;
   final int _maxApkBytes;
   final Duration _streamChunkTimeout;
@@ -67,6 +73,7 @@ class GitHubUpdateService {
 
   GitHubUpdateService({
     http.Client? httpClient,
+    this.platform,
     this.cacheDirOverride,
     int? maxApkBytes,
     Duration? streamChunkTimeout,
@@ -91,12 +98,60 @@ class GitHubUpdateService {
         h.endsWith('.githubusercontent.com');
   }
 
+  /// Returns `true` only for official GitHub Release asset CDN hosts that
+  /// `https://github.com/<owner>/<repo>/releases/download/...` redirects to.
+  static bool isAllowedReleaseCdnHost(String host) {
+    final h = host.trim().toLowerCase();
+    return h == 'objects.githubusercontent.com' ||
+        h == 'release-assets.githubusercontent.com' ||
+        h == 'github-releases.githubusercontent.com';
+  }
+
   /// Validates that [uri] uses HTTPS, has no embedded credentials, and targets an
   /// allowlisted GitHub domain.
   static bool isAllowedUpdateUri(Uri uri) {
     return uri.scheme.toLowerCase() == 'https' &&
         isAllowedUpdateHost(uri.host) &&
         uri.userInfo.isEmpty;
+  }
+
+  /// Strictly pins initial release download URLs (`apkDownloadUrl`, `sha256SumsUrl`)
+  /// to `https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`, rejecting
+  /// arbitrary hosts, other GitHub repositories, `raw.githubusercontent.com`, embedded
+  /// credentials, non-443 ports, query/fragment smuggling, and path-traversal or
+  /// encoded-separator tricks.
+  static bool isAllowedReleaseDownloadUri(
+    Uri uri, {
+    String owner = repoOwner,
+    String repo = repoName,
+  }) {
+    if (uri.scheme.toLowerCase() != 'https') return false;
+    if (uri.host.toLowerCase() != 'github.com') return false;
+    if (uri.hasPort && uri.port != 443) return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    if (uri.hasQuery || uri.hasFragment) return false;
+
+    final rawPath = uri.path;
+    if (rawPath.contains('\\')) return false;
+    final lowerRawPath = rawPath.toLowerCase();
+    if (lowerRawPath.contains('%2f') ||
+        lowerRawPath.contains('%5c') ||
+        lowerRawPath.contains('%2e')) {
+      return false;
+    }
+    final rawSegments = rawPath.split('/').where((s) => s.isNotEmpty).toList();
+    if (rawSegments.any((s) => s == '.' || s == '..')) {
+      return false;
+    }
+
+    final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segs.length != 6) return false;
+    if (segs.any((s) => s == '.' || s == '..')) return false;
+    if (segs[0].toLowerCase() != owner.toLowerCase()) return false;
+    if (segs[1].toLowerCase() != repo.toLowerCase()) return false;
+    if (segs[2] != 'releases' || segs[3] != 'download') return false;
+    if (segs[4].isEmpty || segs[5].isEmpty) return false;
+    return true;
   }
 
   static void _validateUpdateUri(Uri uri) {
@@ -112,26 +167,80 @@ class GitHubUpdateService {
     }
   }
 
+  static void _validateReleaseDownloadUri(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https') {
+      throw const FormatException(
+        'Security: non-HTTPS release download URL rejected.',
+      );
+    }
+    if (!isAllowedReleaseDownloadUri(uri)) {
+      throw FormatException(
+        'Security: release download URL must belong to https://github.com/$repoOwner/$repoName/releases/download/ (got ${uri.host}${uri.path}).',
+      );
+    }
+  }
+
+  static void _validateReleaseRedirectUri(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https') {
+      throw const FormatException(
+        'Security: redirect to non-HTTPS URL rejected.',
+      );
+    }
+    if (uri.userInfo.isNotEmpty) {
+      throw const FormatException(
+        'Security: redirect with embedded credentials rejected.',
+      );
+    }
+    if (isAllowedReleaseDownloadUri(uri)) {
+      return;
+    }
+    if (isAllowedReleaseCdnHost(uri.host) && (!uri.hasPort || uri.port == 443)) {
+      return;
+    }
+    throw FormatException(
+      'Security: disallowed release redirect destination (${uri.host}${uri.path}).',
+    );
+  }
+
   static bool _isSameOrigin(Uri a, Uri b) =>
       a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
       a.host.toLowerCase() == b.host.toLowerCase() &&
       a.port == b.port;
 
+  static Future<void> _abortStream(http.ByteStream stream) async {
+    try {
+      final sub = stream.listen((_) {}, onError: (_, _) {});
+      await sub.cancel();
+    } catch (_) {}
+  }
+
   /// Sends an HTTPS GET request while manually validating every redirect hop:
   /// - Blocks HTTPS -> HTTP downgrades
-  /// - Enforces an allowlist of official GitHub domains on initial & redirected hops
+  /// - When [strictReleaseDownload] is `true`, pins hop 0 to
+  ///   `https://github.com/$repoOwner/$repoName/releases/download/...` and
+  ///   restricts redirects strictly to the same repo release path or official
+  ///   GitHub release asset CDN hosts (`objects.githubusercontent.com`, etc.)
   /// - Strips caller-supplied headers whenever a redirect crosses origin
   Future<http.StreamedResponse> _sendHttpsGetFollowingRedirects(
     Uri initialUri, {
     Map<String, String>? headers,
     Duration requestTimeout = const Duration(seconds: 30),
+    bool strictReleaseDownload = false,
   }) async {
     Uri currentUri = initialUri;
     Map<String, String>? activeHeaders =
         (headers != null && headers.isNotEmpty) ? Map<String, String>.of(headers) : null;
 
     for (int hop = 0; hop <= maxRedirects; hop++) {
-      _validateUpdateUri(currentUri);
+      if (strictReleaseDownload) {
+        if (hop == 0) {
+          _validateReleaseDownloadUri(currentUri);
+        } else {
+          _validateReleaseRedirectUri(currentUri);
+        }
+      } else {
+        _validateUpdateUri(currentUri);
+      }
       final req = http.Request('GET', currentUri)..followRedirects = false;
       if (activeHeaders != null && activeHeaders.isNotEmpty) {
         req.headers.addAll(activeHeaders);
@@ -141,9 +250,7 @@ class GitHubUpdateService {
         return streamed;
       }
 
-      try {
-        await streamed.stream.drain<void>().timeout(const Duration(seconds: 5));
-      } catch (_) {}
+      await _abortStream(streamed.stream);
 
       final location = streamed.headers['location']?.trim();
       if (location == null || location.isEmpty) {
@@ -157,7 +264,11 @@ class GitHubUpdateService {
         );
       }
       final nextUri = currentUri.resolve(location);
-      _validateUpdateUri(nextUri);
+      if (strictReleaseDownload) {
+        _validateReleaseRedirectUri(nextUri);
+      } else {
+        _validateUpdateUri(nextUri);
+      }
       if (!_isSameOrigin(currentUri, nextUri)) {
         activeHeaders = null;
       }
@@ -175,15 +286,23 @@ class GitHubUpdateService {
     final builder = BytesBuilder(copy: false);
     final deadline = DateTime.now().add(_totalDownloadTimeout);
     int received = 0;
-    await for (final chunk in streamed.stream.timeout(_streamChunkTimeout)) {
-      if (DateTime.now().isAfter(deadline)) {
-        throw TimeoutException('Download timed out.', _totalDownloadTimeout);
+    final iterator = StreamIterator(streamed.stream.timeout(_streamChunkTimeout));
+    try {
+      while (await iterator.moveNext()) {
+        final chunk = iterator.current;
+        if (DateTime.now().isAfter(deadline)) {
+          throw TimeoutException('Download timed out.', _totalDownloadTimeout);
+        }
+        received += chunk.length;
+        if (received > maxBytes) {
+          throw const FormatException('GitHub response exceeded safety limit.');
+        }
+        builder.add(chunk);
       }
-      received += chunk.length;
-      if (received > maxBytes) {
-        throw const FormatException('GitHub response exceeded safety limit.');
-      }
-      builder.add(chunk);
+    } finally {
+      try {
+        await iterator.cancel();
+      } catch (_) {}
     }
     return utf8.decode(builder.toBytes(), allowMalformed: true);
   }
@@ -198,6 +317,18 @@ class GitHubUpdateService {
 
   static Future<String> getInstalledVersion() async {
     final nativeVer = await NativeBridge.getAppVersion();
+    if (nativeVer != null && nativeVer.trim().isNotEmpty) {
+      return nativeVer.trim();
+    }
+    return currentVersion;
+  }
+
+  Future<String> _resolveInstalledVersion(String? overrideCurrentVersion) async {
+    if (overrideCurrentVersion != null && overrideCurrentVersion.trim().isNotEmpty) {
+      return overrideCurrentVersion.trim();
+    }
+    final bridge = platform ?? NativeBridge.bridge;
+    final nativeVer = await bridge.getAppVersion();
     if (nativeVer != null && nativeVer.trim().isNotEmpty) {
       return nativeVer.trim();
     }
@@ -382,7 +513,7 @@ class GitHubUpdateService {
   }
 
   Future<GitHubReleaseInfo> checkForUpdate({String? overrideCurrentVersion}) async {
-    final installedVersion = overrideCurrentVersion ?? await getInstalledVersion();
+    final installedVersion = await _resolveInstalledVersion(overrideCurrentVersion);
     final uri = Uri.parse(
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest',
     );
@@ -396,9 +527,7 @@ class GitHubUpdateService {
     );
 
     if (streamed.statusCode != 200) {
-      try {
-        await streamed.stream.drain<void>().timeout(const Duration(seconds: 5));
-      } catch (_) {}
+      await _abortStream(streamed.stream);
       throw Exception('Impossible de contacter GitHub (HTTP ${streamed.statusCode})');
     }
 
@@ -410,7 +539,7 @@ class GitHubUpdateService {
         .whereType<Map<String, dynamic>>()
         .toList();
 
-    final abi = await NativeBridge.getDeviceAbi();
+    final abi = await (platform ?? NativeBridge.bridge).getDeviceAbi();
     final apkAsset = selectBestApkAsset(assets, abi, foss: kIsFossBuild);
     final shaAsset = assets
         .where((a) => (a['name'] as String? ?? '').toUpperCase() == 'SHA256SUMS.TXT')
@@ -433,12 +562,30 @@ class GitHubUpdateService {
     );
   }
 
-  /// Downloads the release APK, streams its SHA-256 checksum in O(1) RAM, strictly
-  /// enforces fail-closed verification against `SHA256SUMS.txt`, and launches
-  /// Android's native package installer.
+  /// Cleans up stale APK and partial download files in [updatesDir], preserving
+  /// only [keepFileName] when provided.
+  Future<void> _cleanupStaleUpdates(Directory updatesDir, {String? keepFileName}) async {
+    try {
+      await for (final entity in updatesDir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (keepFileName != null && name == keepFileName) continue;
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  /// Downloads the release APK from strictly pinned repository release URLs,
+  /// rejects version downgrades/reinstalls, streams SHA-256 into a unique temp
+  /// file in O(1) RAM, strictly enforces fail-closed checksum verification,
+  /// atomically renames only after verification, cleans up stale APKs, and
+  /// launches Android's native package installer.
   Future<void> downloadVerifyAndInstall(
     GitHubReleaseInfo release, {
     required void Function(double progress, String status) onProgress,
+    String? overrideCurrentVersion,
   }) async {
     final apkUrl = release.apkDownloadUrl;
     final apkName = release.apkAssetName;
@@ -449,9 +596,9 @@ class GitHubUpdateService {
     if (parsedApkUri == null) {
       throw const FormatException('Security: invalid download URL.');
     }
-    _validateUpdateUri(parsedApkUri);
+    _validateReleaseDownloadUri(parsedApkUri);
 
-    // 1. MANDATORY (fail-closed) SHA256SUMS.txt fetch & lookup
+    // 1. MANDATORY (fail-closed) SHA256SUMS.txt URL check
     final sumsUrl = release.sha256SumsUrl;
     if (sumsUrl == null) {
       throw Exception(
@@ -462,18 +609,44 @@ class GitHubUpdateService {
     if (parsedSumsUri == null) {
       throw const FormatException('Security: invalid SHA256SUMS.txt URL.');
     }
-    _validateUpdateUri(parsedSumsUri);
+    _validateReleaseDownloadUri(parsedSumsUri);
+
+    // 2. Bind URL tag & asset filenames to release metadata and enforce version
+    // downgrade / same-version protection before any network call.
+    final apkSegs = parsedApkUri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final sumsSegs = parsedSumsUri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final urlTag = apkSegs[4];
+    final sumsTag = sumsSegs[4];
+    final urlApkName = apkSegs[5];
+    final urlSumsName = sumsSegs[5];
+    if (urlTag != sumsTag ||
+        urlTag != release.tagName.trim() ||
+        urlApkName != apkName ||
+        urlSumsName.toUpperCase() != 'SHA256SUMS.TXT') {
+      throw const FormatException(
+        'Security: release download URLs do not match release tag or asset metadata.',
+      );
+    }
+
+    final installedVersion = await _resolveInstalledVersion(overrideCurrentVersion);
+    if (release.version.trim().isEmpty ||
+        compareVersions(release.version, installedVersion) <= 0 ||
+        compareVersions(urlTag, installedVersion) <= 0) {
+      throw Exception(
+        'Security: refusing to install version "${release.version}" (tag "$urlTag", '
+        'current version is "$installedVersion"). Downgrade or reinstall blocked.',
+      );
+    }
 
     final l10n = currentAppL10n;
     onProgress(0.02, l10n.dataUpdateFetchingSha);
     final sumStreamed = await _sendHttpsGetFollowingRedirects(
       parsedSumsUri,
       requestTimeout: const Duration(seconds: 15),
+      strictReleaseDownload: true,
     );
     if (sumStreamed.statusCode != 200) {
-      try {
-        await sumStreamed.stream.drain<void>().timeout(const Duration(seconds: 5));
-      } catch (_) {}
+      await _abortStream(sumStreamed.stream);
       throw Exception(
         'Security: unable to fetch SHA256SUMS.txt (HTTP ${sumStreamed.statusCode}). Installation refused.',
       );
@@ -487,21 +660,21 @@ class GitHubUpdateService {
       );
     }
 
-    // 2. Stream APK download directly to disk while computing SHA-256 in O(1) RAM
+    // 3. Stream APK download into a unique temp file while computing SHA-256 in O(1) RAM
     onProgress(0.05, l10n.dataUpdateDownloadingFile(apkName));
     final streamed = await _sendHttpsGetFollowingRedirects(
       parsedApkUri,
       requestTimeout: const Duration(seconds: 30),
+      strictReleaseDownload: true,
     );
     if (streamed.statusCode != 200) {
-      try {
-        await streamed.stream.drain<void>().timeout(const Duration(seconds: 5));
-      } catch (_) {}
+      await _abortStream(streamed.stream);
       throw Exception('APK download failed (HTTP ${streamed.statusCode})');
     }
 
     final totalBytes = streamed.contentLength ?? release.apkSizeBytes ?? 0;
     if (totalBytes > _maxApkBytes) {
+      await _abortStream(streamed.stream);
       throw Exception(
         'APK exceeds size limit (> ${(_maxApkBytes / (1024 * 1024)).toStringAsFixed(0)} MB).',
       );
@@ -513,16 +686,22 @@ class GitHubUpdateService {
       await updatesDir.create(recursive: true);
     }
     final safeVer = sanitizeVersionForFilename(release.version);
-    final apkFile = File(p.join(updatesDir.path, 'update_$safeVer.apk'));
-    final fileSink = apkFile.openWrite();
+    final nonce =
+        '${DateTime.now().microsecondsSinceEpoch}_${_secureRandom.nextInt(1 << 32).toRadixString(16)}';
+    final tempFile = File(p.join(updatesDir.path, 'update_${safeVer}_$nonce.apk.part'));
+    final finalApkFile = File(p.join(updatesDir.path, 'update_$safeVer.apk'));
+
+    final fileSink = tempFile.openWrite();
     final digestCapture = _SingleDigestSink();
     final shaSink = sha256.startChunkedConversion(digestCapture);
     final deadline = DateTime.now().add(_totalDownloadTimeout);
+    final iterator = StreamIterator(streamed.stream.timeout(_streamChunkTimeout));
 
     int received = 0;
     bool downloadSucceeded = false;
     try {
-      await for (final chunk in streamed.stream.timeout(_streamChunkTimeout)) {
+      while (await iterator.moveNext()) {
+        final chunk = iterator.current;
         if (DateTime.now().isAfter(deadline)) {
           throw TimeoutException('APK download timed out.', _totalDownloadTimeout);
         }
@@ -549,27 +728,54 @@ class GitHubUpdateService {
       shaSink.close();
       downloadSucceeded = true;
     } finally {
-      await fileSink.close();
-      if (!downloadSucceeded && await apkFile.exists()) {
+      try {
+        await iterator.cancel();
+      } catch (_) {}
+      if (downloadSucceeded) {
+        await fileSink.close();
+      } else {
         try {
-          await apkFile.delete();
+          await fileSink.close();
         } catch (_) {}
+        if (await tempFile.exists()) {
+          try {
+            await tempFile.delete();
+          } catch (_) {}
+        }
       }
     }
 
-    // 3. Strict fail-closed SHA-256 comparison
+    // 4. Strict fail-closed SHA-256 comparison BEFORE atomic rename
     onProgress(0.95, l10n.dataUpdateVerifyingSha);
     final actualHash = digestCapture.digest?.toString().toLowerCase();
     if (actualHash == null || actualHash != expectedSha256) {
-      if (await apkFile.exists()) await apkFile.delete();
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
       throw Exception(
         'Security alert: invalid SHA-256 checksum. Downloaded file deleted.',
       );
     }
 
-    // 4. Launch native Android installer
+    // 5. Atomically promote verified temp file to final APK and clean up stale files
+    try {
+      await tempFile.rename(finalApkFile.path);
+    } catch (_) {
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+    await _cleanupStaleUpdates(updatesDir, keepFileName: p.basename(finalApkFile.path));
+
+    // 6. Launch native Android installer
     onProgress(1.0, l10n.dataUpdateLaunchingInstaller);
-    await NativeBridge.installApk(apkFile.path);
+    final bridge = platform ?? NativeBridge.bridge;
+    await bridge.installApk(finalApkFile.path);
   }
 }
 

@@ -260,6 +260,11 @@ jobs:
             build/app/outputs/symbols-foss-split/**
           retention-days: 90
 
+      - name: Clean up release signing keystore & secrets
+        if: always()
+        run: |
+          rm -f android/app/upload-keystore.jks android/key.properties pubspec_overrides.yaml
+
   publish-release:
     name: Publish GitHub Release
     needs: build-apks
@@ -289,13 +294,20 @@ jobs:
       - name: Extract current version changelog section
         run: |
           TAG="${GITHUB_REF_NAME}"
-          awk -v tag="$TAG" '
-            $0 ~ "^## " tag "([[:space:]]|$)" { found=1; print; next }
-            found && /^## v/ { exit }
-            found { print }
+          TAG="$TAG" awk '
+            BEGIN { header = "## " ENVIRON["TAG"] }
+            !found {
+              if ($0 == header || (index($0, header) == 1 && substr($0, length(header) + 1, 1) ~ /[[:space:]]/)) {
+                found=1
+                print
+              }
+              next
+            }
+            /^## v/ { exit }
+            { print }
           ' CHANGELOG.md > release_notes.md
           if [ ! -s release_notes.md ]; then
-            echo "Release $TAG" > release_notes.md
+            printf 'Release %s\n' "$TAG" > release_notes.md
           fi
 
       - name: Download APK build artifacts

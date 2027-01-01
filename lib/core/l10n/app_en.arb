@@ -500,6 +500,8 @@
   "setInactivityMinutes": "{minutes} min",
   "setBlockScreenshotsTitle": "Block screenshots & app switcher preview",
   "setBlockScreenshotsSubtitle": "Enables Android FLAG_SECURE and background privacy screen",
+  "setIosPrivacyShieldTitle": "App switcher & screen recording shield",
+  "setIosPrivacyShieldSubtitle": "Hides balances in the app switcher and during screen recording/AirPlay (iOS does not block still screenshots)",
   "setDiscreetModeSubtitle": "Hides currency amounts (% remain visible)",
   "setDiscreetOnLaunchTitle": "Discreet mode on launch",
   "setDiscreetOnLaunchSubtitle": "Always starts the app with amounts hidden",

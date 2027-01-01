@@ -740,11 +740,17 @@ class _SettingsAndSyncScreenState extends ConsumerState<SettingsAndSyncScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.screenshot_monitor_rounded, color: AppColors.secondary),
-                  title: Text(l10n.setBlockScreenshotsTitle),
+                  title: Text(
+                    Theme.of(context).platform == TargetPlatform.iOS
+                        ? l10n.setIosPrivacyShieldTitle
+                        : l10n.setBlockScreenshotsTitle,
+                  ),
                   subtitle: Text(
-                    platform.supportsScreenshotProtection
-                        ? l10n.setBlockScreenshotsSubtitle
-                        : l10n.setAndroidOnlyHint(l10n.setBlockScreenshotsSubtitle),
+                    Theme.of(context).platform == TargetPlatform.iOS
+                        ? l10n.setIosPrivacyShieldSubtitle
+                        : platform.supportsScreenshotProtection
+                            ? l10n.setBlockScreenshotsSubtitle
+                            : l10n.setAndroidOnlyHint(l10n.setBlockScreenshotsSubtitle),
                   ),
                   value: platform.supportsScreenshotProtection &&
                       settings.screenshotProtectionEnabled,

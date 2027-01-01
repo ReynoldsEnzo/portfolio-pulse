@@ -1742,6 +1742,14 @@ class AppLocalizationsFr extends AppLocalizations {
       'Active Android FLAG_SECURE et le voile d\'arrière-plan';
 
   @override
+  String get setIosPrivacyShieldTitle =>
+      'Voile d\'aperçu & enregistrement d\'écran';
+
+  @override
+  String get setIosPrivacyShieldSubtitle =>
+      'Masque les soldes dans l\'aperçu récent et l\'enregistrement/AirPlay (iOS ne bloque pas les captures fixes)';
+
+  @override
   String get setDiscreetModeSubtitle =>
       'Masque les montants (les % restent visibles)';
 

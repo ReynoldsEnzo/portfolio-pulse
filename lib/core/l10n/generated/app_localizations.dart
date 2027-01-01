@@ -3097,6 +3097,18 @@ abstract class AppLocalizations {
   /// **'Active Android FLAG_SECURE et le voile d\'arrière-plan'**
   String get setBlockScreenshotsSubtitle;
 
+  /// No description provided for @setIosPrivacyShieldTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Voile d\'aperçu & enregistrement d\'écran'**
+  String get setIosPrivacyShieldTitle;
+
+  /// No description provided for @setIosPrivacyShieldSubtitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Masque les soldes dans l\'aperçu récent et l\'enregistrement/AirPlay (iOS ne bloque pas les captures fixes)'**
+  String get setIosPrivacyShieldSubtitle;
+
   /// No description provided for @setDiscreetModeSubtitle.
   ///
   /// In fr, this message translates to:

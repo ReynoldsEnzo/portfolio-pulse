@@ -3,6 +3,7 @@ package com.portfoliopulse.portfolio_pulse
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.ErrnoException
@@ -108,6 +110,96 @@ internal object SafTruncationPolicy {
     }
 }
 
+/**
+ * Ensures [ParcelFileDescriptor.closeWithError] is invoked on any write/flush/sync failure
+ * (and clean [ParcelFileDescriptor.close] ONLY on full success) so remote DocumentProviders
+ * do not commit truncated or corrupted files.
+ */
+internal object SafDescriptorCloser {
+    inline fun useWithErrorPropagation(
+        onWrite: () -> Unit,
+        onClose: () -> Unit,
+        onCloseWithError: (String) -> Unit
+    ) {
+        var failed = false
+        try {
+            onWrite()
+        } catch (t: Throwable) {
+            failed = true
+            try {
+                onCloseWithError(t.message ?: "SAF write failed")
+            } catch (_: Throwable) {
+                try {
+                    onClose()
+                } catch (_: Throwable) {}
+            }
+            throw t
+        } finally {
+            if (!failed) {
+                onClose()
+            }
+        }
+    }
+}
+
+/**
+ * Single-slot pending callback tracker that guarantees every pending callback
+ * is cleared before invocation and can never be replied to twice.
+ */
+internal class PendingCallbackSlot<T> {
+    private var pending: ((T) -> Unit)? = null
+
+    fun hasPending(): Boolean = pending != null
+
+    fun assign(callback: (T) -> Unit, onSuperseded: ((T) -> Unit) -> Unit) {
+        val prev = pending
+        pending = null
+        if (prev != null) {
+            onSuperseded(prev)
+        }
+        pending = callback
+    }
+
+    fun take(): ((T) -> Unit)? {
+        val cb = pending
+        pending = null
+        return cb
+    }
+}
+
+/**
+ * Routes `onRequestPermissionsResult` callbacks strictly for [explicitRequestCode],
+ * ignoring unrelated request codes and resolving `POST_NOTIFICATIONS` by array index.
+ */
+internal class NotificationPermissionRouter(private val explicitRequestCode: Int) {
+    private val slot = PendingCallbackSlot<Boolean>()
+
+    fun hasPending(): Boolean = slot.hasPending()
+
+    fun setPending(callback: (Boolean) -> Unit) {
+        slot.assign(callback) { prev -> prev(false) }
+    }
+
+    fun cancelPending(): ((Boolean) -> Unit)? = slot.take()
+
+    fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ): Boolean {
+        if (requestCode != explicitRequestCode) {
+            return false
+        }
+        val cb = slot.take() ?: return true
+        val permIndex = permissions.indexOf(Manifest.permission.POST_NOTIFICATIONS)
+        val granted = permIndex >= 0 &&
+            permIndex < grantResults.size &&
+            grantResults[permIndex] == PackageManager.PERMISSION_GRANTED
+        cb(granted)
+        return true
+    }
+}
+
 class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     companion object {
         private const val CHANNEL = "com.portfoliopulse/native"
@@ -126,26 +218,39 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     private var shakeDetectorEnabled = false
     private var lastShakeTimestamp = 0L
     private var pdfBoxInitialized = false
-    private var pendingSafResult: MethodChannel.Result? = null
-    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    @Volatile
+    private var flagSecureExplicitlySet = false
+    private val pendingSafResultSlot = PendingCallbackSlot<Any?>()
+    private var pendingSafChannelResult: MethodChannel.Result? = null
+    private val notificationPermissionRouter =
+        NotificationPermissionRouter(REQ_POST_NOTIFICATIONS_EXPLICIT)
     private val safExecutor = Executors.newSingleThreadExecutor()
     private val pdfExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val flutterPrefs = getSharedPreferences(
-            ColdStartFlagSecurePolicy.FLUTTER_PREFS_NAME,
-            Context.MODE_PRIVATE
-        )
-        val persisted = if (flutterPrefs.contains(ColdStartFlagSecurePolicy.KEY_SCREENSHOT_PROTECTION)) {
-            flutterPrefs.getBoolean(ColdStartFlagSecurePolicy.KEY_SCREENSHOT_PROTECTION, true)
-        } else {
-            null
-        }
-        if (ColdStartFlagSecurePolicy.shouldEnable(persisted)) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Fail-closed immediately before first frame with zero main-thread disk I/O;
+        // then reconcile persisted SharedPreferences off the UI thread.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val appCtx = applicationContext
+        submitSafe(ioExecutor, onRejected = {}) {
+            val flutterPrefs = appCtx.getSharedPreferences(
+                ColdStartFlagSecurePolicy.FLUTTER_PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val persisted = if (flutterPrefs.contains(ColdStartFlagSecurePolicy.KEY_SCREENSHOT_PROTECTION)) {
+                flutterPrefs.getBoolean(ColdStartFlagSecurePolicy.KEY_SCREENSHOT_PROTECTION, true)
+            } else {
+                null
+            }
+            if (!ColdStartFlagSecurePolicy.shouldEnable(persisted)) {
+                runOnUiThread {
+                    if (!isDestroyed && !flagSecureExplicitlySet) {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+            }
         }
     }
 
@@ -162,6 +267,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             when (call.method) {
                 "setFlagSecure" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
+                    flagSecureExplicitlySet = true
                     runOnUiThread {
                         if (enabled) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -187,31 +293,47 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val discreet = call.argument<Boolean>("discreet") ?: false
                     val perfNegative = call.argument<Boolean>("perfNegative")
                     val dailyNegative = call.argument<Boolean>("dailyNegative")
+                    val appCtx = applicationContext
 
-                    try {
-                        PortfolioPulseWidgetProvider.saveWidgetState(
-                            context = applicationContext,
-                            name = name,
-                            wealth = wealth,
-                            perf = perf,
-                            daily = daily,
-                            updated = updated,
-                            sparkline = sparkline,
-                            discreet = discreet,
-                            perfNegative = perfNegative,
-                            dailyNegative = dailyNegative
-                        )
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.error("WIDGET_ERROR", e.message ?: "Widget update failed", null)
+                    submitSafe(
+                        ioExecutor,
+                        onRejected = { result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null) }
+                    ) {
+                        try {
+                            PortfolioPulseWidgetProvider.saveWidgetState(
+                                context = appCtx,
+                                name = name,
+                                wealth = wealth,
+                                perf = perf,
+                                daily = daily,
+                                updated = updated,
+                                sparkline = sparkline,
+                                discreet = discreet,
+                                perfNegative = perfNegative,
+                                dailyNegative = dailyNegative
+                            )
+                            runOnUiThread { result.success(true) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("WIDGET_ERROR", e.message ?: "Widget update failed", null)
+                            }
+                        }
                     }
                 }
                 "clearHomeWidget" -> {
-                    try {
-                        PortfolioPulseWidgetProvider.clearWidgetState(applicationContext)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.error("WIDGET_ERROR", e.message ?: "Widget clear failed", null)
+                    val appCtx = applicationContext
+                    submitSafe(
+                        ioExecutor,
+                        onRejected = { result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null) }
+                    ) {
+                        try {
+                            PortfolioPulseWidgetProvider.clearWidgetState(appCtx)
+                            runOnUiThread { result.success(true) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("WIDGET_ERROR", e.message ?: "Widget clear failed", null)
+                            }
+                        }
                     }
                 }
                 "showLocalNotification" -> {
@@ -229,13 +351,23 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     if (hasNotificationPermission()) {
                         result.success(true)
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        pendingNotificationPermissionResult?.success(false)
-                        pendingNotificationPermissionResult = result
-                        ActivityCompat.requestPermissions(
-                            this,
-                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                            REQ_POST_NOTIFICATIONS_EXPLICIT
-                        )
+                        notificationPermissionRouter.setPending { granted ->
+                            result.success(granted)
+                        }
+                        try {
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                REQ_POST_NOTIFICATIONS_EXPLICIT
+                            )
+                        } catch (e: Exception) {
+                            notificationPermissionRouter.cancelPending()
+                            result.error(
+                                "PERMISSION_ERROR",
+                                e.message ?: "Notification permission request failed",
+                                null
+                            )
+                        }
                     } else {
                         result.success(true)
                     }
@@ -309,8 +441,17 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     }
                 }
                 "openSafDocument" -> {
-                    pendingSafResult?.success(null)
-                    pendingSafResult = result
+                    pendingSafChannelResult = result
+                    pendingSafResultSlot.assign(
+                        callback = { value ->
+                            if (value is Pair<*, *>) {
+                                result.error(value.first.toString(), value.second?.toString(), null)
+                            } else {
+                                result.success(value)
+                            }
+                        },
+                        onSuperseded = { prev -> prev(null) }
+                    )
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
@@ -320,8 +461,18 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                         )
                     }
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, REQ_OPEN_SAF_DOCUMENT)
+                    try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_OPEN_SAF_DOCUMENT)
+                    } catch (e: ActivityNotFoundException) {
+                        val cb = pendingSafResultSlot.take()
+                        pendingSafChannelResult = null
+                        cb?.invoke("SAF_UNAVAILABLE" to (e.message ?: "No document picker available"))
+                    } catch (e: Exception) {
+                        val cb = pendingSafResultSlot.take()
+                        pendingSafChannelResult = null
+                        cb?.invoke("SAF_ERROR" to (e.message ?: "Failed to launch document picker"))
+                    }
                 }
                 "readSafUri" -> {
                     val uriStr = call.argument<String>("uri")
@@ -379,28 +530,40 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     val dcaJson = call.argument<String>("dcaJson") ?: "[]"
                     val lang = call.argument<String>("lang") ?: ""
                     val requestPermission = call.argument<Boolean>("requestPermission") ?: false
-                    try {
-                        val hasScheduledWork =
-                            (alertsJson.trim() != "[]" && alertsJson.trim().isNotEmpty()) ||
-                                (dcaJson.trim() != "[]" && dcaJson.trim().isNotEmpty())
-                        if (requestPermission && hasScheduledWork && !hasNotificationPermission() &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                        ) {
+                    val hasScheduledWork =
+                        (alertsJson.trim() != "[]" && alertsJson.trim().isNotEmpty()) ||
+                            (dcaJson.trim() != "[]" && dcaJson.trim().isNotEmpty())
+                    if (requestPermission && hasScheduledWork &&
+                        !hasNotificationPermission() &&
+                        !notificationPermissionRouter.hasPending() &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        try {
                             ActivityCompat.requestPermissions(
                                 this,
                                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                                 REQ_POST_NOTIFICATIONS_BACKGROUND
                             )
+                        } catch (_: Exception) {
+                            // Best-effort fire-and-forget permission prompt.
                         }
-                        PortfolioPulseBackgroundWorker.scheduleOrCancel(
-                            applicationContext,
-                            alertsJson,
-                            dcaJson,
-                            lang
-                        )
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.error("WORKMANAGER_ERROR", e.message, null)
+                    }
+                    val appCtx = applicationContext
+                    submitSafe(
+                        ioExecutor,
+                        onRejected = { result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null) }
+                    ) {
+                        try {
+                            PortfolioPulseBackgroundWorker.scheduleOrCancel(
+                                appCtx,
+                                alertsJson,
+                                dcaJson,
+                                lang
+                            )
+                            runOnUiThread { result.success(true) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("WORKMANAGER_ERROR", e.message, null) }
+                        }
                     }
                 }
                 else -> result.notImplemented()
@@ -422,12 +585,12 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_OPEN_SAF_DOCUMENT) {
-            val cb = pendingSafResult
-            pendingSafResult = null
+            val cb = pendingSafResultSlot.take()
+            pendingSafChannelResult = null
             if (cb == null) return
             val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
             if (uri == null) {
-                cb.success(null)
+                cb(null)
                 return
             }
             if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
@@ -435,7 +598,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                 !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
                 !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
             ) {
-                cb.error("INVALID_SAF_URI", "Only external content:// SAF URIs are permitted.", null)
+                cb("INVALID_SAF_URI" to "Only external content:// SAF URIs are permitted.")
                 return
             }
             val rawFlags = data?.flags ?: 0
@@ -464,7 +627,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             }
             submitSafe(
                 safExecutor,
-                onRejected = { cb.success(null) }
+                onRejected = { cb(null) }
             ) {
                 try {
                     var displayName = "portfolio.portfolio"
@@ -479,13 +642,13 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                     }
                     runOnUiThread {
                         if (bytes != null) {
-                            cb.success(mapOf("uri" to uri.toString(), "name" to displayName, "bytes" to bytes))
+                            cb(mapOf("uri" to uri.toString(), "name" to displayName, "bytes" to bytes))
                         } else {
-                            cb.success(null)
+                            cb(null)
                         }
                     }
                 } catch (e: Exception) {
-                    runOnUiThread { cb.error("SAF_ERROR", e.message, null) }
+                    runOnUiThread { cb("SAF_ERROR" to e.message) }
                 }
             }
         }
@@ -497,25 +660,23 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_POST_NOTIFICATIONS_EXPLICIT) {
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            val cb = pendingNotificationPermissionResult
-            pendingNotificationPermissionResult = null
-            cb?.success(granted)
-        }
+        notificationPermissionRouter.onRequestPermissionsResult(
+            requestCode = requestCode,
+            permissions = permissions,
+            grantResults = grantResults
+        )
     }
 
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
-        pendingSafResult?.success(null)
-        pendingSafResult = null
-        pendingNotificationPermissionResult?.success(false)
-        pendingNotificationPermissionResult = null
+        pendingSafChannelResult = null
+        pendingSafResultSlot.take()?.invoke(null)
+        notificationPermissionRouter.cancelPending()?.invoke(false)
         // Graceful shutdown on dedicated executors so active SAF writes finish cleanly
-        // and PDF extraction cannot starve SAF I/O.
+        // and PDF extraction cannot starve SAF or Keystore/WorkManager I/O.
         safExecutor.shutdown()
         pdfExecutor.shutdown()
+        ioExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -569,12 +730,18 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
 
     private fun showNotification(id: Int, title: String, body: String, lang: String = ""): Boolean {
         if (!hasNotificationPermission()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQ_POST_NOTIFICATIONS_LOCAL
-                )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !notificationPermissionRouter.hasPending()
+            ) {
+                try {
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        REQ_POST_NOTIFICATIONS_LOCAL
+                    )
+                } catch (_: Exception) {
+                    // Ignore best-effort permission request error.
+                }
             }
             return false
         }
@@ -642,70 +809,83 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         ) {
             throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
         }
-        val wtStream = try {
-            contentResolver.openOutputStream(uri, "wt")
+
+        // Open ParcelFileDescriptor directly in both "wt" and fallback "w" paths so
+        // any write/flush/sync failure invokes pfd.closeWithError(...) and prevents
+        // remote DocumentProviders from committing a truncated/corrupted file.
+        var openedWithTruncateMode = true
+        val pfd: ParcelFileDescriptor = try {
+            contentResolver.openFileDescriptor(uri, "wt")
         } catch (e: SecurityException) {
             throw e
         } catch (_: Exception) {
-            // Some SAF providers (Nextcloud, OneDrive, Google Drive) reject mode "wt" on open;
-            // fall back to ParcelFileDescriptor("w") with strict truncation verification.
             null
-        }
-        if (wtStream != null) {
-            wtStream.use {
-                it.write(bytes)
-                it.flush()
-            }
-            return
-        }
-        val pfd = contentResolver.openFileDescriptor(uri, "w")
-            ?: throw IOException("Unable to open SAF document for writing.")
-        pfd.use { descriptor ->
-            val statSize = descriptor.statSize
-            val isConfirmedPipeOrSocket = try {
-                val mode = Os.fstat(descriptor.fileDescriptor).st_mode
-                OsConstants.S_ISFIFO(mode) || OsConstants.S_ISSOCK(mode)
-            } catch (_: Exception) {
-                false
-            }
+        } ?: run {
+            openedWithTruncateMode = false
+            contentResolver.openFileDescriptor(uri, "w")
+        } ?: throw IOException("Unable to open SAF document for writing.")
 
-            FileOutputStream(descriptor.fileDescriptor).use { fos ->
-                var truncatedSeekableFile = false
-                if (!isConfirmedPipeOrSocket) {
-                    try {
-                        fos.channel.truncate(0)
+        val fos = FileOutputStream(pfd.fileDescriptor)
+        try {
+            SafDescriptorCloser.useWithErrorPropagation(
+                onWrite = {
+                    val statSize = pfd.statSize
+                    val isConfirmedPipeOrSocket = try {
+                        val mode = Os.fstat(pfd.fileDescriptor).st_mode
+                        OsConstants.S_ISFIFO(mode) || OsConstants.S_ISSOCK(mode)
+                    } catch (_: Exception) {
+                        false
+                    }
+
+                    var truncatedSeekableFile = false
+                    val needsTruncate = (!openedWithTruncateMode || statSize > 0L) && !isConfirmedPipeOrSocket
+                    if (needsTruncate) {
+                        try {
+                            fos.channel.truncate(0)
+                            truncatedSeekableFile = true
+                        } catch (e: IOException) {
+                            if (!SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
+                                    isConfirmedPipeOrSocket = false,
+                                    statSize = statSize,
+                                    isEspipeErrno = isEspipeCause(e)
+                                )
+                            ) {
+                                throw IOException(
+                                    "SAF provider rejected file truncation; write aborted to prevent trailing-byte corruption.",
+                                    e
+                                )
+                            }
+                        }
+                    } else if (openedWithTruncateMode && !isConfirmedPipeOrSocket && statSize == 0L) {
                         truncatedSeekableFile = true
-                    } catch (e: IOException) {
-                        if (!SafTruncationPolicy.canSkipTruncateOnNonSeekableStream(
-                                isConfirmedPipeOrSocket = false,
-                                statSize = statSize,
-                                isEspipeErrno = isEspipeCause(e)
-                            )
-                        ) {
+                    }
+
+                    fos.write(bytes)
+                    fos.flush()
+                    if (truncatedSeekableFile) {
+                        val actualSize = fos.channel.size()
+                        if (actualSize != bytes.size.toLong()) {
                             throw IOException(
-                                "SAF provider rejected file truncation; write aborted to prevent trailing-byte corruption.",
-                                e
+                                "SAF file size mismatch after write ($actualSize != ${bytes.size})."
                             )
                         }
-                    }
-                }
-                fos.write(bytes)
-                fos.flush()
-                if (truncatedSeekableFile) {
-                    val actualSize = fos.channel.size()
-                    if (actualSize != bytes.size.toLong()) {
-                        throw IOException(
-                            "SAF file size mismatch after write ($actualSize != ${bytes.size})."
-                        )
-                    }
-                    fos.fd.sync()
-                } else {
-                    try {
                         fos.fd.sync()
-                    } catch (_: IOException) {
-                        // Ignore sync() failure on pipe/socket-backed streaming descriptors.
+                    } else {
+                        try {
+                            fos.fd.sync()
+                        } catch (_: IOException) {
+                            // Ignore sync() failure on pipe/socket-backed streaming descriptors.
+                        }
                     }
-                }
+                },
+                onClose = { pfd.close() },
+                onCloseWithError = { msg -> pfd.closeWithError(msg) }
+            )
+        } finally {
+            try {
+                fos.close()
+            } catch (_: IOException) {
+                // Underlying descriptor already closed via pfd.close() or pfd.closeWithError().
             }
         }
     }

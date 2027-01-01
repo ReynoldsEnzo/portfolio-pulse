@@ -875,8 +875,10 @@ void main() {
         releaseNotes: '',
         htmlUrl: 'https://github.com/test/test',
         apkAssetName: 'app-arm64.apk',
-        apkDownloadUrl: 'https://github.com/test/app-arm64.apk',
-        sha256SumsUrl: 'https://github.com/test/SHA256SUMS.txt',
+        apkDownloadUrl:
+            'https://github.com/${GitHubUpdateService.repoOwner}/${GitHubUpdateService.repoName}/releases/download/v9.9.9/app-arm64.apk',
+        sha256SumsUrl:
+            'https://github.com/${GitHubUpdateService.repoOwner}/${GitHubUpdateService.repoName}/releases/download/v9.9.9/SHA256SUMS.txt',
         isUpdateAvailable: true,
       );
 
@@ -922,8 +924,10 @@ void main() {
         releaseNotes: '',
         htmlUrl: 'https://github.com/test/test',
         apkAssetName: 'app-arm64.apk',
-        apkDownloadUrl: 'https://github.com/test/app-arm64.apk',
-        sha256SumsUrl: 'https://github.com/test/SHA256SUMS.txt',
+        apkDownloadUrl:
+            'https://github.com/${GitHubUpdateService.repoOwner}/${GitHubUpdateService.repoName}/releases/download/v9.9.8/app-arm64.apk',
+        sha256SumsUrl:
+            'https://github.com/${GitHubUpdateService.repoOwner}/${GitHubUpdateService.repoName}/releases/download/v9.9.8/SHA256SUMS.txt',
         isUpdateAvailable: true,
       );
 

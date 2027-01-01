@@ -286,8 +286,10 @@ void main() {
         releaseNotes: '',
         htmlUrl: 'https://github.com/test/test',
         apkAssetName: 'portfolio-pulse-v9.9.9-arm64-v8a.apk',
-        apkDownloadUrl: 'https://github.com/test/portfolio-pulse-v9.9.9-arm64-v8a.apk',
-        sha256SumsUrl: 'https://github.com/test/SHA256SUMS.txt',
+        apkDownloadUrl:
+            'https://github.com/${GitHubUpdateService.repoOwner}/${GitHubUpdateService.repoName}/releases/download/v9.9.9/portfolio-pulse-v9.9.9-arm64-v8a.apk',
+        sha256SumsUrl:
+            'https://github.com/${GitHubUpdateService.repoOwner}/${GitHubUpdateService.repoName}/releases/download/v9.9.9/SHA256SUMS.txt',
         isUpdateAvailable: true,
       );
 

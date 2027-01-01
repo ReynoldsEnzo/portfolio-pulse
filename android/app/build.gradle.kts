@@ -1,9 +1,15 @@
 import java.io.File
 import java.util.Base64
 import java.util.Properties
+import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id("com.android.application")
@@ -154,12 +160,56 @@ dependencies {
     testImplementation("org.json:json:20180813")
 }
 
-val verifyFossDependencies = tasks.register("verifyFossDependencies") {
-    group = "verification"
-    description = "Fails the build if a FOSS build (-Pfoss=true) includes Google Sign-In or Play Services."
-    doLast {
-        val forbiddenPlugins = rootProject.subprojects
-            .map { it.name }
+/**
+ * Configuration-cache-safe Gradle 9 task that verifies a FOSS build (`-Pfoss=true`)
+ * contains zero proprietary Google Sign-In, Play Services, or Firebase dependencies.
+ * All Gradle project/configuration data is wired into `@Input` properties at
+ * configuration time without capturing `project` during task execution.
+ */
+abstract class VerifyFossDependenciesTask : DefaultTask() {
+    companion object {
+        fun collectResolvedComponentCoordinates(
+            configName: String,
+            root: ResolvedComponentResult
+        ): List<String> {
+            val visited = HashSet<Any>()
+            val queue = ArrayDeque<ResolvedComponentResult>()
+            val out = mutableListOf<String>()
+            queue.add(root)
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                if (!visited.add(current.id)) continue
+                when (val id = current.id) {
+                    is ModuleComponentIdentifier ->
+                        out.add("$configName|module|${id.group}|${id.module}|${id.version}")
+                    is ProjectComponentIdentifier ->
+                        out.add("$configName|project|${id.projectPath}")
+                }
+                for (dep in current.dependencies) {
+                    if (dep is ResolvedDependencyResult) {
+                        queue.add(dep.selected)
+                    }
+                }
+            }
+            return out
+        }
+    }
+
+    @get:Input
+    abstract val subprojectNames: ListProperty<String>
+
+    @get:Input
+    abstract val requiredConfigurationNames: ListProperty<String>
+
+    @get:Input
+    abstract val checkedConfigurationNames: ListProperty<String>
+
+    @get:Input
+    abstract val resolvedCoordinates: ListProperty<String>
+
+    @TaskAction
+    fun verify() {
+        val forbiddenPlugins = subprojectNames.get()
             .filter { name ->
                 name.contains("google_sign_in", ignoreCase = true) ||
                     name.contains("firebase", ignoreCase = true) ||
@@ -173,6 +223,16 @@ val verifyFossDependencies = tasks.register("verifyFossDependencies") {
             )
         }
 
+        val required = requiredConfigurationNames.get()
+        val checked = checkedConfigurationNames.get().toSet()
+        if (checked.size != required.size) {
+            val missing = required.filterNot { it in checked }
+            throw GradleException(
+                "verifyFossDependencies could not inspect required Gradle configuration(s): " +
+                    missing.joinToString(", ")
+            )
+        }
+
         val forbiddenGroups = listOf(
             "com.google.android.gms",
             "com.google.firebase",
@@ -180,41 +240,32 @@ val verifyFossDependencies = tasks.register("verifyFossDependencies") {
             "com.google.android.datatransport",
             "com.google.android.libraries.identity.googleid"
         )
-        val configurationsToCheck = listOf("releaseCompileClasspath", "releaseRuntimeClasspath")
-        val checkedConfigs = mutableSetOf<String>()
         val offending = mutableSetOf<String>()
-        for (configName in configurationsToCheck) {
-            val cfg = configurations.findByName(configName) ?: continue
-            checkedConfigs.add(configName)
-            for (component in cfg.incoming.resolutionResult.allComponents) {
-                when (val id = component.id) {
-                    is ModuleComponentIdentifier -> {
-                        if (forbiddenGroups.any { id.group == it || id.group.startsWith("$it.") } ||
-                            id.module.contains("google_sign_in", ignoreCase = true) ||
-                            id.module.contains("play-services", ignoreCase = true) ||
-                            id.module.contains("play_services", ignoreCase = true) ||
-                            id.module.contains("firebase", ignoreCase = true)
-                        ) {
-                            offending.add("$configName -> ${id.group}:${id.module}:${id.version}")
-                        }
-                    }
-                    is ProjectComponentIdentifier -> {
-                        if (id.projectPath.contains("google_sign_in", ignoreCase = true) ||
-                            id.projectPath.contains("firebase", ignoreCase = true) ||
-                            id.projectPath.contains("play_services", ignoreCase = true)
-                        ) {
-                            offending.add("$configName -> project ${id.projectPath}")
-                        }
-                    }
+        for (entry in resolvedCoordinates.get()) {
+            val parts = entry.split("|")
+            if (parts.size >= 5 && parts[1] == "module") {
+                val configName = parts[0]
+                val group = parts[2]
+                val module = parts[3]
+                val version = parts[4]
+                if (forbiddenGroups.any { group == it || group.startsWith("$it.") } ||
+                    module.contains("google_sign_in", ignoreCase = true) ||
+                    module.contains("play-services", ignoreCase = true) ||
+                    module.contains("play_services", ignoreCase = true) ||
+                    module.contains("firebase", ignoreCase = true)
+                ) {
+                    offending.add("$configName -> $group:$module:$version")
+                }
+            } else if (parts.size >= 3 && parts[1] == "project") {
+                val configName = parts[0]
+                val projectPath = parts[2]
+                if (projectPath.contains("google_sign_in", ignoreCase = true) ||
+                    projectPath.contains("firebase", ignoreCase = true) ||
+                    projectPath.contains("play_services", ignoreCase = true)
+                ) {
+                    offending.add("$configName -> project $projectPath")
                 }
             }
-        }
-        if (checkedConfigs.size != configurationsToCheck.size) {
-            val missing = configurationsToCheck.filterNot { it in checkedConfigs }
-            throw GradleException(
-                "verifyFossDependencies could not inspect required Gradle configuration(s): " +
-                    missing.joinToString(", ")
-            )
         }
         if (offending.isNotEmpty()) {
             throw GradleException(
@@ -226,9 +277,32 @@ val verifyFossDependencies = tasks.register("verifyFossDependencies") {
     }
 }
 
+val requiredFossConfigurations = listOf("releaseCompileClasspath", "releaseRuntimeClasspath")
+val configuredSubprojectNames = rootProject.subprojects.map { it.name }
+val appProjectPath = project.path
+
+val verifyFossDependencies = tasks.register<VerifyFossDependenciesTask>("verifyFossDependencies") {
+    group = "verification"
+    description = "Fails the build if a FOSS build (-Pfoss=true) includes Google Sign-In or Play Services."
+    subprojectNames.set(configuredSubprojectNames)
+    requiredConfigurationNames.set(requiredFossConfigurations)
+
+    val foundConfigs = mutableListOf<String>()
+    for (configName in requiredFossConfigurations) {
+        val cfg = configurations.findByName(configName) ?: continue
+        foundConfigs.add(configName)
+        resolvedCoordinates.addAll(
+            cfg.incoming.resolutionResult.rootComponent.map { root ->
+                VerifyFossDependenciesTask.collectResolvedComponentCoordinates(configName, root)
+            }
+        )
+    }
+    checkedConfigurationNames.set(foundConfigs)
+}
+
 gradle.taskGraph.whenReady {
     val runningReleaseBuild = allTasks.any { task ->
-        task.project.path == project.path &&
+        task.path == "$appProjectPath:${task.name}" &&
             task.name.contains("Release") &&
             (task.name.startsWith("assemble") ||
                 task.name.startsWith("bundle") ||
@@ -240,8 +314,7 @@ gradle.taskGraph.whenReady {
         throw GradleException(releaseKeystoreError!!)
     }
     if (isFossBuild) {
-        val forbiddenPlugins = rootProject.subprojects
-            .map { it.name }
+        val forbiddenPlugins = configuredSubprojectNames
             .filter { name ->
                 name.contains("google_sign_in", ignoreCase = true) ||
                     name.contains("firebase", ignoreCase = true) ||

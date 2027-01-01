@@ -1742,6 +1742,14 @@ class AppLocalizationsDe extends AppLocalizations {
       'Aktiviert Android FLAG_SECURE und Datenschutz-Überlagerung';
 
   @override
+  String get setIosPrivacyShieldTitle =>
+      'App-Vorschau & Bildschirmaufnahme-Schutz';
+
+  @override
+  String get setIosPrivacyShieldSubtitle =>
+      'Verbirgt Salden in der App-Vorschau und bei Bildschirmaufnahme/AirPlay (iOS blockiert keine Standbild-Screenshots)';
+
+  @override
   String get setDiscreetModeSubtitle =>
       'Blendet Geldbeträge aus (% bleiben sichtbar)';
 

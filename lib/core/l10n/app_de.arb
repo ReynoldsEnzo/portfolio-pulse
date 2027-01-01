@@ -500,6 +500,8 @@
   "setInactivityMinutes": "{minutes} Min.",
   "setBlockScreenshotsTitle": "Screenshots & App-Vorschau blockieren",
   "setBlockScreenshotsSubtitle": "Aktiviert Android FLAG_SECURE und Datenschutz-Überlagerung",
+  "setIosPrivacyShieldTitle": "App-Vorschau & Bildschirmaufnahme-Schutz",
+  "setIosPrivacyShieldSubtitle": "Verbirgt Salden in der App-Vorschau und bei Bildschirmaufnahme/AirPlay (iOS blockiert keine Standbild-Screenshots)",
   "setDiscreetModeSubtitle": "Blendet Geldbeträge aus (% bleiben sichtbar)",
   "setDiscreetOnLaunchTitle": "Diskreter Modus beim Start",
   "setDiscreetOnLaunchSubtitle": "Startet die App immer mit ausgeblendeten Beträgen",
