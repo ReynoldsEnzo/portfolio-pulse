@@ -87,7 +87,10 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/accounts',
-      builder: (_, _) => const AccountsAndPlansScreen(),
+      builder: (_, state) {
+        final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0;
+        return AccountsAndPlansScreen(initialTab: tab);
+      },
     ),
     GoRoute(
       path: '/settings',

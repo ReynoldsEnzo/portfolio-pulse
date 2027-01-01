@@ -12,6 +12,7 @@ import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_crypto.dart';
 import '../../state/portfolio_providers.dart';
 import '../alerts/alerts_screen.dart';
+import '../transactions/transaction_editor_screen.dart';
 
 part 'widgets/dashboard_dialogs.dart';
 part 'widgets/dashboard_asset_cards.dart';
@@ -34,13 +35,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Future<void> _refreshQuotesWithFeedback(BuildContext context) async {
     if (ref.read(portfolioProvider).isUpdatingQuotes) return;
     final summary = await ref.read(quoteRefreshServiceProvider).refreshLiveQuotes();
-    final updatedClient = ref.read(portfolioProvider).client;
+    if (!mounted) return;
+    final livePortfolio = ref.read(portfolioProvider);
+    final updatedClient = livePortfolio.client;
     if (updatedClient != null) {
       await ref.read(priceAlertsProvider.notifier).evaluateAndNotify(
             updatedClient,
+            portfolioEntryId: livePortfolio.activeEntry?.id,
             discreet: ref.read(appSettingsProvider).discreetMode,
           );
     }
+    if (!mounted) return;
     if (context.mounted && summary != null) {
       final activeL10n = context.l10n;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -206,9 +211,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             onPressed: () async {
               await ref.read(appSettingsProvider.notifier).toggleDiscreetMode();
               if (!mounted) return;
-              final c = ref.read(portfolioProvider).client;
+              final live = ref.read(portfolioProvider);
+              final c = live.client;
               if (c != null) {
-                await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(c);
+                await ref.read(homeWidgetSyncServiceProvider).syncBackgroundAlerts(
+                      c,
+                      portfolioEntryId: live.activeEntry?.id,
+                    );
               }
             },
           ),

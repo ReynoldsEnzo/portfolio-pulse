@@ -1618,6 +1618,8 @@ void main() {
       await expectLater(
         crud.saveInvestmentPlan(
           name: 'Fail Plan',
+          securityUuid: liveSec.uuid,
+          portfolioUuid: c.portfolios.single.uuid,
           startDate: DateTime(2026, 3, 1),
           amount: 50.0,
         ),

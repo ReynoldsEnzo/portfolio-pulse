@@ -1568,5 +1568,8 @@
       }
     }
   },
-  "alertAndroidOnlyBanner": "Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l'application sur cette plateforme."
+  "alertAndroidOnlyBanner": "Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l'application sur cette plateforme.",
+  "diagEmptyLogPlaceholder": "Aucun événement journalisé.",
+  "unknownSecurity": "Titre inconnu",
+  "setLocalSnapshotFailedSnack": "Impossible de créer la sauvegarde locale."
 }

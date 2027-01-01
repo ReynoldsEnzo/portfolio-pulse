@@ -16,8 +16,9 @@ class _XmlCodecHelpers {
   static const int _maxPreservedNodes = 250000;
   static const int _maxClassificationNodes = 100000;
   static final RegExp _numericIdRegex = RegExp(r'^\d+$');
-  static final RegExp _legacyXStreamDateRegex = RegExp(
-    r'^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(?:\s+(UTC|GMT|Z|[+-]\d{2}:?\d{2}))?$',
+  static final RegExp _isoDateOnlyRegex = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+  static final RegExp _xmlDateTimeRegex = RegExp(
+    r'^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:(?:[ ]+(UTC|GMT))|(?:[ ]*(Z))|(?:[ ]*([+-])(\d{2})(?::?(\d{2}))?))?)?$',
     caseSensitive: false,
   );
 
@@ -293,15 +294,30 @@ class _XmlCodecHelpers {
     return el?.innerText;
   }
 
+  static DateTime? _validatedDate(int y, int m, int d) {
+    if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    try {
+      final checkUtc = DateTime.utc(y, m, d);
+      if (checkUtc.year != y || checkUtc.month != m || checkUtc.day != d) {
+        return null;
+      }
+      return DateTime(y, m, d);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
   static DateTime? _parseDate(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    final parts = raw.split('-');
-    if (parts.length != 3) return null;
-    final y = int.tryParse(parts[0]);
-    final m = int.tryParse(parts[1]);
-    final d = int.tryParse(parts[2]);
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final match = _isoDateOnlyRegex.firstMatch(trimmed);
+    if (match == null) return null;
+    final y = int.tryParse(match.group(1)!);
+    final m = int.tryParse(match.group(2)!);
+    final d = int.tryParse(match.group(3)!);
     if (y == null || m == null || d == null) return null;
-    return DateTime(y, m, d);
+    return _validatedDate(y, m, d);
   }
 
   static DateTime? _parseDateTime(String? raw) {
@@ -309,42 +325,68 @@ class _XmlCodecHelpers {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
 
-    final direct = DateTime.tryParse(trimmed);
-    if (direct != null) return direct;
+    final match = _xmlDateTimeRegex.firstMatch(trimmed);
+    if (match == null) return null;
 
-    // Support legacy XStream java.util.Date format, e.g. "2018-05-01 00:00:00.0 UTC"
-    final match = _legacyXStreamDateRegex.firstMatch(trimmed);
-    if (match != null) {
-      final y = int.parse(match.group(1)!);
-      final mo = int.parse(match.group(2)!);
-      final d = int.parse(match.group(3)!);
-      final h = match.group(4) != null ? int.parse(match.group(4)!) : 0;
-      final mi = match.group(5) != null ? int.parse(match.group(5)!) : 0;
-      final s = match.group(6) != null ? int.parse(match.group(6)!) : 0;
-      final fracRaw = match.group(7);
-      int ms = 0;
-      int us = 0;
-      if (fracRaw != null && fracRaw.isNotEmpty) {
-        final padded = fracRaw.padRight(6, '0').substring(0, 6);
-        ms = int.parse(padded.substring(0, 3));
-        us = int.parse(padded.substring(3, 6));
-      }
-      final tz = match.group(8)?.toUpperCase();
-      if (tz == 'UTC' || tz == 'GMT' || tz == 'Z') {
-        return DateTime.utc(y, mo, d, h, mi, s, ms, us);
-      }
-      if (tz != null && (tz.startsWith('+') || tz.startsWith('-'))) {
-        final normTz = tz.contains(':') ? tz : '${tz.substring(0, 3)}:${tz.substring(3)}';
-        final iso = '${match.group(1)}-${match.group(2)}-${match.group(3)}'
-            'T${h.toString().padLeft(2, '0')}:${mi.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
-            '${fracRaw != null ? '.$fracRaw' : ''}$normTz';
-        final parsedTz = DateTime.tryParse(iso);
-        if (parsedTz != null) return parsedTz;
-      }
-      return DateTime(y, mo, d, h, mi, s, ms, us);
+    final y = int.tryParse(match.group(1)!);
+    final mo = int.tryParse(match.group(2)!);
+    final d = int.tryParse(match.group(3)!);
+    final h = match.group(4) != null ? int.tryParse(match.group(4)!) : 0;
+    final mi = match.group(5) != null ? int.tryParse(match.group(5)!) : 0;
+    final s = match.group(6) != null ? int.tryParse(match.group(6)!) : 0;
+    if (y == null || mo == null || d == null || h == null || mi == null || s == null) {
+      return null;
+    }
+    if (y < 1 ||
+        y > 9999 ||
+        mo < 1 ||
+        mo > 12 ||
+        d < 1 ||
+        d > 31 ||
+        h < 0 ||
+        h > 23 ||
+        mi < 0 ||
+        mi > 59 ||
+        s < 0 ||
+        s > 59) {
+      return null;
     }
 
-    return _parseDate(trimmed.split(RegExp(r'[T\s]')).first);
+    int ms = 0;
+    int us = 0;
+    final fracRaw = match.group(7);
+    if (fracRaw != null && fracRaw.isNotEmpty) {
+      final padded = fracRaw.padRight(6, '0').substring(0, 6);
+      ms = int.parse(padded.substring(0, 3));
+      us = int.parse(padded.substring(3, 6));
+    }
+
+    try {
+      final checkUtc = DateTime.utc(y, mo, d);
+      if (checkUtc.year != y || checkUtc.month != mo || checkUtc.day != d) {
+        return null;
+      }
+
+      final tzWord = match.group(8)?.toUpperCase();
+      final tzZulu = match.group(9);
+      final tzSign = match.group(10);
+      if (tzWord == 'UTC' || tzWord == 'GMT' || tzZulu != null) {
+        return DateTime.utc(y, mo, d, h, mi, s, ms, us);
+      }
+      if (tzSign != null) {
+        final tzH = int.tryParse(match.group(11) ?? '');
+        final tzM = match.group(12) != null ? int.tryParse(match.group(12)!) : 0;
+        if (tzH == null || tzM == null || tzH < 0 || tzH > 23 || tzM < 0 || tzM > 59) {
+          return null;
+        }
+        final baseUtc = DateTime.utc(y, mo, d, h, mi, s, ms, us);
+        final offset = Duration(hours: tzH, minutes: tzM);
+        return tzSign == '+' ? baseUtc.subtract(offset) : baseUtc.add(offset);
+      }
+      return DateTime(y, mo, d, h, mi, s, ms, us);
+    } on ArgumentError {
+      return null;
+    }
   }
 
   static String _formatIsoDate(DateTime dt) {

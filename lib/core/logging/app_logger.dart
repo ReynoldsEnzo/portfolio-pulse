@@ -1,4 +1,5 @@
 import 'dart:collection';
+import '../l10n/l10n_ext.dart';
 
 enum AppLogLevel { info, warn, error }
 
@@ -162,8 +163,10 @@ class AppLogger {
 
   static void clear() => _buffer.clear();
 
-  static String exportAnonymizedText() {
-    if (_buffer.isEmpty) return 'Aucun événement journalisé.';
+  static String exportAnonymizedText({String? emptyPlaceholder}) {
+    if (_buffer.isEmpty) {
+      return emptyPlaceholder ?? currentAppL10n.diagEmptyLogPlaceholder;
+    }
     return _buffer.map((e) => e.format()).join('\n');
   }
 }

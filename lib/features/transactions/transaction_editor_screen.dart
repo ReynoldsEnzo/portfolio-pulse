@@ -208,12 +208,12 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             client.accounts.where((a) => a.uuid != _accountUuid).firstOrNull?.uuid;
       }
       _mode = _modeFromExisting(ex);
-      _amountCtrl.text = ex.amountNative.toStringAsFixed(2);
-      _feesCtrl.text = ex.fees.toStringAsFixed(2);
-      _taxesCtrl.text = ex.taxes.toStringAsFixed(2);
+      _amountCtrl.text = AppFormatters.editableNumber(ex.amountNative, minDecimals: 2, maxDecimals: 2);
+      _feesCtrl.text = AppFormatters.editableNumber(ex.fees, minDecimals: 2, maxDecimals: 2);
+      _taxesCtrl.text = AppFormatters.editableNumber(ex.taxes, minDecimals: 2, maxDecimals: 2);
       _noteCtrl.text = ex.note ?? '';
       if (ex.portfolioTx != null && ex.shares > 0) {
-        _sharesCtrl.text = ex.shares.toString();
+        _sharesCtrl.text = AppFormatters.editableNumber(ex.shares);
         final ptx = ex.portfolioTx!;
         final sec = ex.security ?? client?.findSecurityByUuid(ptx.securityUuid);
         final secCurr = sec?.currencyCode ?? ptx.currencyCode;
@@ -297,15 +297,27 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       final unitPriceCurr =
           selectedSec?.currencyCode ?? widget.pendingNewSecurity?.currencyCode ?? p.currencyCode;
 
-      if (p.shares > 0) _sharesCtrl.text = p.shares.toString();
+      if (p.shares > 0) _sharesCtrl.text = AppFormatters.editableNumber(p.shares);
       if (p.unitPrice > 0) {
         _priceCtrl.text = AppFormatters.editablePrice(convertPdfAmt(p.unitPrice, unitPriceCurr));
       }
       if (p.totalAmount > 0) {
-        _amountCtrl.text = convertPdfAmt(p.totalAmount, targetTxCurr).toStringAsFixed(2);
+        _amountCtrl.text = AppFormatters.editableNumber(
+          convertPdfAmt(p.totalAmount, targetTxCurr),
+          minDecimals: 2,
+          maxDecimals: 2,
+        );
       }
-      _feesCtrl.text = convertPdfAmt(p.fees, targetTxCurr).toStringAsFixed(2);
-      _taxesCtrl.text = convertPdfAmt(p.taxes, targetTxCurr).toStringAsFixed(2);
+      _feesCtrl.text = AppFormatters.editableNumber(
+        convertPdfAmt(p.fees, targetTxCurr),
+        minDecimals: 2,
+        maxDecimals: 2,
+      );
+      _taxesCtrl.text = AppFormatters.editableNumber(
+        convertPdfAmt(p.taxes, targetTxCurr),
+        minDecimals: 2,
+        maxDecimals: 2,
+      );
       _noteCtrl.text = currentAppL10n.txPdfImportNote(p.brokerName);
     } else if (_securityUuid != null && client != null) {
       final sec = client.findSecurityByUuid(_securityUuid);
@@ -386,7 +398,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
       final total = isBuy
           ? grossInTxCurrency + safeFees + safeTaxes
           : (grossInTxCurrency - safeFees - safeTaxes).clamp(0.0, double.infinity);
-      _amountCtrl.text = total.toStringAsFixed(2);
+      _amountCtrl.text = AppFormatters.editableNumber(total, minDecimals: 2, maxDecimals: 2);
     }
   }
 
@@ -464,6 +476,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
           children: [
             // Transaction Type Selector
             DropdownButtonFormField<TransactionEditorMode>(
+              key: ValueKey('tx_mode_${_mode.name}'),
               initialValue: _mode,
               decoration: InputDecoration(labelText: l10n.txTypeLabel),
               items: [
@@ -566,6 +579,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Security Selector
             if (_needsSecurity) ...[
               DropdownButtonFormField<String>(
+                key: ValueKey('tx_security_${_mode.name}_${_securityUuid ?? ''}'),
                 initialValue: availableSecurities.any((s) => s.uuid == _securityUuid)
                     ? _securityUuid
                     : null,
@@ -607,6 +621,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Portfolio Selector
             if (_isSecurityTrade) ...[
               DropdownButtonFormField<String>(
+                key: ValueKey('tx_portfolio_${_mode.name}_${_portfolioUuid ?? ''}'),
                 initialValue: client.portfolios.any((p) => p.uuid == _portfolioUuid)
                     ? _portfolioUuid
                     : null,
@@ -623,6 +638,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Account Selector
             if (_needsAccount) ...[
               DropdownButtonFormField<String>(
+                key: ValueKey('tx_account_${_mode.name}_${_accountUuid ?? ''}'),
                 initialValue:
                     client.accounts.any((a) => a.uuid == _accountUuid) ? _accountUuid : null,
                 decoration: InputDecoration(
@@ -656,7 +672,7 @@ class _TransactionEditorScreenState extends ConsumerState<TransactionEditorScree
             // Transfer Destination Account
             if (_mode == TransactionEditorMode.accountTransfer) ...[
               DropdownButtonFormField<String>(
-                key: ValueKey('target_${_accountUuid ?? ''}_${_targetAccountUuid ?? ''}'),
+                key: ValueKey('tx_target_${_accountUuid ?? ''}_${_targetAccountUuid ?? ''}'),
                 initialValue: client.accounts
                         .any((a) => a.uuid == _targetAccountUuid && a.uuid != _accountUuid)
                     ? _targetAccountUuid

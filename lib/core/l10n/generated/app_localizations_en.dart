@@ -2201,4 +2201,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get alertAndroidOnlyBanner =>
       'Native push & background alerts are only supported on Android. Alerts remain visible in-app on this platform.';
+
+  @override
+  String get diagEmptyLogPlaceholder => 'No events logged.';
+
+  @override
+  String get unknownSecurity => 'Unknown security';
+
+  @override
+  String get setLocalSnapshotFailedSnack => 'Unable to create local snapshot.';
 }

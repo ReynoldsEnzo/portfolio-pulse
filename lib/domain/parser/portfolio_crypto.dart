@@ -37,6 +37,8 @@ class PortfolioCrypto {
 
   static const int iterationCount = 65536;
   static const int ivLength = 16;
+  static const int minSupportedVersion = 1;
+  static const int maxSupportedVersion = 120;
 
   static bool isEncryptedBytes(Uint8List bytes) {
     if (bytes.length < signature.length + 1 + ivLength + 16) return false;
@@ -53,6 +55,21 @@ class PortfolioCrypto {
     required int contentType, // 1 = XML, 2 = Protobuf
     int version = 66,
   }) {
+    if (contentType < 1 || contentType > 2) {
+      throw ArgumentError.value(
+        contentType,
+        'contentType',
+        'Encrypted portfolio contentType must be 1 (XML) or 2 (Protobuf).',
+      );
+    }
+    if (version < minSupportedVersion || version > maxSupportedVersion) {
+      throw ArgumentError.value(
+        version,
+        'version',
+        'Encrypted portfolio version must be in '
+            '$minSupportedVersion..$maxSupportedVersion to prevent reload lockout.',
+      );
+    }
     final key = _deriveKey(password, keyLengthBits: 256);
     final iv = _randomBytes(ivLength);
 

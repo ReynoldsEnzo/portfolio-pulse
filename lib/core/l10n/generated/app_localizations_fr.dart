@@ -2215,4 +2215,14 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get alertAndroidOnlyBanner =>
       'Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l\'application sur cette plateforme.';
+
+  @override
+  String get diagEmptyLogPlaceholder => 'Aucun événement journalisé.';
+
+  @override
+  String get unknownSecurity => 'Titre inconnu';
+
+  @override
+  String get setLocalSnapshotFailedSnack =>
+      'Impossible de créer la sauvegarde locale.';
 }

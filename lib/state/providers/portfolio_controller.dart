@@ -373,7 +373,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
       revision: state.revision + 1,
     );
     unawaited(_syncHomeWidget(client, entry));
-    unawaited(homeWidget.syncBackgroundAlerts(client));
+    unawaited(homeWidget.syncBackgroundAlerts(client, portfolioEntryId: entry.id));
   }
 
   // ---------------------------------------------------------------------------
@@ -628,7 +628,10 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         forceImmediate: forceImmediate,
       );
 
-  Future<void> refreshHomeWidgetNow({bool? overrideDiscreet}) async {
+  Future<void> refreshHomeWidgetNow({
+    bool? overrideDiscreet,
+    bool forceImmediate = true,
+  }) async {
     final client = state.client;
     final entry = state.activeEntry;
     if (client != null && entry != null) {
@@ -636,7 +639,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
         client,
         entry,
         overrideDiscreet: overrideDiscreet,
-        forceImmediate: true,
+        forceImmediate: forceImmediate,
       );
     } else {
       await homeWidget.clearWidget();
@@ -710,6 +713,7 @@ class PortfolioController extends StateNotifier<PortfolioState> {
           unawaited(
             homeWidget.syncBackgroundAlerts(
               client,
+              portfolioEntryId: ctx.activeEntry?.id,
               requestPermission: requestNotificationPermission,
             ),
           );

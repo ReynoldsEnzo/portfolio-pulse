@@ -227,11 +227,13 @@ class HomeWidgetSyncService {
 
   Future<bool> syncBackgroundAlerts(
     PortfolioClient client, {
+    String? portfolioEntryId,
     bool requestPermission = false,
   }) async {
     try {
       return await BackgroundAlertsScheduler.syncForClient(
         client,
+        portfolioEntryId: portfolioEntryId,
         vault: vault,
         platform: platform,
         preferences: preferences,

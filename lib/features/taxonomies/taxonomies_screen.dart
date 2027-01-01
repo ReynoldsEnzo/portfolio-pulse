@@ -815,7 +815,9 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
                                 Text(
                                   '${l10n.taxoWeightTransition(
                                     (item.currentWeightRatio * 100).toStringAsFixed(1),
-                                    (item.postWeightRatio * 100).toStringAsFixed(1),
+                                    discreet
+                                        ? '••'
+                                        : (item.postWeightRatio * 100).toStringAsFixed(1),
                                     (item.targetWeightRatio * 100).toStringAsFixed(0),
                                   )}${secNames.isNotEmpty ? '\n$secNames' : ''}',
                                   style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
@@ -827,19 +829,29 @@ class _BuyOnlyRebalanceCard extends StatelessWidget {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                             decoration: BoxDecoration(
-                              color: item.buyAmountBase > 0.5
+                              color: (!discreet && item.buyAmountBase > 0.5)
                                   ? AppColors.gainSoft
                                   : theme.colorScheme.surface,
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              item.buyAmountBase > 0.5
-                                  ? '+${AppFormatters.currency(item.buyAmountBase, currencyCode: baseCurrency, discreet: discreet)}'
-                                  : '0 $baseCurrency',
+                              discreet
+                                  ? AppFormatters.currency(
+                                      item.buyAmountBase,
+                                      currencyCode: baseCurrency,
+                                      discreet: true,
+                                    )
+                                  : (item.buyAmountBase > 0.5
+                                      ? AppFormatters.currency(
+                                          item.buyAmountBase,
+                                          currencyCode: baseCurrency,
+                                          signed: true,
+                                        )
+                                      : '0 $baseCurrency'),
                               style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 12.5,
-                                color: item.buyAmountBase > 0.5
+                                color: (!discreet && item.buyAmountBase > 0.5)
                                     ? AppColors.gain
                                     : theme.textTheme.bodySmall?.color,
                               ),

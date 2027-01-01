@@ -837,6 +837,8 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
   String? _secUuid;
   String? _portUuid;
   String? _accUuid;
+  String? _secError;
+  String? _portError;
   String? _amtError;
   String? _feesError;
 
@@ -873,7 +875,10 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
             DropdownButtonFormField<String?>(
               initialValue: widget.securityOptions.any((s) => s.uuid == _secUuid) ? _secUuid : null,
               isExpanded: true,
-              decoration: InputDecoration(labelText: l10n.commonSecurity),
+              decoration: InputDecoration(
+                labelText: l10n.commonSecurity,
+                errorText: _secError,
+              ),
               items: [
                 DropdownMenuItem<String?>(value: null, child: Text(l10n.commonNone)),
                 ...widget.securityOptions.map(
@@ -883,19 +888,28 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
                   ),
                 ),
               ],
-              onChanged: (v) => setState(() => _secUuid = v),
+              onChanged: (v) => setState(() {
+                _secUuid = v;
+                if (_secError != null && v != null) _secError = null;
+              }),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String?>(
               initialValue:
                   widget.portfolioOptions.any((p) => p.uuid == _portUuid) ? _portUuid : null,
-              decoration: InputDecoration(labelText: l10n.accPortfolioSingular),
+              decoration: InputDecoration(
+                labelText: l10n.accPortfolioSingular,
+                errorText: _portError,
+              ),
               items: [
                 DropdownMenuItem<String?>(value: null, child: Text(l10n.commonNone)),
                 ...widget.portfolioOptions
                     .map((p) => DropdownMenuItem<String?>(value: p.uuid, child: Text(p.name))),
               ],
-              onChanged: (v) => setState(() => _portUuid = v),
+              onChanged: (v) => setState(() {
+                _portUuid = v;
+                if (_portError != null && v != null) _portError = null;
+              }),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String?>(
@@ -950,12 +964,18 @@ class _InvestmentPlanEditorDialogState extends State<_InvestmentPlanEditorDialog
             final parsedAmt = AppFormatters.parseNumber(_amtCtrl.text);
             final rawFees = _feesCtrl.text.trim();
             final parsedFees = rawFees.isEmpty ? 0.0 : AppFormatters.parseNumber(rawFees);
+            final secErr =
+                (!widget.isEdit && _secUuid == null) ? l10n.txSelectSecurityError : null;
+            final portErr =
+                (!widget.isEdit && _portUuid == null) ? l10n.txSelectPortfolioError : null;
             final amtErr =
                 (parsedAmt == null || parsedAmt <= 0) ? l10n.txInvalidAmountError : null;
             final feesErr =
                 (parsedFees == null || parsedFees < 0) ? l10n.txInvalidAmountError : null;
-            if (amtErr != null || feesErr != null) {
+            if (secErr != null || portErr != null || amtErr != null || feesErr != null) {
               setState(() {
+                _secError = secErr;
+                _portError = portErr;
                 _amtError = amtErr;
                 _feesError = feesErr;
               });

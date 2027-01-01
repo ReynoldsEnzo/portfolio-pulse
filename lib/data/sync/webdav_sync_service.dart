@@ -97,11 +97,28 @@ class WebDavSyncService {
     return Uri.encodeComponent(finalName);
   }
 
+  /// Validates that [raw] is a well-formed HTTPS WebDAV URL with a non-empty host,
+  /// no whitespace, no embedded `user:pass@` credentials, and a valid port (if present).
+  static bool isValidHttpsWebDavUrl(String raw) {
+    if (raw.isEmpty || raw.contains(RegExp(r'\s'))) return false;
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        uri.scheme.toLowerCase() != 'https' ||
+        !uri.hasAuthority ||
+        uri.host.trim().isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    if (uri.hasPort && (uri.port < 1 || uri.port > 65535)) {
+      return false;
+    }
+    return true;
+  }
+
   void _validateHttpsUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.scheme.toLowerCase() != 'https') {
+    if (!isValidHttpsWebDavUrl(url)) {
       throw const FormatException(
-        'Security: only encrypted WebDAV URLs (https://) are permitted.',
+        'Security: only valid encrypted WebDAV URLs (https://host/...) are permitted.',
       );
     }
   }

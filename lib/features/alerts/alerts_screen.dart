@@ -11,6 +11,7 @@ import '../../core/security/secure_vault_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../core/widgets/portfolio_screen_scaffold.dart';
+import '../../data/quotes/quote_service.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../state/portfolio_providers.dart';
 
@@ -29,33 +30,77 @@ int stableAlertNotificationId(String ruleId) {
 
 class PriceAlertRule {
   final String id;
+  final String? portfolioEntryId;
   final String securityUuid;
   final double targetPrice;
   final bool triggerAbove; // true: price >= target, false: price <= target
   final bool enabled;
+  final String? securityName;
+  final String? ticker;
+  final String? feed;
+  final String? currencyCode;
 
   PriceAlertRule({
     String? id,
+    this.portfolioEntryId,
     required this.securityUuid,
     required this.targetPrice,
     required this.triggerAbove,
     this.enabled = true,
+    this.securityName,
+    this.ticker,
+    this.feed,
+    this.currencyCode,
   }) : id = id ?? _uuid.v4();
+
+  PriceAlertRule copyWith({
+    String? portfolioEntryId,
+    String? securityName,
+    String? ticker,
+    bool clearTicker = false,
+    String? feed,
+    bool clearFeed = false,
+    String? currencyCode,
+    bool? enabled,
+  }) {
+    return PriceAlertRule(
+      id: id,
+      portfolioEntryId: portfolioEntryId ?? this.portfolioEntryId,
+      securityUuid: securityUuid,
+      targetPrice: targetPrice,
+      triggerAbove: triggerAbove,
+      enabled: enabled ?? this.enabled,
+      securityName: securityName ?? this.securityName,
+      ticker: clearTicker ? null : (ticker ?? this.ticker),
+      feed: clearFeed ? null : (feed ?? this.feed),
+      currencyCode: currencyCode ?? this.currencyCode,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        if (portfolioEntryId != null) 'portfolioEntryId': portfolioEntryId,
         'securityUuid': securityUuid,
         'targetPrice': targetPrice,
         'triggerAbove': triggerAbove,
         'enabled': enabled,
+        if (securityName != null) 'securityName': securityName,
+        if (ticker != null) 'ticker': ticker,
+        if (feed != null) 'feed': feed,
+        if (currencyCode != null) 'currencyCode': currencyCode,
       };
 
   factory PriceAlertRule.fromJson(Map<String, dynamic> j) => PriceAlertRule(
         id: j['id'] as String?,
+        portfolioEntryId: j['portfolioEntryId'] as String?,
         securityUuid: j['securityUuid'] as String,
         targetPrice: (j['targetPrice'] as num).toDouble(),
         triggerAbove: j['triggerAbove'] as bool? ?? true,
         enabled: j['enabled'] as bool? ?? true,
+        securityName: j['securityName'] as String?,
+        ticker: j['ticker'] as String?,
+        feed: j['feed'] as String?,
+        currencyCode: j['currencyCode'] as String?,
       );
 }
 
@@ -77,10 +122,9 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
     _loadFuture = _load();
   }
 
-  Future<void> _load() async {
+  Future<List<PriceAlertRule>?> _readRulesFromStore() async {
     try {
       String? raw = await _vault.readPriceAlertsJson();
-      if (!mounted) return;
       if (raw != null && raw.isNotEmpty) {
         if (await _prefs.containsKey(AppPrefKeys.legacyPriceAlerts)) {
           await _prefs.remove(AppPrefKeys.legacyPriceAlerts);
@@ -96,9 +140,9 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
           } catch (_) {}
         }
       }
-      if (!mounted || raw == null || raw.isEmpty) return;
+      if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
-      if (decoded is! List<dynamic>) return;
+      if (decoded is! List<dynamic>) return null;
       final list = <PriceAlertRule>[];
       for (final item in decoded) {
         if (item is! Map<String, dynamic>) continue;
@@ -108,11 +152,18 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
           // Skip malformed individual alert rules without dropping valid alerts.
         }
       }
-      if (!mounted) return;
-      state = list;
+      return list;
     } catch (_) {
-      // Ignore malformed stored alerts rather than crashing initialization.
+      return null;
     }
+  }
+
+  Future<void> _load() {
+    return BackgroundAlertsScheduler.runSerializedAlertsOp(_vault, () async {
+      final list = await _readRulesFromStore();
+      if (!mounted || list == null) return;
+      state = list;
+    });
   }
 
   Future<T> _enqueue<T>(Future<T> Function() action) {
@@ -136,17 +187,138 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
     }
   }
 
-  Future<void> addRule(PriceAlertRule rule, {PortfolioClient? client}) {
+  static PriceAlertRule enrichRuleForClient(
+    PriceAlertRule rule,
+    PortfolioClient client, {
+    String? portfolioEntryId,
+  }) {
+    final sec = client.findSecurityByUuid(rule.securityUuid);
+    final effectiveEntryId = rule.portfolioEntryId ?? portfolioEntryId;
+    if (sec == null) {
+      return rule.copyWith(
+        portfolioEntryId: effectiveEntryId,
+        clearFeed: true,
+        clearTicker: true,
+      );
+    }
+    if (sec.isRetired) {
+      return rule.copyWith(
+        portfolioEntryId: effectiveEntryId,
+        securityName: sec.name,
+        currencyCode: sec.currencyCode,
+        clearFeed: true,
+        clearTicker: true,
+      );
+    }
+    final isCoinGecko = LiveQuoteService.isCoinGeckoFeed(sec.feed);
+    final isYahoo = LiveQuoteService.isYahooFeed(sec.feed);
+    final feed = isCoinGecko ? 'COINGECKO' : (isYahoo ? 'YAHOO' : null);
+    final ticker = isCoinGecko
+        ? LiveQuoteService.resolveCoinGeckoId(sec)
+        : (isYahoo ? (sec.tickerSymbol?.trim() ?? '') : '');
+    final hasValidWorkerRoute = feed != null && ticker.isNotEmpty;
+    return rule.copyWith(
+      portfolioEntryId: effectiveEntryId,
+      securityName: sec.name,
+      currencyCode: sec.currencyCode,
+      feed: hasValidWorkerRoute ? feed : null,
+      clearFeed: !hasValidWorkerRoute,
+      ticker: hasValidWorkerRoute ? ticker : null,
+      clearTicker: !hasValidWorkerRoute,
+    );
+  }
+
+  /// Filters stored alert rules to those visible for the active portfolio.
+  /// Legacy unmigrated rules (`portfolioEntryId == null`) are only shown in a
+  /// portfolio that actually owns their security (or in single-portfolio setups).
+  static List<PriceAlertRule> filterRulesForPortfolio(
+    List<PriceAlertRule> allRules,
+    PortfolioClient client, {
+    String? portfolioEntryId,
+    int totalPortfolioCount = 1,
+  }) {
+    if (portfolioEntryId == null) return allRules;
+    return [
+      for (final r in allRules)
+        if (r.portfolioEntryId == portfolioEntryId ||
+            (r.portfolioEntryId == null &&
+                (client.findSecurityByUuid(r.securityUuid) != null ||
+                    totalPortfolioCount <= 1)))
+          r,
+    ];
+  }
+
+  /// Safely migrates legacy rules (`portfolioEntryId == null`) whose security
+  /// belongs to [client] onto [portfolioEntryId] and refreshes cached worker metadata.
+  Future<void> migrateLegacyRulesForPortfolio(
+    PortfolioClient client,
+    String portfolioEntryId,
+  ) {
     return _enqueue(() async {
+      await BackgroundAlertsScheduler.runSerializedAlertsOp(_vault, () async {
+        if (!mounted) return;
+        final current = await _readRulesFromStore() ?? state;
+        bool changed = false;
+        final next = <PriceAlertRule>[];
+        for (final r in current) {
+          final sec = client.findSecurityByUuid(r.securityUuid);
+          final shouldMigrateLegacy = r.portfolioEntryId == null && sec != null;
+          final shouldRefreshOwned = r.portfolioEntryId == portfolioEntryId;
+          if (shouldMigrateLegacy || shouldRefreshOwned) {
+            final updated = enrichRuleForClient(
+              r,
+              client,
+              portfolioEntryId: portfolioEntryId,
+            );
+            if (updated.portfolioEntryId != r.portfolioEntryId ||
+                updated.securityName != r.securityName ||
+                updated.ticker != r.ticker ||
+                updated.feed != r.feed ||
+                updated.currencyCode != r.currencyCode) {
+              changed = true;
+            }
+            next.add(updated);
+          } else {
+            next.add(r);
+          }
+        }
+        if (changed) {
+          await _save(next);
+        }
+        if (!mounted) return;
+        state = next;
+      });
+    });
+  }
+
+  Future<void> addRule(
+    PriceAlertRule rule, {
+    PortfolioClient? client,
+    String? portfolioEntryId,
+  }) {
+    return _enqueue(() async {
+      final effectiveEntryId = portfolioEntryId ?? rule.portfolioEntryId;
+      await BackgroundAlertsScheduler.runSerializedAlertsOp(_vault, () async {
+        if (!mounted) return;
+        final latest = await _readRulesFromStore() ?? state;
+        final enriched = client != null
+            ? enrichRuleForClient(rule, client, portfolioEntryId: effectiveEntryId)
+            : (effectiveEntryId != rule.portfolioEntryId
+                ? rule.copyWith(portfolioEntryId: effectiveEntryId)
+                : rule);
+        final next = [...latest, enriched];
+        await _save(next);
+        if (!mounted) return;
+        state = next;
+      });
       if (!mounted) return;
-      final prev = state;
-      final next = [...prev, rule];
-      await _save(next);
-      if (!mounted) return;
-      state = next;
       if (client != null) {
         try {
-          await syncBackgroundSchedule(client, requestPermission: true);
+          await syncBackgroundSchedule(
+            client,
+            portfolioEntryId: effectiveEntryId,
+            requestPermission: true,
+          );
         } catch (_) {
           // Rule is persisted; background schedule sync is best-effort.
         }
@@ -154,17 +326,27 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
     });
   }
 
-  Future<void> removeRule(String id, {PortfolioClient? client}) {
+  Future<void> removeRule(
+    String id, {
+    PortfolioClient? client,
+    String? portfolioEntryId,
+  }) {
     return _enqueue(() async {
+      await BackgroundAlertsScheduler.runSerializedAlertsOp(_vault, () async {
+        if (!mounted) return;
+        final latest = await _readRulesFromStore() ?? state;
+        final next = latest.where((r) => r.id != id).toList();
+        await _save(next);
+        if (!mounted) return;
+        state = next;
+      });
       if (!mounted) return;
-      final prev = state;
-      final next = prev.where((r) => r.id != id).toList();
-      await _save(next);
-      if (!mounted) return;
-      state = next;
       if (client != null) {
         try {
-          await syncBackgroundSchedule(client);
+          await syncBackgroundSchedule(
+            client,
+            portfolioEntryId: portfolioEntryId,
+          );
         } catch (_) {
           // Removal is persisted; background schedule sync is best-effort.
         }
@@ -175,11 +357,13 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
   /// Syncs enabled price alerts & recurring DCA plans into Android WorkManager.
   Future<bool> syncBackgroundSchedule(
     PortfolioClient client, {
+    String? portfolioEntryId,
     bool requestPermission = false,
     bool? discreetMode,
   }) async {
     return BackgroundAlertsScheduler.syncForClient(
       client,
+      portfolioEntryId: portfolioEntryId,
       vault: _vault,
       platform: _platform,
       preferences: _prefs,
@@ -188,17 +372,33 @@ class PriceAlertsNotifier extends StateNotifier<List<PriceAlertRule>> {
     );
   }
 
-  /// Evaluates all enabled rules against latest prices and sends local notifications
-  /// on platforms that support them (requesting Android 13+ POST_NOTIFICATIONS first).
-  Future<int> evaluateAndNotify(PortfolioClient client, {bool discreet = false}) async {
+  /// Evaluates all enabled rules for the active portfolio against latest prices
+  /// and sends local notifications on platforms that support them.
+  Future<int> evaluateAndNotify(
+    PortfolioClient client, {
+    String? portfolioEntryId,
+    bool discreet = false,
+  }) async {
     await _loadFuture;
     if (!mounted) return 0;
-    final rules = List<PriceAlertRule>.of(state);
+    if (portfolioEntryId != null) {
+      try {
+        await migrateLegacyRulesForPortfolio(client, portfolioEntryId);
+      } catch (_) {}
+      if (!mounted) return 0;
+    }
+    final rules = filterRulesForPortfolio(
+      List<PriceAlertRule>.of(state),
+      client,
+      portfolioEntryId: portfolioEntryId,
+      totalPortfolioCount: 2,
+    );
     if (_platform.supportsLocalNotifications) {
       await _platform.requestNotificationPermission();
     }
     await syncBackgroundSchedule(
       client,
+      portfolioEntryId: portfolioEntryId,
       requestPermission: true,
       discreetMode: discreet ? true : null,
     );
@@ -286,11 +486,14 @@ class AlertsScreen extends ConsumerStatefulWidget {
 
 class _AlertsScreenState extends ConsumerState<AlertsScreen> {
   final Set<String> _executingPlanIds = <String>{};
+  Object? _lastMigrationSignature;
 
   @override
   Widget build(BuildContext context) {
-    final client = ref.watch(portfolioProvider).client;
-    final alerts = ref.watch(priceAlertsProvider);
+    final pState = ref.watch(portfolioProvider);
+    final client = pState.client;
+    final activeEntryId = pState.activeEntry?.id;
+    final allAlerts = ref.watch(priceAlertsProvider);
     final discreet = ref.watch(appSettingsProvider).discreetMode;
     final platform = ref.watch(platformBridgeProvider);
     final theme = Theme.of(context);
@@ -299,6 +502,39 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     if (client == null) {
       return PortfolioScreenGuard(title: l10n.alertsAppBar);
     }
+
+    if (activeEntryId != null) {
+      final hasMigrationWork = allAlerts.any(
+        (r) =>
+            (r.portfolioEntryId == null || r.portfolioEntryId == activeEntryId) &&
+            client.findSecurityByUuid(r.securityUuid) != null &&
+            (r.portfolioEntryId == null ||
+                r.currencyCode == null ||
+                r.securityName == null),
+      );
+      final sig = (activeEntryId, allAlerts.length, hasMigrationWork);
+      if (hasMigrationWork && _lastMigrationSignature != sig) {
+        _lastMigrationSignature = sig;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final live = ref.read(portfolioProvider);
+          final liveClient = live.client;
+          final liveEntryId = live.activeEntry?.id;
+          if (liveClient != null && liveEntryId == activeEntryId) {
+            ref
+                .read(priceAlertsProvider.notifier)
+                .migrateLegacyRulesForPortfolio(liveClient, liveEntryId!);
+          }
+        });
+      }
+    }
+
+    final alerts = PriceAlertsNotifier.filterRulesForPortfolio(
+      allAlerts,
+      client,
+      portfolioEntryId: activeEntryId,
+      totalPortfolioCount: pState.entries.length,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -310,7 +546,11 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
             onPressed: () async {
               final count = await ref
                   .read(priceAlertsProvider.notifier)
-                  .evaluateAndNotify(client, discreet: discreet);
+                  .evaluateAndNotify(
+                    client,
+                    portfolioEntryId: activeEntryId,
+                    discreet: discreet,
+                  );
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
@@ -404,12 +644,14 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                                     r.triggerAbove ? '≥' : '≤',
                                     AppFormatters.currency(
                                       r.targetPrice,
-                                      currencyCode: sec?.currencyCode ?? 'EUR',
+                                      currencyCode:
+                                          sec?.currencyCode ?? r.currencyCode ?? client.baseCurrency,
                                       discreet: discreet,
                                     ),
                                     AppFormatters.currency(
                                       current,
-                                      currencyCode: sec?.currencyCode ?? 'EUR',
+                                      currencyCode:
+                                          sec?.currencyCode ?? r.currencyCode ?? client.baseCurrency,
                                       discreet: discreet,
                                     ),
                                   ),
@@ -583,8 +825,12 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     );
     if (ok != true || !mounted) return;
     try {
-      final liveClient = ref.read(portfolioProvider).client;
-      await ref.read(priceAlertsProvider.notifier).removeRule(ruleId, client: liveClient);
+      final liveState = ref.read(portfolioProvider);
+      await ref.read(priceAlertsProvider.notifier).removeRule(
+            ruleId,
+            client: liveState.client,
+            portfolioEntryId: liveState.activeEntry?.id,
+          );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -593,7 +839,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
   }
 
   Future<void> _addAlertDialog() async {
-    final initialClient = ref.read(portfolioProvider).client;
+    final initialState = ref.read(portfolioProvider);
+    final initialClient = initialState.client;
     if (initialClient == null || initialClient.securities.isEmpty) return;
     final securityOptions = [
       for (final s in initialClient.securities)
@@ -601,12 +848,20 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     ];
     final rule = await showDialog<PriceAlertRule>(
       context: context,
-      builder: (_) => _AddPriceAlertDialog(securityOptions: securityOptions),
+      builder: (_) => _AddPriceAlertDialog(
+        securityOptions: securityOptions,
+        portfolioEntryId: initialState.activeEntry?.id,
+      ),
     );
     if (rule == null || !mounted) return;
+    final liveState = ref.read(portfolioProvider);
+    if (liveState.activeEntry?.id != initialState.activeEntry?.id) return;
     try {
-      final liveClient = ref.read(portfolioProvider).client;
-      await ref.read(priceAlertsProvider.notifier).addRule(rule, client: liveClient);
+      await ref.read(priceAlertsProvider.notifier).addRule(
+            rule,
+            client: liveState.client,
+            portfolioEntryId: liveState.activeEntry?.id,
+          );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -617,8 +872,12 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
 
 class _AddPriceAlertDialog extends StatefulWidget {
   final List<({String uuid, String name, double latestPrice})> securityOptions;
+  final String? portfolioEntryId;
 
-  const _AddPriceAlertDialog({required this.securityOptions});
+  const _AddPriceAlertDialog({
+    required this.securityOptions,
+    this.portfolioEntryId,
+  });
 
   @override
   State<_AddPriceAlertDialog> createState() => _AddPriceAlertDialogState();
@@ -707,6 +966,7 @@ class _AddPriceAlertDialogState extends State<_AddPriceAlertDialog> {
             Navigator.pop(
               context,
               PriceAlertRule(
+                portfolioEntryId: widget.portfolioEntryId,
                 securityUuid: _secUuid,
                 targetPrice: price,
                 triggerAbove: _triggerAbove,
