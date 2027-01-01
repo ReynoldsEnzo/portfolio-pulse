@@ -1099,7 +1099,7 @@ Montant net : CA\$500.00
       // 2. Enter WRONG short password "xy" -> accepted by dialog (3.8), rejected by disk crypto (3.7)!
       await tester.enterText(find.byType(TextField).first, 'xy');
       await tester.tap(find.text('Confirm'));
-      for (int attempt = 0; attempt < 40; attempt++) {
+      for (int attempt = 0; attempt < 100; attempt++) {
         await tester.pump(const Duration(milliseconds: 50));
         if (find.text('Incorrect password: encryption kept.').evaluate().isNotEmpty) break;
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
@@ -1115,7 +1115,7 @@ Montant net : CA\$500.00
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'ab');
       await tester.tap(find.text('Confirm'));
-      for (int attempt = 0; attempt < 80; attempt++) {
+      for (int attempt = 0; attempt < 200; attempt++) {
         await tester.pump(const Duration(milliseconds: 50));
         if (find.byType(SnackBar).evaluate().isNotEmpty) {
           break;

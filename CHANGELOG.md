@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.12.0 — Architecture, Financial Conservation, Security & Cross-Platform Hardening
+
+- **Single-Writer Actor, Sync & Storage Integrity**:
+  - Migrated `PortfolioController`, `SyncCoordinator`, `QuoteRefreshService`, and `PortfolioFilesService` onto a single-writer epoch-guarded actor (`runActorCommand`, `runActorCommandIfCurrent`, `StalePortfolioEpochException`) with per-backend sync state (`localMd5`, `driveLastSyncedMd5`, `webdavLastSyncedMd5`, `safDirty`) and two-layer sidecar quote provenance (`hydrateQuotesCache` split/boundary detection + atomic non-merging saves).
+  - Hardened WebDAV (`_resolveFileUri` base-path containment & `userInfo`/query/fragment rejection, PROPFIND `<D:propstat>` status & literal `%` decoding, size-aware upload timeouts, deleted-remote & post-PUT ETag resilience) and Google Drive (HTTP 401 token refresh retry, `*.googleapis.com` redirect pinning, `signOut`/`openSession` serialization, `trashed` detection, `.xml` extension preservation, and fail-closed `remoteMd5 == null` conflict checks).
+  - Hardened `PortfolioStorageRepository` with UTC atomic backups (DST-safe), automatic quarantine/recovery of corrupt cache JSON, fail-closed SAF conflict checks, and quote service 429 FX deduplication, bounded response streaming, CoinGecko date normalization, and exact minor-unit currency handling.
+- **Financial Analytics Engine & Conservation Laws**:
+  - Fixed TTWROR denominators for margin (negative cash, positive equity), short positions, and leveraged wipeouts; fixed XIRR 1-day EOD inflow & Day-1 chart IRR damping; fixed unquoted foreign-currency FX valuation; and fixed `fromTransfer` short-lot realized P&L and volatility annualization.
+  - Eliminated K× multi-portfolio dividend forecast/YoC multiplication, fixed `EnvelopeFilter` unreferenced-account dividend/tax/fee misattribution after depot transfers, aligned same-day sell + transfer FIFO ordering, conserved delayed in-transit cash in `StatementOfAssets`, fixed signed long/short cost-basis ratios, and eliminated O(N²) analytics hotspots (including FX triangulation caching and calendar-day `statementKey` invalidation).
+- **Native Android/iOS Security, Updater & CI**:
+  - Replaced `BiometricLockGate` ad-hoc flags with an exhaustive `(phase, lifecycle)` state machine, enforced `PortfolioReauthProof` for both decrypt and re-encrypt, serialized concurrent `BiometricLockService` auth calls, and made `SecureVaultService` WebDAV credential updates atomic.
+  - Hardened Android `MainActivity` (SAF `closeWithError`, `ActivityNotFoundException` cleanup, READ-only persistable permission fallback, off-UI-thread I/O), `NativeEncryptedStore` (AES-GCM AAD `enc:v2:` with legacy migration and `KeyPermanentlyInvalidatedException` recovery), `PortfolioPulseWidgetProvider` (preserve encrypted payload on transient Keystore errors, synchronous commits, broadcast DoS guard), and `PortfolioPulseBackgroundWorker` (API 23 compatibility, synchronous `commit()`, ticker dedup, finite checks).
+  - Hardened iOS `PrivacyOverlayManager` (app-switcher veil whenever biometric lock is enabled, high-Z-order per-scene overlay windows) and `GitHubUpdateService` (strict repo/release URL pinning, downgrade guard, atomic verified temp-file rename, stream cleanup); enforced fatal Android `NewApi` lint and Gradle 9 configuration-cache-safe FOSS dependency verification.
+- **Parsers, Precision Formatting & UI Polish**:
+  - Hardened XML, Protobuf, and PDF codecs (DAG/element-dedup caps, iterative taxonomy traversal, calendar-date rollover rejection, `emittedAccountTx` unpaired preservation, `client.version` encryption guard, `SecurityEvent.splitRatio` finiteness, and `BrokerPdfImporter` column/space-grouped number, summed fee/tax, and `SELL` detection fixes).
+  - Scoped price alerts per portfolio entry (with migration and automatic WorkManager sync on security create/edit/retire), unified `PortfolioScreenGuard`, made transaction/account/plan/security editors lossless, failed closed on stale `internalId`/deleted-account DCA execution, preserved up to 8 fractional share digits without scientific notation, decoupled FIRE slider max bounds, plugged Taxonomies Discreet Mode leaks, and localized remaining fallback strings across EN/FR/DE.
+
+---
+
 ## v1.11.1 — Full Audit Hardening: Concurrency, Sync/SAF, Financial Engine, Codecs & Cross-Platform Polish
 
 - **Data Integrity, Concurrency & Storage**:

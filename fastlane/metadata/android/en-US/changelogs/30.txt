@@ -1,0 +1,3 @@
+• Architecture & sync: single-writer actor, per-backend sync state, two-layer quote cache, hardened WebDAV/Drive/SAF & atomic UTC backups.
+• Financial engine: margin/short TTWROR, XIRR, dividend/YoC, depot-transfer attribution, in-transit cash conservation & O(N²) fixes.
+• Security, parsers & UI: Keystore AAD/recovery, iOS privacy shield, updater pinning, scoped multi-portfolio alerts, PDF/XML/Protobuf fixes & lossless editors.
