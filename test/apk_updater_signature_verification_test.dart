@@ -359,6 +359,13 @@ void main() {
       expect(yaml, contains('trap \'rm -f "\$CERT_DER"\' EXIT'));
       expect(yaml, contains('apksigner'));
       expect(yaml, contains('verify --print-certs'));
+      expect(
+        yaml,
+        isNot(contains('/Signer #1 certificate SHA-256 digest:/')),
+        reason: 'Android SDK Build-Tools 37+ prints "V2 Signer: certificate SHA-256 digest:" instead of "Signer #1 ..."; parser must handle all build-tools versions',
+      );
+      expect(yaml, contains('/certificate SHA-256 digest:/'));
+      expect(yaml, contains('APKSIGNER_OUTPUT='));
       final matches = RegExp(
         r'--dart-define="RELEASE_SIGNING_CERT_SHA256=\$\{RELEASE_SIGNING_CERT_SHA256\}"',
       ).allMatches(yaml);

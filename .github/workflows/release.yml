@@ -282,9 +282,16 @@ jobs:
             exit 1
           fi
           for apk in release-assets/*.apk; do
-            ACTUAL_SHA256="$("$APKSIGNER" verify --print-certs "$apk" | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF); exit}')"
-            if [ "$ACTUAL_SHA256" != "$RELEASE_SIGNING_CERT_SHA256" ]; then
-              echo "::error::Signed APK ${apk} certificate SHA-256 (${ACTUAL_SHA256}) does not match pinned RELEASE_SIGNING_CERT_SHA256!"
+            APKSIGNER_OUTPUT="$("$APKSIGNER" verify --print-certs "$apk")"
+            ACTUAL_SHA256S="$(printf '%s\n' "$APKSIGNER_OUTPUT" | tr -d '\r' | awk '/^[[:space:]]*Source Stamp/ { next } /certificate SHA-256 digest:/ { print tolower($NF) }' | sort -u)"
+            if [ -z "$ACTUAL_SHA256S" ]; then
+              echo "::error::Could not extract signer certificate SHA-256 digest from ${apk} via ${APKSIGNER}."
+              printf '%s\n' "$APKSIGNER_OUTPUT"
+              exit 1
+            fi
+            if [ "$ACTUAL_SHA256S" != "$RELEASE_SIGNING_CERT_SHA256" ]; then
+              echo "::error::Signed APK ${apk} certificate SHA-256 (${ACTUAL_SHA256S}) does not match pinned RELEASE_SIGNING_CERT_SHA256!"
+              printf '%s\n' "$APKSIGNER_OUTPUT"
               exit 1
             fi
           done
