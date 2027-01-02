@@ -973,6 +973,7 @@ void main() {
     testWidgets(
       'Bounded pendingResumeUnlock fallback fails closed if resumed never arrives',
       (WidgetTester tester) async {
+        addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
         SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
         final authCompleter = Completer<bool>();
         final fakeBio = _FakeBiometricService(onAuth: () => authCompleter.future);
@@ -1016,11 +1017,135 @@ void main() {
         expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
         expect(find.text('Verifying...'), findsOneWidget);
 
+        // Duplicate inactive event mid-window must NOT extend/reset the bounded timeout.
+        await tester.pump(const Duration(milliseconds: 1000));
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump(const Duration(milliseconds: 1050));
+
         // If OEM/window never returns resumed within timeout, fail closed to locked with enabled Unlock button.
-        await tester.pump(BiometricLockGate.pendingResumeTimeout + const Duration(milliseconds: 50));
         expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
         expect(find.text('Unlock'), findsOneWidget);
         expect(fakeBio.authCalls, 1);
+
+        // A late resumed after timeout must NOT trigger an infinite re-prompt loop.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+        expect(find.text('Unlock'), findsOneWidget);
+        expect(fakeBio.authCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'Cancelling biometric prompt during inactive -> resumed stays cleanly locked with zero re-prompt loop',
+      (WidgetTester tester) async {
+        addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+        SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
+        final authCompleter = Completer<bool>();
+        final fakeBio = _FakeBiometricService(onAuth: () => authCompleter.future);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                final notifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                notifier.state = const AppSettingsState(
+                  biometricLockEnabled: true,
+                  isLoaded: true,
+                );
+                return notifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: const Scaffold(body: Center(child: Text('PORTFOLIO_DASHBOARD'))),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(fakeBio.authCalls, 1);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+
+        // User cancels prompt before OS sheet finishes dismissing
+        authCompleter.complete(false);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+
+        expect(fakeBio.authCalls, 1);
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+        expect(find.text('Unlock'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'OEM resumed arriving before authenticate() resolves unlocks cleanly in 1 call',
+      (WidgetTester tester) async {
+        addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+        SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
+        final authCompleter = Completer<bool>();
+        final fakeBio = _FakeBiometricService(onAuth: () => authCompleter.future);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                final notifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                notifier.state = const AppSettingsState(
+                  biometricLockEnabled: true,
+                  isLoaded: true,
+                );
+                return notifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: const Scaffold(body: Center(child: Text('PORTFOLIO_DASHBOARD'))),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(fakeBio.authCalls, 1);
+
+        // Prompt opens -> inactive, then OS resumes BEFORE Future<bool> completes.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+
+        authCompleter.complete(true);
+        await tester.pumpAndSettle();
+        expect(fakeBio.authCalls, 1);
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsOneWidget);
       },
     );
   });

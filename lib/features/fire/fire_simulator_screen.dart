@@ -408,7 +408,7 @@ class _FireChart extends StatelessWidget {
               if (report.fireTargetCapital > 0 && report.fireTargetCapital <= maxY * 1.08)
                 HorizontalLine(
                   y: report.fireTargetCapital,
-                  color: const Color(0xFFEC4899),
+                  color: AppColors.secondary,
                   strokeWidth: 1.4,
                   dashArray: [6, 4],
                   label: HorizontalLineLabel(
@@ -417,7 +417,7 @@ class _FireChart extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFFEC4899),
+                      color: AppColors.secondary,
                     ),
                     labelResolver: (_) => l10n.fireTargetLineLabel,
                   ),
@@ -473,7 +473,7 @@ class _FireChart extends StatelessWidget {
               spots: [for (int i = 0; i < pts.length; i++) FlSpot(i.toDouble(), pts[i].medianWealth)],
               isCurved: true,
               color: AppColors.primaryLight,
-              barWidth: 2.8,
+              barWidth: 2.2,
               dotData: const FlDotData(show: false),
               belowBarData: BarAreaData(
                 show: true,
@@ -481,7 +481,7 @@ class _FireChart extends StatelessWidget {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    AppColors.primaryLight.withValues(alpha: 0.22),
+                    AppColors.primaryLight.withValues(alpha: 0.10),
                     AppColors.primaryLight.withValues(alpha: 0.0),
                   ],
                 ),

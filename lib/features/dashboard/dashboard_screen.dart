@@ -131,6 +131,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final total24h = stmt.totalDailyChangeBase;
     final total24hRatio = stmt.totalDailyChangeRatio;
 
+    final accent = AppColors.accentFor(context);
+    final isUnsynced = pState.activeEntry?.safUri != null
+        ? pState.activeEntry?.hasUnsyncedChanges == true
+        : pState.activeEntry?.driveFileId != null
+            ? pState.activeEntry?.hasUnsyncedChanges == true
+            : pState.activeEntry?.webdavHref != null
+                ? pState.activeEntry?.hasWebDavUnsyncedChanges == true
+                : false;
+    final statusDotColor = isUnsynced ? AppColors.warning : AppColors.gainFor(context);
+
     return Scaffold(
       appBar: AppBar(
         title: GestureDetector(
@@ -138,18 +148,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [AppColors.primary, AppColors.secondary],
-                  ),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: const Icon(Icons.show_chart_rounded, color: Colors.white, size: 18),
-              ),
-              const SizedBox(width: 10),
               Flexible(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,28 +160,53 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             pState.activeEntry?.name ?? l10n.appTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                            style: theme.appBarTheme.titleTextStyle?.copyWith(fontSize: 19),
                           ),
                         ),
                         const SizedBox(width: 2),
-                        const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                          color: theme.textTheme.bodySmall?.color,
+                        ),
                       ],
                     ),
-                    Text(
-                      pState.activeEntry?.safUri != null
-                          ? (pState.activeEntry?.hasUnsyncedChanges == true
-                              ? '${l10n.statusSafLinked} • ${l10n.statusUnsynced} • $curr'
-                              : '${l10n.statusSafLinked} • $curr')
-                          : pState.activeEntry?.driveFileId != null
-                              ? (pState.activeEntry?.hasUnsyncedChanges == true
-                                  ? '${l10n.statusUnsynced} • $curr'
-                                  : '${l10n.statusSynced} • $curr')
-                              : pState.activeEntry?.webdavHref != null
-                                  ? (pState.activeEntry?.hasWebDavUnsyncedChanges == true
-                                      ? 'WebDAV • ${l10n.statusUnsynced} • $curr'
-                                      : 'WebDAV • ${l10n.statusSynced} • $curr')
-                                  : '${l10n.statusLocal} • $curr',
-                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: statusDotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            pState.activeEntry?.safUri != null
+                                ? (pState.activeEntry?.hasUnsyncedChanges == true
+                                    ? '${l10n.statusSafLinked} · ${l10n.statusUnsynced} · $curr'
+                                    : '${l10n.statusSafLinked} · $curr')
+                                : pState.activeEntry?.driveFileId != null
+                                    ? (pState.activeEntry?.hasUnsyncedChanges == true
+                                        ? '${l10n.statusUnsynced} · $curr'
+                                        : '${l10n.statusSynced} · $curr')
+                                    : pState.activeEntry?.webdavHref != null
+                                        ? (pState.activeEntry?.hasWebDavUnsyncedChanges == true
+                                            ? 'WebDAV · ${l10n.statusUnsynced} · $curr'
+                                            : 'WebDAV · ${l10n.statusSynced} · $curr')
+                                        : '${l10n.statusLocal} · $curr',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 10.5,
+                              letterSpacing: 0.15,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -494,22 +517,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               const SizedBox(height: 10),
             ],
 
-            // Hero TTWROR Card
-            FintechCard(
-              padding: const EdgeInsets.all(18),
+            // Un-boxed Editorial Hero Balance & Performance Section
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(l10n.totalWealth, style: theme.textTheme.bodySmall),
-                            const SizedBox(height: 3),
+                            Text(
+                              l10n.totalWealth,
+                              style: AppTypography.sectionLabel(context).copyWith(
+                                fontSize: 12,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
                             FittedBox(
                               fit: BoxFit.scaleDown,
                               alignment: Alignment.centerLeft,
@@ -519,7 +548,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                   currencyCode: curr,
                                   discreet: discreet,
                                 ),
-                                style: theme.textTheme.headlineLarge,
+                                style: AppTypography.heroNumber(context).copyWith(fontSize: 36),
                               ),
                             ),
                           ],
@@ -532,30 +561,29 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           GainPill(
                             ratio: _chartMode == PortfolioChartMode.irr ? perf.irr : perf.ttwror,
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 4),
                           Text(
                             _chartMode == PortfolioChartMode.irr ? l10n.dashIrrShort : l10n.ttwror,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                            ),
+                            style: AppTypography.sectionLabel(context).copyWith(fontSize: 10),
                           ),
                         ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
 
-                  // 24h & Period Gain compact summary
+                  // 24h & Period Gain compact editorial strip
                   Wrap(
-                    spacing: 10,
+                    spacing: 14,
                     runSpacing: 4,
                     children: [
                       _InlineStat(
                         label: l10n.dashLabel24h,
                         value:
                             '${AppFormatters.currency(total24h, currencyCode: curr, discreet: discreet, signed: true)} (${AppFormatters.percent(total24hRatio)})',
-                        color: total24h >= 0 ? AppColors.gain : AppColors.loss,
+                        color: total24h >= 0
+                            ? AppColors.gainFor(context)
+                            : AppColors.lossFor(context),
                       ),
                       _InlineStat(
                         label: _chartMode == PortfolioChartMode.irr
@@ -565,105 +593,114 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           _chartMode == PortfolioChartMode.irr ? perf.ttwror : perf.irr,
                         ),
                         color: (_chartMode == PortfolioChartMode.irr ? perf.ttwror : perf.irr) >= 0
-                            ? AppColors.gain
-                            : AppColors.loss,
+                            ? AppColors.gainFor(context)
+                            : AppColors.lossFor(context),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 14),
 
-                  // 3-mode chart switcher: TTWROR % / IRR (TRI) % / Value
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<PortfolioChartMode>(
-                      showSelectedIcon: false,
-                      style: const ButtonStyle(
-                        visualDensity: VisualDensity.compact,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  // 3-mode chart switcher + start date link
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SegmentedButton<PortfolioChartMode>(
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          segments: [
+                            ButtonSegment(
+                              value: PortfolioChartMode.ttwror,
+                              label: Text(l10n.dashChartModeTtwror),
+                            ),
+                            ButtonSegment(
+                              value: PortfolioChartMode.irr,
+                              label: Text(l10n.dashChartModeIrr),
+                            ),
+                            ButtonSegment(
+                              value: PortfolioChartMode.value,
+                              label: Text(
+                                l10n.dashChartModeValue(AppFormatters.currencySymbol(curr)),
+                              ),
+                            ),
+                          ],
+                          selected: {_chartMode},
+                          onSelectionChanged: (v) => setState(() => _chartMode = v.first),
+                        ),
                       ),
-                      segments: [
-                        ButtonSegment(
-                          value: PortfolioChartMode.ttwror,
-                          label: Text(l10n.dashChartModeTtwror),
-                        ),
-                        ButtonSegment(
-                          value: PortfolioChartMode.irr,
-                          label: Text(l10n.dashChartModeIrr),
-                        ),
-                        ButtonSegment(
-                          value: PortfolioChartMode.value,
-                          label: Text(l10n.dashChartModeValue(AppFormatters.currencySymbol(curr))),
-                        ),
-                      ],
-                      selected: {_chartMode},
-                      onSelectionChanged: (v) => setState(() => _chartMode = v.first),
-                    ),
+                    ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
 
-                  // Start Date indicator pill (tap to pick exact start date)
+                  // Quiet Start Date link (tap to pick exact start date)
                   InkWell(
                     onTap: () => _pickStartDate(context, pState.client, perf.startDate),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(6),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      padding: const EdgeInsets.symmetric(vertical: 3),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.date_range_rounded,
-                            size: 14,
-                            color: AppColors.primaryLight,
+                          Icon(
+                            Icons.calendar_today_outlined,
+                            size: 12.5,
+                            color: accent,
                           ),
                           const SizedBox(width: 5),
                           Text(
                             '${l10n.sinceDatePrefix} ${AppFormatters.dateShort(perf.startDate)}',
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: AppColors.primaryLight,
+                              color: accent,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(width: 4),
-                          const Icon(
-                            Icons.edit_calendar_rounded,
-                            size: 13,
-                            color: AppColors.primaryLight,
+                          Icon(
+                            Icons.edit_outlined,
+                            size: 12,
+                            color: accent,
                           ),
                         ],
                       ),
                     ),
                   ),
 
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
 
-                  // Main TTWROR / IRR / Value Graph
+                  // Main TTWROR / IRR / Value Graph directly on canvas
                   InteractivePortfolioChart(
                     series: perf.series,
                     baseCurrency: curr,
                     discreet: discreet,
                     chartMode: _chartMode,
                     showInvestedLine: _chartMode == PortfolioChartMode.value,
-                    height: 210,
+                    height: 205,
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
 
-                  // Period bar with 1-tap saved custom Date shortcut
+                  // Editorial borderless period bar
                   PeriodSelectorBar(
                     selected: pState.period,
                     customStartDate: pState.customStartDate,
-                    onPickCustomDate: () =>
-                        _pickStartDate(context, pState.client, pState.customStartDate ?? perf.startDate),
+                    onPickCustomDate: () => _pickStartDate(
+                      context,
+                      pState.client,
+                      pState.customStartDate ?? perf.startDate,
+                    ),
                     onChanged: (p) => ref.read(portfolioProvider.notifier).setPeriod(p),
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 22),
 
             // Risk-Based Assets Section Header
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -672,6 +709,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       '${l10n.riskAssets} (${riskAssets.length})',
                       style: theme.textTheme.titleLarge,
                     ),
+                    const SizedBox(height: 2),
                     Text(
                       l10n.dashSecuritiesTotal(
                         AppFormatters.currency(
@@ -686,7 +724,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 ),
                 PopupMenuButton<_AssetSort>(
                   tooltip: l10n.dashSortAssetsTooltip,
-                  icon: const Icon(Icons.sort_rounded, size: 21),
+                  icon: Icon(
+                    Icons.sort_rounded,
+                    size: 20,
+                    color: theme.textTheme.bodySmall?.color,
+                  ),
                   initialValue: _sort,
                   onSelected: (v) => setState(() => _sort = v),
                   itemBuilder: (_) => [
@@ -720,8 +762,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   itemCount: riskAssets.length,
                   itemBuilder: (context, index) {
                     final pos = riskAssets[index];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
+                    return FintechGroupedCardRow(
+                      index: index,
+                      count: riskAssets.length,
                       child: _RiskAssetCard(
                         position: pos,
                         baseCurrency: curr,
@@ -734,24 +777,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
 
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
               sliver: SliverToBoxAdapter(
                 child: FintechCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                   onTap: () => context.push('/accounts'),
                   child: Row(
                     children: [
                       Container(
-                        width: 38,
-                        height: 38,
+                        width: 36,
+                        height: 36,
                         decoration: BoxDecoration(
-                          color: AppColors.gainSoft,
-                          borderRadius: BorderRadius.circular(11),
+                          color: theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: theme.colorScheme.outline,
+                            width: 0.8,
+                          ),
                         ),
-                        child: const Icon(
-                          Icons.account_balance_wallet_rounded,
-                          color: AppColors.gain,
-                          size: 19,
+                        child: Icon(
+                          Icons.account_balance_outlined,
+                          color: accent,
+                          size: 18,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -781,7 +828,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           currencyCode: curr,
                           discreet: discreet,
                         ),
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        style: AppTypography.tabular(
+                          theme.textTheme.titleMedium,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ],
                   ),

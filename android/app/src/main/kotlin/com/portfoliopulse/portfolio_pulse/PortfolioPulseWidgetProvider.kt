@@ -267,8 +267,8 @@ class PortfolioPulseWidgetProvider : AppWidgetProvider() {
             } else {
                 daily.contains("-")
             }
-            val gainColor = Color.parseColor("#10B981")
-            val lossColor = Color.parseColor("#F43F5E")
+            val gainColor = Color.parseColor("#3FB683")
+            val lossColor = Color.parseColor("#E06C65")
             val sparkBitmap = if (points.size >= 2) {
                 renderSparkline(points, if (isPerfNeg) lossColor else gainColor)
             } else {

@@ -76,10 +76,14 @@ class BiometricLockService {
           : await isBiometricAvailable();
       // Fail-closed: never grant access automatically if biometric hardware/enrollment disappeared
       if (!available) return false;
+      // stickyAuth: false ensures OS backgrounding immediately cancels any open
+      // prompt instead of keeping the Future alive across app switches (which
+      // could otherwise re-present a stale in-app prompt over the lock screen
+      // or force a double biometric scan on return).
       return await _auth.authenticate(
         localizedReason: reason,
         options: AuthenticationOptions(
-          stickyAuth: true,
+          stickyAuth: false,
           biometricOnly: biometricOnly,
         ),
       );

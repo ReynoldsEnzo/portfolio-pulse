@@ -591,7 +591,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
       splitLines.add(
         VerticalLine(
           x: x,
-          color: Colors.purpleAccent,
+          color: AppColors.secondary,
           strokeWidth: 1.4,
           dashArray: [4, 4],
           label: VerticalLineLabel(
@@ -600,7 +600,7 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
             style: const TextStyle(
               fontSize: 9.5,
               fontWeight: FontWeight.w700,
-              color: Colors.purpleAccent,
+              color: AppColors.secondary,
             ),
             labelResolver: (_) => l10n.secSplitMarker(ev.details ?? ''),
           ),
@@ -821,16 +821,16 @@ class _SecurityPriceChartState extends State<_SecurityPriceChart> {
                 LineChartBarData(
                   spots: spots,
                   isCurved: true,
-                  curveSmoothness: 0.2,
+                  curveSmoothness: 0.16,
                   color: color,
-                  barWidth: 2.3,
+                  barWidth: 2.0,
                   dotData: const FlDotData(show: false),
                   belowBarData: BarAreaData(
                     show: true,
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [color.withValues(alpha: 0.24), color.withValues(alpha: 0.0)],
+                      colors: [color.withValues(alpha: 0.10), color.withValues(alpha: 0.0)],
                     ),
                   ),
                 ),

@@ -23,7 +23,7 @@ class FintechCard extends StatelessWidget {
     final card = Card(
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(12),
         child: Padding(padding: padding, child: child),
       ),
     );
@@ -32,8 +32,8 @@ class FintechCard extends StatelessWidget {
 }
 
 /// Virtualization-friendly row tile that visually groups consecutive items inside a
-/// `SliverList.builder` into a single rounded [FintechCard]-styled container without
-/// eagerly building every item inside a `Column`.
+/// `SliverList.builder` into a single hairline-divided [FintechCard]-styled sheet
+/// without eagerly building every item inside a `Column`.
 class FintechGroupedCardRow extends StatelessWidget {
   final int index;
   final int count;
@@ -52,8 +52,8 @@ class FintechGroupedCardRow extends StatelessWidget {
     final isFirst = index == 0;
     final isLast = index == count - 1;
     final radius = BorderRadius.vertical(
-      top: isFirst ? const Radius.circular(18) : Radius.zero,
-      bottom: isLast ? const Radius.circular(18) : Radius.zero,
+      top: isFirst ? const Radius.circular(12) : Radius.zero,
+      bottom: isLast ? const Radius.circular(12) : Radius.zero,
     );
     final bgColor = theme.cardTheme.color ?? theme.colorScheme.surface;
     final borderColor = theme.colorScheme.outline;
@@ -62,7 +62,7 @@ class FintechGroupedCardRow extends StatelessWidget {
       color: bgColor,
       shape: RoundedRectangleBorder(
         borderRadius: radius,
-        side: BorderSide(color: borderColor.withValues(alpha: 0.45), width: 0.5),
+        side: BorderSide(color: borderColor.withValues(alpha: 0.65), width: 0.6),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -71,8 +71,8 @@ class FintechGroupedCardRow extends StatelessWidget {
           if (!isFirst) const Divider(height: 1, indent: 16, endIndent: 16),
           Padding(
             padding: EdgeInsets.only(
-              top: isFirst ? 4 : 0,
-              bottom: isLast ? 4 : 0,
+              top: isFirst ? 3 : 0,
+              bottom: isLast ? 3 : 0,
             ),
             child: child,
           ),
@@ -97,34 +97,39 @@ class GainPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isPos = ratio >= 0;
-    final color = isPos ? AppColors.gain : AppColors.loss;
-    final bg = isPos ? AppColors.gainSoft : AppColors.lossSoft;
+    final color = isPos ? AppColors.gainFor(context) : AppColors.lossFor(context);
+    final bg = color.withValues(alpha: 0.10);
     final text = overrideText ?? AppFormatters.percent(ratio, signed: true);
 
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 7 : 10,
-        vertical: compact ? 3 : 5,
+        horizontal: compact ? 6 : 9,
+        vertical: compact ? 2.5 : 4,
       ),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.22), width: 0.6),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            isPos ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-            size: compact ? 12 : 14,
-            color: color,
+          Text(
+            isPos ? '▲' : '▼',
+            style: TextStyle(
+              color: color,
+              fontSize: compact ? 7.5 : 8.5,
+              height: 1.0,
+            ),
           ),
           const SizedBox(width: 4),
           Text(
             text,
             style: TextStyle(
               color: color,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
               fontSize: compact ? 11 : 12.5,
+              fontFeatures: AppTypography.tabularNums,
             ),
           ),
         ],
@@ -152,6 +157,9 @@ class PeriodSelectorBar extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final isCustom = selected == ReportingPeriod.custom;
+    final accent = AppColors.accentFor(context);
+    final activeInk = theme.colorScheme.onSurface;
+    final mutedInk = theme.textTheme.bodySmall?.color;
     final labels = <(ReportingPeriod, String)>[
       (ReportingPeriod.p1M, l10n.period1M),
       (ReportingPeriod.p3M, l10n.period3M),
@@ -162,105 +170,106 @@ class PeriodSelectorBar extends StatelessWidget {
       (ReportingPeriod.p5Y, l10n.period5Y),
       (ReportingPeriod.max, l10n.periodMax),
     ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          if (onPickCustomDate != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: GestureDetector(
-                // 1-tap activates the saved custom date immediately; tapping again
-                // when already active (or long-pressing anytime) opens the date picker.
-                onTap: () {
-                  if (customStartDate != null && !isCustom) {
-                    onChanged(ReportingPeriod.custom);
-                  } else {
-                    onPickCustomDate!();
-                  }
-                },
-                onLongPress: onPickCustomDate,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: isCustom ? AppColors.primary : theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isCustom
-                          ? AppColors.primary
-                          : (customStartDate != null
-                              ? AppColors.primaryLight.withValues(alpha: 0.65)
-                              : theme.colorScheme.outline),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.calendar_today_rounded,
-                        size: 13,
-                        color: isCustom ? Colors.white : AppColors.primaryLight,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        customStartDate != null
-                            ? AppFormatters.dateShort(customStartDate!)
-                            : l10n.periodCustomDate,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: isCustom
-                              ? Colors.white
-                              : (customStartDate != null
-                                  ? AppColors.primaryLight
-                                  : theme.textTheme.bodySmall?.color),
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: theme.colorScheme.outline.withValues(alpha: 0.55),
+            width: 0.7,
+          ),
+        ),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            if (onPickCustomDate != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GestureDetector(
+                  // 1-tap activates the saved custom date immediately; tapping again
+                  // when already active (or long-pressing anytime) opens the date picker.
+                  onTap: () {
+                    if (customStartDate != null && !isCustom) {
+                      onChanged(ReportingPeriod.custom);
+                    } else {
+                      onPickCustomDate!();
+                    }
+                  },
+                  onLongPress: onPickCustomDate,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: isCustom ? accent : Colors.transparent,
+                          width: 2.0,
                         ),
                       ),
-                      if (isCustom && customStartDate != null) ...[
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.calendar_today_outlined,
+                          size: 12,
+                          color: isCustom ? accent : mutedInk,
+                        ),
                         const SizedBox(width: 4),
-                        const Icon(Icons.edit_rounded, size: 11, color: Colors.white70),
+                        Text(
+                          customStartDate != null
+                              ? AppFormatters.dateShort(customStartDate!)
+                              : l10n.periodCustomDate,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: isCustom ? FontWeight.w700 : FontWeight.w500,
+                            fontFeatures: AppTypography.tabularNums,
+                            color: isCustom ? activeInk : mutedInk,
+                          ),
+                        ),
+                        if (isCustom && customStartDate != null) ...[
+                          const SizedBox(width: 4),
+                          Icon(Icons.edit_outlined, size: 11, color: accent),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ...labels.map((item) {
-            final isSelected = item.$1 == selected;
-            return Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: GestureDetector(
-                onTap: () => onChanged(item.$1),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? AppColors.primary
-                        : theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isSelected
-                          ? AppColors.primary
-                          : theme.colorScheme.outline,
-                    ),
-                  ),
-                  child: Text(
-                    item.$2,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: isSelected
-                          ? Colors.white
-                          : theme.textTheme.bodySmall?.color,
                     ),
                   ),
                 ),
               ),
-            );
-          }),
-        ],
+            ...labels.map((item) {
+              final isSelected = item.$1 == selected;
+              return Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: GestureDetector(
+                  onTap: () => onChanged(item.$1),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: isSelected ? accent : Colors.transparent,
+                          width: 2.0,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      item.$2,
+                      style: TextStyle(
+                        fontSize: 12,
+                        letterSpacing: 0.25,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                        fontFeatures: AppTypography.tabularNums,
+                        color: isSelected ? activeInk : mutedInk,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ],
+        ),
       ),
     );
   }
@@ -286,34 +295,38 @@ class KpiMetricTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return FintechCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 15, color: theme.textTheme.bodySmall?.color),
-                const SizedBox(width: 6),
+                Icon(icon, size: 14, color: theme.textTheme.bodySmall?.color),
+                const SizedBox(width: 5),
               ],
               Expanded(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
+                  style: AppTypography.sectionLabel(context).copyWith(
+                    fontSize: 11.5,
+                    letterSpacing: 0.25,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 7),
           Text(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.titleLarge?.copyWith(
               color: valueColor ?? theme.textTheme.titleLarge?.color,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
+              fontFeatures: AppTypography.tabularNums,
             ),
           ),
           if (subtitle != null) ...[
@@ -680,9 +693,9 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                       LineChartBarData(
                         spots: primarySpots,
                         isCurved: true,
-                        curveSmoothness: 0.2,
+                        curveSmoothness: 0.16,
                         color: lineColor,
-                        barWidth: 2.6,
+                        barWidth: 2.0,
                         dotData: const FlDotData(show: false),
                         belowBarData: BarAreaData(
                           show: true,
@@ -690,7 +703,7 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
                             colors: [
-                              lineColor.withValues(alpha: 0.28),
+                              lineColor.withValues(alpha: 0.11),
                               lineColor.withValues(alpha: 0.0),
                             ],
                           ),
@@ -703,18 +716,18 @@ class _InteractivePortfolioChartState extends State<InteractivePortfolioChart> {
                         LineChartBarData(
                           spots: investedSpots,
                           isCurved: false,
-                          color: AppColors.primaryLight.withValues(alpha: 0.75),
-                          barWidth: 1.8,
-                          dashArray: [6, 4],
+                          color: AppColors.secondary.withValues(alpha: 0.8),
+                          barWidth: 1.5,
+                          dashArray: [5, 4],
                           dotData: const FlDotData(show: false),
                         ),
                       if (hasBench && benchmarkSpots.isNotEmpty)
                         LineChartBarData(
                           spots: benchmarkSpots,
                           isCurved: true,
-                          curveSmoothness: 0.2,
-                          color: AppColors.warning,
-                          barWidth: 2.0,
+                          curveSmoothness: 0.16,
+                          color: AppColors.secondary,
+                          barWidth: 1.8,
                           dashArray: [5, 4],
                           dotData: const FlDotData(show: false),
                         ),

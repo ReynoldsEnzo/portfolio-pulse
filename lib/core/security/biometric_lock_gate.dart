@@ -298,9 +298,23 @@ class BiometricGateStateMachine {
     return BiometricGateTransition(
       current.copyWith(
         phase: BiometricGatePhase.authenticating,
+        autoUnlockOnResume: false,
         backgroundedDuringAuth: false,
         reason: BiometricLockReason.none,
       ),
+    );
+  }
+
+  /// Marks a locked session to trigger biometric auth automatically on the next
+  /// [AppLifecycleState.resumed] event (e.g., cold start while non-resumed).
+  static BiometricGateTransition onRequireAutoUnlockOnResume(
+    BiometricGateMachineState current,
+  ) {
+    if (current.phase != BiometricGatePhase.locked || current.autoUnlockOnResume) {
+      return BiometricGateTransition(current);
+    }
+    return BiometricGateTransition(
+      current.copyWith(autoUnlockOnResume: true),
     );
   }
 
@@ -313,6 +327,9 @@ class BiometricGateStateMachine {
     BiometricGateMachineState current, {
     required bool succeeded,
   }) {
+    if (current.phase != BiometricGatePhase.authenticating) {
+      return BiometricGateTransition(current);
+    }
     if (succeeded) {
       if (!current.backgroundedDuringAuth && canTransitionToUnlocked(current.lifecycle)) {
         return BiometricGateTransition(
@@ -441,6 +458,7 @@ class BiometricGateStateMachine {
       return BiometricGateTransition(
         current.copyWith(
           phase: BiometricGatePhase.locked,
+          veilVisible: canTransitionToUnlocked(current.lifecycle) ? false : current.veilVisible,
           autoUnlockOnResume: false,
           backgroundedDuringAuth: false,
           reason: BiometricLockReason.none,
@@ -571,14 +589,18 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     _applyTransition(BiometricGateStateMachine.onPendingResumeTimeout(_machine));
   }
 
-  void _syncBindingResumedIfNeeded(AppSettingsState settings, {bool callSetState = false}) {
+  void _syncBindingResumedIfNeeded(
+    AppSettingsState settings, {
+    bool callSetState = false,
+    bool allowAutoTriggerAuth = true,
+  }) {
     if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
         _machine.lifecycle == AppLifecycleState.inactive) {
       _applyTransition(
         BiometricGateStateMachine.onLifecycle(
           _machine,
           AppLifecycleState.resumed,
-          biometricLockEnabled: settings.biometricLockEnabled,
+          biometricLockEnabled: allowAutoTriggerAuth ? settings.biometricLockEnabled : false,
           screenshotProtectionEnabled: settings.screenshotProtectionEnabled,
         ),
         callSetState: callSetState,
@@ -657,7 +679,10 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     final settings = ref.read(appSettingsProvider);
     if (!bioService.isPlatformSupported) {
       _applyTransition(
-        BiometricGateStateMachine.onAuthCompleted(_machine, succeeded: true),
+        BiometricGateStateMachine.onAuthCompleted(
+          BiometricGateStateMachine.onAuthStarted(_machine).state,
+          succeeded: true,
+        ),
       );
       return;
     }
@@ -699,8 +724,12 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       if (enabledAtRuntime || disabledAtRuntime) {
         if (enabledAtRuntime) {
           _hasTriggeredInitialAuth = true;
-          _syncBindingResumedIfNeeded(next, callSetState: false);
         }
+        _syncBindingResumedIfNeeded(
+          next,
+          callSetState: false,
+          allowAutoTriggerAuth: false,
+        );
         _applyTransition(
           BiometricGateStateMachine.onSettingsToggled(
             _machine,
@@ -747,17 +776,24 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     }
 
     if (isLocked && !_hasTriggeredInitialAuth) {
+      _hasTriggeredInitialAuth = true;
       if (_machine.lifecycle == AppLifecycleState.resumed) {
-        _hasTriggeredInitialAuth = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted &&
-              _machine.phase == BiometricGatePhase.locked &&
-              _machine.lifecycle == AppLifecycleState.resumed) {
+          if (!mounted || _machine.phase != BiometricGatePhase.locked) return;
+          if (_machine.lifecycle == AppLifecycleState.resumed) {
             _triggerUnlock();
+          } else {
+            _applyTransition(
+              BiometricGateStateMachine.onRequireAutoUnlockOnResume(_machine),
+              callSetState: false,
+            );
           }
         });
-      } else if (!_machine.autoUnlockOnResume) {
-        _machine = _machine.copyWith(autoUnlockOnResume: true);
+      } else {
+        _applyTransition(
+          BiometricGateStateMachine.onRequireAutoUnlockOnResume(_machine),
+          callSetState: false,
+        );
       }
     }
 
@@ -816,91 +852,80 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       BiometricLockReason.authFailed => l10n.bioAuthFailed,
       BiometricLockReason.none => null,
     };
+    final accent = AppColors.accentFor(context);
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: theme.brightness == Brightness.dark
-                ? [AppColors.darkBg, const Color(0xFF111C33), AppColors.darkBg]
-                : [AppColors.lightBg, const Color(0xFFE0E7FF), AppColors.lightBg],
-          ),
-        ),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 84,
-                  height: 84,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [AppColors.primary, AppColors.secondary],
-                    ),
-                    borderRadius: BorderRadius.circular(26),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.primary.withValues(alpha: 0.35),
-                        blurRadius: 24,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: const Icon(
-                    Icons.fingerprint_rounded,
-                    color: Colors.white,
-                    size: 46,
+      backgroundColor: theme.scaffoldBackgroundColor,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  color: theme.cardTheme.color ?? theme.colorScheme.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: theme.colorScheme.outline,
+                    width: 1,
                   ),
                 ),
-                const SizedBox(height: 26),
-                Text(
-                  l10n.appTitle,
-                  style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
+                child: Icon(
+                  Icons.fingerprint_rounded,
+                  color: accent,
+                  size: 38,
                 ),
-                const SizedBox(height: 8),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                l10n.appTitle,
+                style: theme.textTheme.headlineMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                l10n.biometricLockedSubtitle,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.textTheme.bodySmall?.color,
+                ),
+              ),
+              if (statusMessage != null) ...[
+                const SizedBox(height: 16),
                 Text(
-                  l10n.biometricLockedSubtitle,
+                  statusMessage,
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.textTheme.bodySmall?.color,
-                  ),
-                ),
-                if (statusMessage != null) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    statusMessage,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: AppColors.loss, fontSize: 13),
-                  ),
-                ],
-                const SizedBox(height: 36),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: isVerifying ? null : _triggerUnlock,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
-                    icon: isVerifying
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Icon(Icons.fingerprint_rounded, size: 22),
-                    label: Text(
-                      isVerifying ? l10n.verifying : l10n.unlock,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                    ),
+                  style: TextStyle(
+                    color: AppColors.lossFor(context),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
-            ),
+              const SizedBox(height: 32),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: isVerifying ? null : _triggerUnlock,
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: isVerifying
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.fingerprint_rounded, size: 20),
+                  label: Text(
+                    isVerifying ? l10n.verifying : l10n.unlock,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -919,14 +944,25 @@ class _PrivacyVeilOverlay extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.shield_rounded, color: AppColors.primaryLight, size: 54),
-          const SizedBox(height: 12),
+          Container(
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+              color: AppColors.darkCard,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.darkBorder),
+            ),
+            child: const Icon(Icons.shield_outlined, color: AppColors.primaryLight, size: 32),
+          ),
+          const SizedBox(height: 14),
           Text(
             context.l10n.appTitle,
             style: const TextStyle(
-              color: Colors.white,
+              fontFamily: AppTypography.serifFamily,
+              fontFamilyFallback: AppTypography.serifFallback,
+              color: AppColors.darkTextPrimary,
               fontSize: 20,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
               decoration: TextDecoration.none,
             ),
           ),

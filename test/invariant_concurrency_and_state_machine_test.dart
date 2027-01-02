@@ -269,6 +269,59 @@ void main() {
       expect(timedOut.shouldCancelInactivityTimer, isTrue);
     });
 
+    test('onAuthStarted clears stale autoUnlockOnResume so Cancel during inactive -> resumed never re-prompts', () {
+      // Simulate post-Attack-2 fail-closed state where autoUnlockOnResume is true
+      var s = const BiometricGateMachineState(
+        phase: BiometricGatePhase.locked,
+        lifecycle: AppLifecycleState.resumed,
+        veilVisible: true,
+        autoUnlockOnResume: true,
+      );
+      s = BiometricGateStateMachine.onAuthStarted(s).state;
+      expect(s.phase, BiometricGatePhase.authenticating);
+      expect(s.autoUnlockOnResume, isFalse);
+
+      s = BiometricGateStateMachine.onLifecycle(
+        s,
+        AppLifecycleState.inactive,
+        biometricLockEnabled: true,
+        screenshotProtectionEnabled: true,
+      ).state;
+
+      // User taps Cancel during inactive
+      s = BiometricGateStateMachine.onAuthCompleted(s, succeeded: false).state;
+      expect(s.phase, BiometricGatePhase.locked);
+      expect(s.reason, BiometricLockReason.authFailed);
+      expect(s.autoUnlockOnResume, isFalse);
+
+      // OS prompt dismisses -> resumed MUST NOT auto-trigger another prompt
+      final onResume = BiometricGateStateMachine.onLifecycle(
+        s,
+        AppLifecycleState.resumed,
+        biometricLockEnabled: true,
+        screenshotProtectionEnabled: true,
+      );
+      expect(onResume.state.phase, BiometricGatePhase.locked);
+      expect(onResume.shouldTriggerAuth, isFalse);
+    });
+
+    test('onAuthCompleted is a safe no-op if phase left authenticating (e.g., disabledAtRuntime mid-auth)', () {
+      const lockedAfterDisable = BiometricGateMachineState(
+        phase: BiometricGatePhase.locked,
+        lifecycle: AppLifecycleState.resumed,
+        veilVisible: false,
+        autoUnlockOnResume: false,
+      );
+      final stale = BiometricGateStateMachine.onAuthCompleted(
+        lockedAfterDisable,
+        succeeded: true,
+      );
+      expect(stale.state.phase, BiometricGatePhase.locked);
+      expect(stale.state.veilVisible, isFalse);
+      expect(stale.state.autoUnlockOnResume, isFalse);
+      expect(stale.shouldResetInactivityTimer, isFalse);
+    });
+
     test('Every (phase, lifecycleEvent) pair produces a valid, deterministic transition', () {
       expect(BiometricGatePhase.values, contains(BiometricGatePhase.pendingResumeUnlock));
       for (final phase in BiometricGatePhase.values) {

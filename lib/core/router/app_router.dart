@@ -150,37 +150,47 @@ class _MainShellScaffold extends ConsumerWidget {
               child: const Icon(Icons.add_rounded),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: navigationShell.currentIndex,
-        onDestinationSelected: (idx) {
-          final targetIdx = (!hasLoadedClient && (idx == 1 || idx == 2)) ? 0 : idx;
-          navigationShell.goBranch(
-            targetIdx,
-            initialLocation: targetIdx == navigationShell.currentIndex,
-          );
-        },
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.space_dashboard_outlined),
-            selectedIcon: const Icon(Icons.space_dashboard_rounded),
-            label: l10n.navDashboard,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.7),
+              width: 0.7,
+            ),
           ),
-          NavigationDestination(
-            icon: const Icon(Icons.trending_up_rounded),
-            selectedIcon: const Icon(Icons.trending_up_rounded),
-            label: l10n.navPerformance,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.receipt_long_outlined),
-            selectedIcon: const Icon(Icons.receipt_long_rounded),
-            label: l10n.navTransactions,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.apps_rounded),
-            selectedIcon: const Icon(Icons.apps_rounded),
-            label: l10n.navMore,
-          ),
-        ],
+        ),
+        child: NavigationBar(
+          selectedIndex: navigationShell.currentIndex,
+          onDestinationSelected: (idx) {
+            final targetIdx = (!hasLoadedClient && (idx == 1 || idx == 2)) ? 0 : idx;
+            navigationShell.goBranch(
+              targetIdx,
+              initialLocation: targetIdx == navigationShell.currentIndex,
+            );
+          },
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.space_dashboard_outlined),
+              selectedIcon: const Icon(Icons.space_dashboard_rounded),
+              label: l10n.navDashboard,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.trending_up_rounded),
+              selectedIcon: const Icon(Icons.trending_up_rounded),
+              label: l10n.navPerformance,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.receipt_long_outlined),
+              selectedIcon: const Icon(Icons.receipt_long_rounded),
+              label: l10n.navTransactions,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.apps_rounded),
+              selectedIcon: const Icon(Icons.apps_rounded),
+              label: l10n.navMore,
+            ),
+          ],
+        ),
       ),
     );
   }

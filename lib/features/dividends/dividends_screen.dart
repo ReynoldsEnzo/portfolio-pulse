@@ -234,14 +234,10 @@ class _DividendsScreenState extends ConsumerState<DividendsScreen> {
                                     BarChartRodData(
                                       toY: bars[i].$2,
                                       width: _view != _DivView.yearly ? 14 : 26,
-                                      borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-                                      gradient: LinearGradient(
-                                        begin: Alignment.bottomCenter,
-                                        end: Alignment.topCenter,
-                                        colors: _view == _DivView.forecast
-                                            ? const [AppColors.gain, AppColors.secondary]
-                                            : const [AppColors.primary, AppColors.secondary],
-                                      ),
+                                      borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                                      color: _view == _DivView.forecast
+                                          ? AppColors.gainFor(context)
+                                          : AppColors.accentFor(context),
                                     ),
                                   ],
                                 ),

@@ -66,15 +66,18 @@ class SupportScreen extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      width: 44,
-                      height: 44,
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [AppColors.primary, AppColors.secondary],
-                        ),
-                        borderRadius: BorderRadius.circular(13),
+                        color: theme.colorScheme.surface,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: theme.colorScheme.outline, width: 0.8),
                       ),
-                      child: const Icon(Icons.favorite_rounded, color: Colors.white, size: 22),
+                      child: Icon(
+                        Icons.favorite_outline_rounded,
+                        color: AppColors.accentFor(context),
+                        size: 20,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
