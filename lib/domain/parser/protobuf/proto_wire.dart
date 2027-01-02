@@ -288,6 +288,34 @@ class _ProtoWriter {
     _buf.add(bytes);
   }
 
+  /// Writes a `PHistoricalPrice` message (field 1: epochDay, field 2: close)
+  /// directly into the parent buffer with zero intermediate allocations.
+  void writeHistoricalPriceField(int fieldNumber, int epochDay, int valueRaw) {
+    int payloadLen = 0;
+    if (epochDay != 0) payloadLen += 1 + _varintSize(epochDay);
+    if (valueRaw != 0) payloadLen += 1 + _varintSize(valueRaw);
+    _writeVarint((fieldNumber << 3) | 2);
+    _writeVarint(payloadLen);
+    if (epochDay != 0) {
+      _buf.addByte((1 << 3) | 0);
+      _writeVarint(epochDay);
+    }
+    if (valueRaw != 0) {
+      _buf.addByte((2 << 3) | 0);
+      _writeVarint(valueRaw);
+    }
+  }
+
+  static int _varintSize(int value) {
+    var v = value;
+    int size = 1;
+    while ((v & ~0x7F) != 0) {
+      size++;
+      v = v >>> 7;
+    }
+    return size;
+  }
+
   /// Appends a verbatim raw Protobuf field (tag + payload) captured on decode.
   void writeRawBytes(Uint8List rawField) {
     _buf.add(rawField);

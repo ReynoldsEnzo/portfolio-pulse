@@ -1520,6 +1520,22 @@ class _XmlDecoder {
     return cls;
   }
 
+  static final RegExp _xpathSegmentRegex = RegExp(r'^([^\[]+)(?:\[(\d+)\])?$');
+  static final Expando<Map<String, List<XmlElement>>> _childByTagIndex =
+      Expando<Map<String, List<XmlElement>>>('pp_xml_children_by_tag');
+
+  static List<XmlElement>? _childrenByLocalName(XmlElement parent, String tagName) {
+    var byTag = _childByTagIndex[parent];
+    if (byTag == null) {
+      byTag = <String, List<XmlElement>>{};
+      for (final child in parent.childElements) {
+        (byTag[child.name.local] ??= <XmlElement>[]).add(child);
+      }
+      _childByTagIndex[parent] = byTag;
+    }
+    return byTag[tagName];
+  }
+
   /// Resolves ALL XStream reference styles:
   /// - `ID_REFERENCES`: `reference="42"` -> looks up element with `id="42"`
   /// - `XPATH_RELATIVE_REFERENCES`: `reference="../../accounts/.../portfolio"`
@@ -1553,7 +1569,7 @@ class _XmlDecoder {
       if (current == null) return null;
       segments = segments.where((s) => s.isNotEmpty).toList();
       if (segments.isNotEmpty) {
-        final rootMatch = RegExp(r'^([^\[]+)(?:\[(\d+)\])?$').firstMatch(segments.first);
+        final rootMatch = _xpathSegmentRegex.firstMatch(segments.first);
         if (rootMatch != null) {
           final rootTag = rootMatch.group(1)!;
           final rootIdx = rootMatch.group(2) != null ? int.tryParse(rootMatch.group(2)!) : 1;
@@ -1573,25 +1589,15 @@ class _XmlDecoder {
         continue;
       }
 
-      final match = RegExp(r'^([^\[]+)(?:\[(\d+)\])?$').firstMatch(segment);
+      final match = _xpathSegmentRegex.firstMatch(segment);
       if (match == null) return null;
       final tagName = match.group(1)!;
       final targetIndex = match.group(2) != null ? int.tryParse(match.group(2)!) : 1;
       if (targetIndex == null || targetIndex < 1) return null;
 
-      int count = 0;
-      XmlElement? found;
-      for (final child in current!.childElements) {
-        if (child.name.local == tagName) {
-          count++;
-          if (count == targetIndex) {
-            found = child;
-            break;
-          }
-        }
-      }
-      if (found == null) return null;
-      current = found;
+      final matches = _childrenByLocalName(current!, tagName);
+      if (matches == null || targetIndex > matches.length) return null;
+      current = matches[targetIndex - 1];
     }
 
     if (current != null && current.getAttribute('reference') != null) {

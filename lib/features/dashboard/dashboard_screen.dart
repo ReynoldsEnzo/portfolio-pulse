@@ -13,6 +13,7 @@ import '../../domain/parser/portfolio_crypto.dart';
 import '../../state/portfolio_providers.dart';
 import '../alerts/alerts_screen.dart';
 import '../transactions/transaction_editor_screen.dart';
+import '../transactions/transaction_search_index.dart';
 
 part 'widgets/dashboard_dialogs.dart';
 part 'widgets/dashboard_asset_cards.dart';

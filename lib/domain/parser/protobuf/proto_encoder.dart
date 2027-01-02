@@ -20,11 +20,13 @@ class _ProtoEncoder {
     if (s.wkn != null && s.wkn!.isNotEmpty) w.writeStringField(9, s.wkn!);
     if (s.feed != null && s.feed!.isNotEmpty) w.writeStringField(11, s.feed!);
     if (s.feedUrl != null && s.feedUrl!.isNotEmpty) w.writeStringField(12, s.feedUrl!);
+    // Encode historical prices directly into parent writer (zero intermediate allocations).
     for (final p in encPrices) {
-      final pw = _ProtoWriter()
-        ..writeVarintField(1, _ProtoWireHelpers._toEpochDay(p.date))
-        ..writeVarintField(2, p.valueRaw);
-      w.writeBytesField(13, pw.toBytes());
+      w.writeHistoricalPriceField(
+        13,
+        _ProtoWireHelpers._toEpochDay(p.date),
+        p.valueRaw,
+      );
     }
     if (s.latestFeed != null) w.writeStringField(14, s.latestFeed!);
     if (s.latestFeedUrl != null) w.writeStringField(15, s.latestFeedUrl!);

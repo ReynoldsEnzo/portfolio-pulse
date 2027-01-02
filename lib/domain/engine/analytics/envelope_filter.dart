@@ -511,8 +511,8 @@ class _EnvelopeFilterEngine {
     }
 
     final secByUuid = {for (final s in client.securities) s.uuid: s};
-    final lotsByPortSec = <String, Map<String, List<_FifoLot>>>{};
-    final shortLotsByPortSec = <String, Map<String, List<_FifoLot>>>{};
+    final lotsByPortSec = <String, Map<String, Queue<_FifoLot>>>{};
+    final shortLotsByPortSec = <String, Map<String, Queue<_FifoLot>>>{};
     final pendingByToTxUuid = <String, List<TransferredFifoLot>>{};
     final pendingFallbackBySec =
         <String, List<(double shares, List<TransferredFifoLot> lots)>>{};
@@ -543,9 +543,9 @@ class _EnvelopeFilterEngine {
     for (final (portUuid, tx) in orderedEntries) {
       if (tx.shares <= 1e-9) continue;
       final portLots = lotsByPortSec.putIfAbsent(portUuid, () => {});
-      final lots = portLots.putIfAbsent(tx.securityUuid, () => []);
+      final lots = portLots.putIfAbsent(tx.securityUuid, () => Queue<_FifoLot>());
       final portShortLots = shortLotsByPortSec.putIfAbsent(portUuid, () => {});
-      final shortLots = portShortLots.putIfAbsent(tx.securityUuid, () => []);
+      final shortLots = portShortLots.putIfAbsent(tx.securityUuid, () => Queue<_FifoLot>());
 
       switch (tx.type) {
         case PortfolioTransactionType.buy:
@@ -567,7 +567,7 @@ class _EnvelopeFilterEngine {
               final coverCost = remainingCost * (sLot.shares / remainingToBuy);
               remainingToBuy -= sLot.shares;
               remainingCost -= coverCost;
-              shortLots.removeAt(0);
+              shortLots.removeFirst();
             } else {
               final ratio = remainingToBuy / sLot.shares;
               sLot.costBasisBase -= sLot.costBasisBase * ratio;
@@ -594,7 +594,7 @@ class _EnvelopeFilterEngine {
             final lot = lots.first;
             if (lot.shares <= remaining + 1e-9) {
               remaining -= lot.shares;
-              lots.removeAt(0);
+              lots.removeFirst();
             } else {
               final ratio = remaining / lot.shares;
               lot.costBasisBase -= lot.costBasisBase * ratio;
@@ -618,7 +618,7 @@ class _EnvelopeFilterEngine {
                 costBasisBase: lot.costBasisBase,
               ));
               remaining -= lot.shares;
-              lots.removeAt(0);
+              lots.removeFirst();
             } else {
               final ratio = remaining / lot.shares;
               final costPart = lot.costBasisBase * ratio;
@@ -675,7 +675,7 @@ class _EnvelopeFilterEngine {
                 final coverCost = remainingCost * (sLot.shares / remainingIn);
                 remainingIn -= sLot.shares;
                 remainingCost -= coverCost;
-                shortLots.removeAt(0);
+                shortLots.removeFirst();
               } else {
                 final ratio = remainingIn / sLot.shares;
                 sLot.costBasisBase -= sLot.costBasisBase * ratio;

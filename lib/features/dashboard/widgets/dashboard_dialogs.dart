@@ -501,6 +501,27 @@ class _GlobalSearchSheet extends StatefulWidget {
 
 class _GlobalSearchSheetState extends State<_GlobalSearchSheet> {
   final TextEditingController _queryCtrl = TextEditingController();
+  late SecuritySearchIndex _secIndex;
+  TransactionSearchIndex? _txIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _secIndex = SecuritySearchIndex(widget.client.securities);
+  }
+
+  @override
+  void didUpdateWidget(covariant _GlobalSearchSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.client.securities, widget.client.securities) ||
+        !identical(oldWidget.allTxs, widget.allTxs) ||
+        oldWidget.client.securities.length != widget.client.securities.length) {
+      _secIndex = SecuritySearchIndex(widget.client.securities);
+    }
+    if (!identical(oldWidget.allTxs, widget.allTxs)) {
+      _txIndex = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -511,25 +532,19 @@ class _GlobalSearchSheetState extends State<_GlobalSearchSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final q = _queryCtrl.text.trim().toLowerCase();
-    final matchedSecs = q.isEmpty
-        ? widget.client.securities.take(6).toList()
-        : widget.client.securities
-            .where((s) =>
-                s.name.toLowerCase().contains(q) ||
-                (s.isin?.toLowerCase().contains(q) ?? false) ||
-                (s.tickerSymbol?.toLowerCase().contains(q) ?? false))
-            .take(8)
-            .toList();
-    final matchedTxs = q.isEmpty
-        ? const <UnifiedTransaction>[]
-        : widget.allTxs
-            .where((t) =>
-                t.title.toLowerCase().contains(q) ||
-                (t.note?.toLowerCase().contains(q) ?? false) ||
-                (!widget.discreet && t.amountNative.toStringAsFixed(2).contains(q)))
-            .take(6)
-            .toList();
+    final txIndex = _txIndex;
+    if (txIndex == null ||
+        !identical(txIndex.source, widget.allTxs) ||
+        txIndex.localeKey != l10n.localeName) {
+      _txIndex = TransactionSearchIndex(widget.allTxs, l10n: l10n);
+    }
+    final q = _queryCtrl.text;
+    final matchedSecs = _secIndex.search(q, limit: 8, emptyLimit: 6);
+    final matchedTxs = _txIndex!.searchGlobal(
+      query: q,
+      discreet: widget.discreet,
+      limit: 6,
+    );
 
     return DraggableScrollableSheet(
       expand: false,

@@ -47,8 +47,8 @@ class _StatementEngine {
       return a.uuid.compareTo(b.uuid);
     });
 
-    final lotsBySec = <String, List<_FifoLot>>{};
-    final shortLotsBySec = <String, List<_FifoLot>>{};
+    final lotsBySec = <String, Queue<_FifoLot>>{};
+    final shortLotsBySec = <String, Queue<_FifoLot>>{};
     final totalInvestedBySec = <String, double>{};
     final realizedBySec = <String, double>{};
     final feesBySec = <String, double>{};
@@ -78,8 +78,8 @@ class _StatementEngine {
     for (final tx in allPortTxs) {
       final secUuid = tx.securityUuid;
       firstTxBySec.putIfAbsent(secUuid, () => tx.date);
-      final lots = lotsBySec.putIfAbsent(secUuid, () => []);
-      final shortLots = shortLotsBySec.putIfAbsent(secUuid, () => []);
+      final lots = lotsBySec.putIfAbsent(secUuid, () => Queue<_FifoLot>());
+      final shortLots = shortLotsBySec.putIfAbsent(secUuid, () => Queue<_FifoLot>());
 
       final amountBase = PortfolioAnalyticsEngine._txAmountInBase(
         client,
@@ -146,7 +146,7 @@ class _StatementEngine {
                 }
                 remainingToBuy -= sLot.shares;
                 remainingCost -= coverCost;
-                shortLots.removeAt(0);
+                shortLots.removeFirst();
               } else {
                 final ratio = remainingToBuy / sLot.shares;
                 final proceedsPart = sLot.costBasisBase * ratio;
@@ -176,7 +176,7 @@ class _StatementEngine {
                 consumedCost += lot.costBasisBase;
                 soldLongShares += lot.shares;
                 remainingToSell -= lot.shares;
-                lots.removeAt(0);
+                lots.removeFirst();
               } else {
                 final ratio = remainingToSell / lot.shares;
                 final costPart = lot.costBasisBase * ratio;
@@ -242,7 +242,7 @@ class _StatementEngine {
                   }
                   remainingIn -= sLot.shares;
                   remainingCost -= coverCost;
-                  shortLots.removeAt(0);
+                  shortLots.removeFirst();
                 } else {
                   final ratio = remainingIn / sLot.shares;
                   final proceedsPart = sLot.costBasisBase * ratio;
@@ -291,7 +291,7 @@ class _StatementEngine {
               if (lot.shares <= remainingToTransfer + 1e-9) {
                 consumedCost += lot.costBasisBase;
                 remainingToTransfer -= lot.shares;
-                lots.removeAt(0);
+                lots.removeFirst();
               } else {
                 final ratio = remainingToTransfer / lot.shares;
                 final costPart = lot.costBasisBase * ratio;
@@ -467,13 +467,26 @@ class _StatementEngine {
     final tempPositions = <SecurityPosition>[];
 
     for (final sec in client.securities) {
-      final lots = lotsBySec[sec.uuid] ?? const [];
-      final shortLots = shortLotsBySec[sec.uuid] ?? const [];
-      final longShares = lots.fold(0.0, (s, l) => s + l.shares);
-      final shortShares = shortLots.fold(0.0, (s, l) => s + l.shares);
+      final lots = lotsBySec[sec.uuid];
+      final shortLots = shortLotsBySec[sec.uuid];
+      double longShares = 0.0;
+      double longCost = 0.0;
+      if (lots != null) {
+        for (final l in lots) {
+          longShares += l.shares;
+          longCost += l.costBasisBase;
+        }
+      }
+      double shortShares = 0.0;
+      double shortCost = 0.0;
+      if (shortLots != null) {
+        for (final l in shortLots) {
+          shortShares += l.shares;
+          shortCost += l.costBasisBase;
+        }
+      }
       final shares = longShares - shortShares;
-      final costBasis = lots.fold(0.0, (s, l) => s + l.costBasisBase) -
-          shortLots.fold(0.0, (s, l) => s + l.costBasisBase);
+      final costBasis = longCost - shortCost;
       final realized = realizedBySec[sec.uuid] ?? 0.0;
       totalRealized += realized;
 

@@ -71,7 +71,7 @@ class PortfolioClient {
   /// Bounded per-day resolved FX rate cache keyed by `(fromMajor, toMajor, dayKey)`.
   /// Invalidated whenever any FX rate is added, modified, or removed.
   final Map<(String, String, int), ({double rate, bool isFallback})> _fxResolvedDayCache = {};
-  static const int _maxFxResolvedCacheEntries = 8192;
+  static const int _maxFxResolvedCacheEntries = 65536;
 
   void _invalidateFxDerivedCaches() {
     _fxGraphCache = null;
