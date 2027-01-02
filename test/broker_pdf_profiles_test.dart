@@ -932,5 +932,65 @@ Net Amount: 400.00 USD
 ''';
       expect(BrokerPdfImporter.parseStatementText(ibkrUsSlashDate).date, DateTime(2025, 5, 15));
     });
+
+    test('Cross-branch seam regressions: DEGIRO linear-time ReDoS guard, ING FX quote-leg exclusion, Comdirect nach/vor Steuern', () {
+      // 1. DEGIRO hostile 10KB digit & alternating whitespace rows stay strictly linear (< 250ms)
+      final hostileDigits = 'DEGIRO B.V.\n15-05-2025 Apple US0378331005 10 ${'9' * 10000}';
+      final hostileSpaces = 'DEGIRO B.V.\n15-05-2025 Apple US0378331005 10 ${' \t' * 5000}';
+      final sw = Stopwatch()..start();
+      BrokerPdfImporter.parseAllTransactions(hostileDigits);
+      BrokerPdfImporter.parseAllTransactions(hostileSpaces);
+      sw.stop();
+      expect(
+        sw.elapsedMilliseconds,
+        lessThan(500),
+        reason: 'DEGIRO token regex must stay O(N) on hostile inputs (took ${sw.elapsedMilliseconds}ms)',
+      );
+
+      // 2. ING-DiBa FX line "(EUR/USD: 1,0850) 46,08 EUR" must NOT misread USD from EUR/USD
+      const ingFxDiv = '''
+ING-DiBa AG
+Dividendengutschrift
+Apple Inc.
+ISIN: US0378331005
+Stück: 50
+Ex-Tag: 15.05.2025
+Umgerechnet zum Devisenkurs (EUR/USD: 1,0850) 46,08 EUR
+Quellensteuer 6,91 EUR
+Gesamtbetrag zu Ihren Gunsten 39,17 EUR
+''';
+      final ingParsed = BrokerPdfImporter.parseStatementText(ingFxDiv);
+      expect(ingParsed.currencyCode, 'EUR');
+      expect(ingParsed.grossAmount, closeTo(46.08, 1e-2));
+      expect(ingParsed.totalAmount, closeTo(39.17, 1e-2));
+
+      // 3. Comdirect "vor Steuern" vs "nach Steuern" selects post-tax net totalAmount
+      const comdirectBoth = '''
+comdirect – eine Marke der Commerzbank AG
+Ertragsgutschrift
+Apple Inc.
+ISIN: US0378331005
+Stück: 10
+Valuta: 16.05.2025
+Zu Ihren Gunsten vor Steuern: 100,00 EUR
+Kapitalertragsteuer: 25,00 EUR
+Solidaritätszuschlag: 1,38 EUR
+Zu Ihren Gunsten nach Steuern: 73,62 EUR
+''';
+      final cdParsed = BrokerPdfImporter.parseStatementText(comdirectBoth);
+      expect(cdParsed.totalAmount, closeTo(73.62, 1e-2));
+      expect(cdParsed.taxes, closeTo(26.38, 1e-2));
+
+      const comdirectOnlyNach = '''
+comdirect – eine Marke der Commerzbank AG
+Ertragsgutschrift
+Apple Inc.
+ISIN: US0378331005
+Stück: 10
+Valuta: 16.05.2025
+Zu Ihren Gunsten nach Steuern: 73,62 EUR
+''';
+      expect(BrokerPdfImporter.parseStatementText(comdirectOnlyNach).totalAmount, closeTo(73.62, 1e-2));
+    });
   });
 }

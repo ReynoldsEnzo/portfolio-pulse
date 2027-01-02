@@ -44,10 +44,11 @@ class ExtractedFxDetails {
 /// (always attach leading whitespace *inside* each optional group) so Irregexp
 /// guarantees strict linear-time matching even on hostile repetitive whitespace.
 class BrokerPdfParsingUtils {
-  /// Matches currency symbols and ISO codes while excluding FX pair prefixes
-  /// like `EUR/USD` so `1,0850 EUR/USD` is never misread as `1.0850 EUR`.
+  /// Matches currency symbols and ISO codes while excluding both base and quote
+  /// legs of ISO FX pairs (e.g., `EUR/USD`, `EUR / USD`) so FX rate lines are
+  /// never misread as currency-labeled monetary amounts.
   static const String currencyTokenCore =
-      r'(?:(?<![A-Za-z])(?:US\$|CA\$|C\$|AU\$|A\$|HK\$|SG\$|S\$|NZ\$|MX\$|R\$|\$)|(?<![A-Za-z])(?:EUR|USD|CHF|GBP|GBX|GBp|CAD|JPY|AUD|SEK|NOK|DKK|PLN|HKD|SGD|NZD|ZAR|ZAc|ILS|ILA|USc|MXN|BRL)(?!(?:[A-Za-z]|[ \t]*\/[ \t]*[A-Za-z]{3}\b))|(?<![A-Za-z])sFr\.?(?![A-Za-z])|[€£¥])';
+      r'(?:(?<![A-Za-z])(?:US\$|CA\$|C\$|AU\$|A\$|HK\$|SG\$|S\$|NZ\$|MX\$|R\$|\$)|(?<![A-Za-z])(?<![A-Za-z]{3}\/)(?<![A-Za-z]{3} \/ )(?:EUR|USD|CHF|GBP|GBX|GBp|CAD|JPY|AUD|SEK|NOK|DKK|PLN|HKD|SGD|NZD|ZAR|ZAc|ILS|ILA|USc|MXN|BRL)(?!(?:[A-Za-z]|[ \t]*\/[ \t]*[A-Za-z]{3}\b))|(?<![A-Za-z])sFr\.?(?![A-Za-z])|[€£¥])';
 
   /// Matches a single formatted monetary number strictly on ONE line (never crosses `\n` or `\t`):
   /// - Apostrophe thousands (Swiss): `1'234.56`, `1’234,56`, `12'345`

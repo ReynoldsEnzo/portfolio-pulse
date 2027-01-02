@@ -832,5 +832,139 @@ void main() {
       expect(diffData!.resolvedLocalPassword, 'shared-prompt-pwd');
       expect(diffData.resolvedRemotePassword, 'shared-prompt-pwd');
     });
+
+    test('saveLocalCopyAndPullRemote captures concurrent local edit in savedCopy and clears isSyncing on copy failure', () async {
+      final localClient = _makeClientWithDeposit(1000.0, txUuid: 'tx-l1');
+      final remoteClient = _makeClientWithDeposit(2500.0, txUuid: 'tx-r1');
+      final localBytes = PortfolioXmlCodec.encodeBytes(localClient, format: PortfolioFileFormat.xml);
+      final remoteBytes = PortfolioXmlCodec.encodeBytes(remoteClient, format: PortfolioFileFormat.xml);
+
+      final storage = PortfolioStorageRepository(
+        baseDirOverride: tempDir,
+        backupExclusionOverride: (_) async => true,
+      );
+      final vault = _MemVault();
+      final prefs = _MemPrefs();
+      final (entry, importedClient) = await storage.importBytes(
+        displayName: 'Concurrent Local Edit',
+        bytes: localBytes,
+        driveFileId: 'drive-concurrent',
+      );
+      final controller = PortfolioController(
+        storage: storage,
+        vault: vault,
+        preferences: prefs,
+        autoInit: false,
+      );
+      controller.applyLoadedSession(
+        client: importedClient,
+        entry: entry,
+        entries: [entry],
+      );
+
+      // Transport triggers a concurrent local mutation while downloading remote bytes
+      final concurrentDrive = _CallbackDriveTransport(
+        remoteBytes,
+        onDownloadStart: () async {
+          await controller.mutateClient((c) {
+            final tx = AccountTransaction(
+              uuid: 'tx-concurrent',
+              date: DateTime(2025, 6, 2),
+              currencyCode: 'EUR',
+              amountRaw: PpScale.doubleToAmount(777.0),
+              type: AccountTransactionType.deposit,
+            );
+            c.accounts.first.transactions.add(tx);
+            return () => c.accounts.first.transactions.remove(tx);
+          });
+        },
+      );
+      final coordinator = SyncCoordinator(
+        controller: controller,
+        storage: storage,
+        vault: vault,
+        preferences: prefs,
+        driveTransport: concurrentDrive,
+      );
+
+      final res = await coordinator.saveLocalCopyAndPullRemote(
+        source: SyncConflictSource.googleDrive,
+        remoteId: 'drive-concurrent',
+      );
+      expect(res, isNotNull);
+      // Saved local copy MUST include the concurrent 777 EUR edit!
+      final loadedCopy = await storage.loadFromEntry(res!.savedLocalCopy);
+      expect(
+        loadedCopy.client.accounts.first.transactions.any((t) => t.uuid == 'tx-concurrent'),
+        isTrue,
+      );
+      // Active portfolio now reflects the remote 2500 EUR version and isSyncing is false
+      expect(controller.currentState.isSyncing, isFalse);
+      expect(
+        controller.currentState.client!.accounts.first.transactions.any((t) => t.uuid == 'tx-r1'),
+        isTrue,
+      );
+
+      // Failing saveLocalCopyFromBytes must NEVER leave isSyncing stuck true
+      final failingStorage = _FailingCopyStorage(baseDirOverride: tempDir);
+      final (entry2, imported2) = await failingStorage.importBytes(
+        displayName: 'Fail Copy',
+        bytes: localBytes,
+        driveFileId: 'drive-fail-copy',
+      );
+      final controller2 = PortfolioController(
+        storage: failingStorage,
+        vault: vault,
+        preferences: prefs,
+        autoInit: false,
+      );
+      controller2.applyLoadedSession(
+        client: imported2,
+        entry: entry2,
+        entries: [entry2],
+      );
+      final coordinator2 = SyncCoordinator(
+        controller: controller2,
+        storage: failingStorage,
+        vault: vault,
+        preferences: prefs,
+        driveTransport: _FakeDriveTransport(remoteBytes),
+      );
+      await expectLater(
+        coordinator2.saveLocalCopyAndPullRemote(
+          source: SyncConflictSource.googleDrive,
+          remoteId: 'drive-fail-copy',
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(controller2.currentState.isSyncing, isFalse);
+    });
   });
+}
+
+class _CallbackDriveTransport extends _FakeDriveTransport {
+  final Future<void> Function() onDownloadStart;
+
+  _CallbackDriveTransport(super.remoteBytes, {required this.onDownloadStart});
+
+  @override
+  Future<(RemoteSyncFile, Uint8List)> downloadFile(String remoteId) async {
+    await onDownloadStart();
+    return super.downloadFile(remoteId);
+  }
+}
+
+class _FailingCopyStorage extends PortfolioStorageRepository {
+  _FailingCopyStorage({required super.baseDirOverride})
+      : super(backupExclusionOverride: (_) async => true);
+
+  @override
+  Future<PortfolioFileEntry> saveLocalCopyFromBytes({
+    required String displayName,
+    required Uint8List bytes,
+    required PortfolioFileFormat format,
+    String? zipEntryName,
+  }) async {
+    throw const FileSystemException('Simulated disk full during local copy');
+  }
 }

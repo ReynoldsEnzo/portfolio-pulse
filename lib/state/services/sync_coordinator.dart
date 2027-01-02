@@ -403,6 +403,7 @@ class SyncCoordinator {
     String? driveFileId,
     String? driveLastSyncedMd5,
     DateTime? driveModifiedTime,
+    String? expectedLocalMd5,
     int? expectedEpoch,
     String? expectedEntryId,
   }) async {
@@ -440,6 +441,7 @@ class SyncCoordinator {
             driveLastSyncedMd5: driveLastSyncedMd5,
             webdavLastSyncedMd5: webdavLastSyncedMd5,
             lastSyncedRemoteModified: driveModifiedTime,
+            expectedLocalMd5: expectedLocalMd5,
           );
           if (decoded.format.isEncrypted) {
             if (pwd != null) {
@@ -470,6 +472,15 @@ class SyncCoordinator {
             bumpEpoch: true,
           );
           return true;
+        } on LocalFileChangedException {
+          AppLogger.warn(
+            'Storage',
+            'Aborted in-place portfolio replace because local file changed concurrently',
+          );
+          if (ctx.isSameSession(startEpoch, entryId)) {
+            ctx.updateState((s) => s.copyWith(isSyncing: false));
+          }
+          return false;
         } on SafConflictException catch (e) {
           AppLogger.warn('SAF', 'External SAF conflict during in-place portfolio replace', e);
           if (ctx.isSameSession(startEpoch, entryId)) {
@@ -507,6 +518,7 @@ class SyncCoordinator {
 
   Future<bool> resolveSafConflictKeepExternal({
     String? password,
+    String? expectedLocalMd5,
     int? expectedEpoch,
     String? expectedEntryId,
   }) async {
@@ -525,6 +537,14 @@ class SyncCoordinator {
           (s) => s.copyWith(isUpdatingQuotes: false, isSyncing: true, clearError: true),
         );
         try {
+          if (expectedLocalMd5 != null) {
+            final (_, _, currentLocalMd5) = await storage.readLatestEntryAndBytesMd5(entry);
+            if (!ctx.isSameSession(startEpoch, entryId)) return false;
+            if (currentLocalMd5 != expectedLocalMd5) {
+              ctx.updateState((s) => s.copyWith(isSyncing: false));
+              return false;
+            }
+          }
           final decoded = await storage.loadFromEntry(
             entry,
             password: pwd,
@@ -1524,19 +1544,53 @@ class SyncCoordinator {
           return null;
         }
 
-        // Step 3: Persist standalone unlinked local copy now that remote is verified.
-        final now = DateTime.now();
-        final dateTag =
-            '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-        final suffix = copyLabel ?? currentAppL10n.conflictDiffLocalCopyTag;
-        final copyName = '${snap.entry.name} ($suffix $dateTag)';
+        // Step 3: Re-snapshot latest disk bytes + MD5 under the actor lock right before
+        // persisting the local copy so any local edits made during Step 2's network fetch
+        // are guaranteed to be preserved in savedCopy, and clear isSyncing on any error.
+        late final PortfolioFileEntry savedCopy;
+        late final String copyLocalMd5;
+        try {
+          final freshSnap = await _controller.runActorCommandIfCurrent(
+            (ctx) async {
+              final active = ctx.activeEntry;
+              if (active == null) return null;
+              final (diskEntry, bytes, digest) = await storage.readLatestEntryAndBytesMd5(active);
+              if (!ctx.isSameSession(epoch, entryId)) return null;
+              return (
+                entry: diskEntry,
+                bytes: bytes,
+                localMd5: digest,
+              );
+            },
+            expectedEpoch: epoch,
+            expectedEntryId: entryId,
+          );
+          if (freshSnap == null || !_controller.isSameSession(epoch, entryId)) {
+            if (_controller.isSameSession(epoch, entryId)) {
+              _controller.updateState((s) => s.copyWith(isSyncing: false));
+            }
+            return null;
+          }
+          copyLocalMd5 = freshSnap.localMd5;
 
-        final savedCopy = await storage.saveLocalCopyFromBytes(
-          displayName: copyName,
-          bytes: snap.bytes,
-          format: snap.entry.format,
-          zipEntryName: snap.entry.zipEntryName,
-        );
+          final now = DateTime.now();
+          final dateTag =
+              '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+          final suffix = copyLabel ?? currentAppL10n.conflictDiffLocalCopyTag;
+          final copyName = '${freshSnap.entry.name} ($suffix $dateTag)';
+
+          savedCopy = await storage.saveLocalCopyFromBytes(
+            displayName: copyName,
+            bytes: freshSnap.bytes,
+            format: freshSnap.entry.format,
+            zipEntryName: freshSnap.entry.zipEntryName,
+          );
+        } catch (_) {
+          if (_controller.isSameSession(epoch, entryId)) {
+            _controller.updateState((s) => s.copyWith(isSyncing: false));
+          }
+          rethrow;
+        }
         if (savedCopy.format.isEncrypted && effectiveLocalPwd != null) {
           try {
             await vault.savePortfolioPassword(savedCopy.id, effectiveLocalPwd);
@@ -1556,11 +1610,20 @@ class SyncCoordinator {
           } catch (_) {}
           try {
             final cleanedEntries = await storage.listEntries();
-            _controller.updateState((s) => s.copyWith(entries: cleanedEntries));
-          } catch (_) {}
+            _controller.updateState(
+              (s) => s.copyWith(
+                entries: cleanedEntries,
+                isSyncing: _controller.isSameSession(epoch, entryId) ? false : s.isSyncing,
+              ),
+            );
+          } catch (_) {
+            if (_controller.isSameSession(epoch, entryId)) {
+              _controller.updateState((s) => s.copyWith(isSyncing: false));
+            }
+          }
         }
 
-        // Step 4: Commit remote payload atomically under actor & epoch guards.
+        // Step 4: Commit remote payload atomically under actor, epoch, and expectedLocalMd5 guards.
         try {
           switch (source) {
             case SyncConflictSource.googleDrive:
@@ -1573,6 +1636,7 @@ class SyncCoordinator {
                 driveFileId: fileInfo.remoteId,
                 driveLastSyncedMd5: fileInfo.versionTag ?? downloadedMd5,
                 driveModifiedTime: fileInfo.modifiedTime,
+                expectedLocalMd5: copyLocalMd5,
                 expectedEpoch: epoch,
                 expectedEntryId: entryId,
               );
@@ -1596,6 +1660,7 @@ class SyncCoordinator {
                 webdavEtag: fileInfo.versionTag,
                 clearWebdavEtag: fileInfo.versionTag == null,
                 webdavLastSyncedMd5: downloadedMd5,
+                expectedLocalMd5: copyLocalMd5,
                 expectedEpoch: epoch,
                 expectedEntryId: entryId,
               );
@@ -1611,6 +1676,7 @@ class SyncCoordinator {
             case SyncConflictSource.saf:
               final committed = await resolveSafConflictKeepExternal(
                 password: effectiveRemotePwd,
+                expectedLocalMd5: copyLocalMd5,
                 expectedEpoch: epoch,
                 expectedEntryId: entryId,
               );

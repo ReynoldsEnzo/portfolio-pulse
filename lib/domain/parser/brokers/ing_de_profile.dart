@@ -104,14 +104,17 @@ class IngDeProfile implements BrokerPdfProfile {
     ),
     // Matches "Umgerechnet zum Devisenkurs (EUR/USD: 1,0850) 46,08 EUR" while
     // NEVER matching the FX rate itself ("Umgerechnet zum Devisenkurs: 1,0850 EUR/USD")
-    // because currencyTokenCore excludes ISO/ISO FX pairs like EUR/USD!
+    // because currencyTokenCore excludes both legs of ISO/ISO FX pairs like EUR/USD,
+    // and keeping the trailing currency in a positive lookahead lets currencyNearMatch
+    // read the exact trailing settlement currency directly.
     RegExp(
       r'\bumgerechnet[ \t]+zum[ \t]+devisenkurs[ \t]*\([^)\n]{1,35}\)' +
           BrokerPdfParsingUtils.labelDelimiter +
           BrokerPdfParsingUtils.optionalSignAndCurrency +
           BrokerPdfParsingUtils.moneyNumberPattern +
-          r'[ \t]*' +
-          BrokerPdfParsingUtils.currencyTokenCore,
+          r'(?=[ \t]*' +
+          BrokerPdfParsingUtils.currencyTokenCore +
+          r')',
       caseSensitive: false,
     ),
     ...BrokerPdfParsingUtils.defaultGrossTotalRegexes,

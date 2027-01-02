@@ -68,8 +68,9 @@ class ComdirectProfile implements BrokerPdfProfile {
   ];
 
   static final List<RegExp> _totalRegexes = [
+    // Priority 1: explicit net / post-tax totals (excluding pre-tax "vor Steuern").
     RegExp(
-      r'\b(?:zu[ \t]+ihren[ \t]+(?:lasten|gunsten)|endbetrag|gesamtbetrag|auszahlungsbetrag|gutschrift|belastung)\b(?:[ \t]+vor[ \t]+steuern)?' +
+      r'\b(?:zu[ \t]+ihren[ \t]+(?:lasten|gunsten)|endbetrag|gesamtbetrag|auszahlungsbetrag|gutschrift|belastung)\b(?:[ \t]+nach[ \t]+steuern)?(?![ \t]+vor[ \t]+steuern\b)' +
           BrokerPdfParsingUtils.labelDelimiter +
           BrokerPdfParsingUtils.optionalSignAndCurrency +
           BrokerPdfParsingUtils.moneyNumberPattern +
@@ -77,6 +78,15 @@ class ComdirectProfile implements BrokerPdfProfile {
       caseSensitive: false,
     ),
     ...BrokerPdfParsingUtils.defaultTotalRegexes,
+    // Fallback: "vor Steuern" only when no net/post-tax total line exists (e.g. tax-free buys).
+    RegExp(
+      r'\b(?:zu[ \t]+ihren[ \t]+(?:lasten|gunsten)|endbetrag|gesamtbetrag|auszahlungsbetrag|gutschrift|belastung)[ \t]+vor[ \t]+steuern\b' +
+          BrokerPdfParsingUtils.labelDelimiter +
+          BrokerPdfParsingUtils.optionalSignAndCurrency +
+          BrokerPdfParsingUtils.moneyNumberPattern +
+          r'(?![ \t]*(?:%|st\.?|st[üu]ck|stk\.?)\b)',
+      caseSensitive: false,
+    ),
   ];
 
   static final List<RegExp> _grossRegexes = [

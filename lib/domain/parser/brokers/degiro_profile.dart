@@ -97,9 +97,11 @@ class DegiroProfile implements BrokerPdfProfile {
     ...BrokerPdfParsingUtils.defaultGrossTotalRegexes,
   ];
 
-  // Tabular tokens strictly use tabularNumberPattern (no space-thousands)
+  // Tabular tokens strictly use tabularNumberPattern (no space-thousands).
+  // Keep optional whitespace strictly inside the optional sign group and prevent
+  // mid-number restarts so hostile digit/whitespace runs stay strictly O(N).
   static final RegExp _currencyAmountTokenRegex = RegExp(
-    r'([-−+])?[ \t]*' +
+    r"(?<![0-9.,'’])(?:([-−+])[ \t]*)?" +
         BrokerPdfParsingUtils.tabularNumberPattern +
         r'[ \t]*(' +
         BrokerPdfParsingUtils.currencyTokenCore +
