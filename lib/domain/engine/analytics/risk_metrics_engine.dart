@@ -83,13 +83,18 @@ class _RiskMetricsEngine {
       return sum;
     }
 
-    double dNpv(double u) {
-      double sum = 0.0;
+    (double, double) npvAndDerivative(double u) {
+      double f = 0.0;
+      double df = 0.0;
       for (int i = 0; i < amounts.length; i++) {
-        if (taus[i] == 0.0) continue;
-        sum -= taus[i] * amounts[i] * exp(-u * taus[i]);
+        final tau = taus[i];
+        final term = amounts[i] * exp(-u * tau);
+        f += term;
+        if (tau != 0.0) {
+          df -= tau * term;
+        }
       }
-      return sum;
+      return (f, df);
     }
 
     double? toLogRate(double u) {
@@ -101,10 +106,9 @@ class _RiskMetricsEngine {
     double? tryNewton(double startU) {
       double u = startU;
       for (int iter = 0; iter < 80; iter++) {
-        final f = npv(u);
+        final (f, df) = npvAndDerivative(u);
         if (!f.isFinite) return null;
         if (f.abs() < 1e-12) return u;
-        final df = dNpv(u);
         if (!df.isFinite || df.abs() < 1e-15) return null;
         final step = (f / df).clamp(-5.0, 5.0);
         final next = u - step;

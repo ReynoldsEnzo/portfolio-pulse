@@ -1,4 +1,6 @@
+import 'dart:collection';
 import 'dart:math';
+import 'dart:typed_data';
 import '../../core/l10n/l10n_ext.dart';
 import '../models/portfolio_models.dart';
 
@@ -494,15 +496,22 @@ class PortfolioAnalyticsEngine {
     }
     unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
     unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+    // Group unmatched inbound transfers by securityUuid so pairing stays O(U)
+    // instead of scanning all unmatched transfers quadratically.
+    final unmatchedInsBySec = <String, List<int>>{};
+    for (int i = 0; i < unmatchedIns.length; i++) {
+      unmatchedInsBySec.putIfAbsent(unmatchedIns[i].$2.securityUuid, () => []).add(i);
+    }
     final usedIns = <int>{};
     for (final (outPort, outTx) in unmatchedOuts) {
+      final candidates = unmatchedInsBySec[outTx.securityUuid];
+      if (candidates == null) continue;
       int bestIdx = -1;
       int bestScore = 1 << 30;
-      for (int i = 0; i < unmatchedIns.length; i++) {
+      for (final i in candidates) {
         if (usedIns.contains(i)) continue;
         final (inPort, inTx) = unmatchedIns[i];
         if (inPort.uuid == outPort.uuid) continue;
-        if (inTx.securityUuid != outTx.securityUuid) continue;
         if ((inTx.shares - outTx.shares).abs() > 1e-6) continue;
         final deltaDays = _calendarDaysBetween(outTx.date, inTx.date);
         if (deltaDays.abs() > 30) continue;
@@ -691,16 +700,26 @@ class PortfolioAnalyticsEngine {
     }
     unmatchedOuts.sort((a, b) => a.$2.date.compareTo(b.$2.date));
     unmatchedIns.sort((a, b) => a.$2.date.compareTo(b.$2.date));
+    // Group unmatched inbound account transfers by (majorCurrency, divisor, amountRaw)
+    // to eliminate O(U^2) scanning on large unmatched transfer sets.
+    final unmatchedInsByKey = <(String, double, int), List<int>>{};
+    for (int i = 0; i < unmatchedIns.length; i++) {
+      final u = PortfolioClient.resolveCurrencyUnit(unmatchedIns[i].$2.currencyCode);
+      unmatchedInsByKey
+          .putIfAbsent((u.major, u.divisor, unmatchedIns[i].$2.amountRaw), () => [])
+          .add(i);
+    }
     final usedIns = <int>{};
     for (final (outAcc, outTx) in unmatchedOuts) {
+      final u = PortfolioClient.resolveCurrencyUnit(outTx.currencyCode);
+      final candidates = unmatchedInsByKey[(u.major, u.divisor, outTx.amountRaw)];
+      if (candidates == null) continue;
       int bestIdx = -1;
       int bestScore = 1 << 30;
-      for (int i = 0; i < unmatchedIns.length; i++) {
+      for (final i in candidates) {
         if (usedIns.contains(i)) continue;
         final (inAcc, inTx) = unmatchedIns[i];
         if (inAcc.uuid == outAcc.uuid) continue;
-        if (!PortfolioClient.isSameCurrencyUnit(inTx.currencyCode, outTx.currencyCode)) continue;
-        if (inTx.amountRaw != outTx.amountRaw) continue;
         final deltaDays = _calendarDaysBetween(outTx.date, inTx.date);
         if (deltaDays.abs() > 30) continue;
         final score = deltaDays >= 0 ? deltaDays : 100 + deltaDays.abs();

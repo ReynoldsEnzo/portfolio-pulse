@@ -1,5 +1,77 @@
 part of '../portfolio_analytics.dart';
 
+/// O(1)-amortized monotonic price cursor for sequential day-by-day valuation.
+/// Produces exact parity with [Security.getPriceOnOrNull] while eliminating
+/// hundreds of thousands of binary searches and `_dayKey` recomputations on
+/// multi-year, multi-security portfolios.
+class _MonotonicPriceCursor {
+  final List<SecurityPrice> _prices;
+  final Int32List _dayKeys;
+  final int _latestKey;
+  final double _latestVal;
+  final bool _hasLatest;
+  int _idx = -1;
+  int _lastQueryKey = -1;
+
+  _MonotonicPriceCursor(Security sec)
+      : _prices = sec.prices,
+        _dayKeys = _buildDayKeys(sec.prices),
+        _hasLatest = sec.latest != null,
+        _latestKey = sec.latest != null ? PortfolioAnalyticsEngine._dayKey(sec.latest!.date) : -1,
+        _latestVal = sec.latest != null ? sec.latest!.value : 0.0;
+
+  static Int32List _buildDayKeys(List<SecurityPrice> prices) {
+    final keys = Int32List(prices.length);
+    for (int i = 0; i < prices.length; i++) {
+      keys[i] = PortfolioAnalyticsEngine._dayKey(prices[i].date);
+    }
+    return keys;
+  }
+
+  double? priceOnKey(int targetKey) {
+    final n = _dayKeys.length;
+    if (n > 0) {
+      if (targetKey < _lastQueryKey) {
+        int lo = 0;
+        int hi = n - 1;
+        int best = -1;
+        while (lo <= hi) {
+          final mid = (lo + hi) >> 1;
+          if (_dayKeys[mid] <= targetKey) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        _idx = best;
+      } else {
+        while (_idx + 1 < n && _dayKeys[_idx + 1] <= targetKey) {
+          _idx++;
+        }
+      }
+      _lastQueryKey = targetKey;
+    }
+
+    final bestKey = _idx >= 0 ? _dayKeys[_idx] : -1;
+    if (_hasLatest && _latestKey <= targetKey && (_idx < 0 || _latestKey >= bestKey)) {
+      return _latestVal;
+    }
+    return _idx >= 0 ? _prices[_idx].value : null;
+  }
+
+  /// Exact equivalent of `sec.getPriceOnOrNull(prevDay)` called immediately after
+  /// [priceOnKey] for `curDay` (`prevDayKey` = `curDay - 1 calendar day`), in O(1).
+  double? priceOnPrevDayKey(int prevDayKey) {
+    final prevIdx = (_idx >= 0 && _dayKeys[_idx] > prevDayKey) ? _idx - 1 : _idx;
+    final bestKey = prevIdx >= 0 ? _dayKeys[prevIdx] : -1;
+    if (_hasLatest && _latestKey <= prevDayKey && (prevIdx < 0 || _latestKey >= bestKey)) {
+      return _latestVal;
+    }
+    return prevIdx >= 0 ? _prices[prevIdx].value : null;
+  }
+}
+
 class _PerformanceEngine {
   /// Computes full daily performance report: TTWROR, annualized TTWROR, IRR/TRI,
   /// daily valuation & invested capital curve, volatility, max drawdown, and monthly heatmap.
@@ -105,7 +177,12 @@ class _PerformanceEngine {
     }
 
     final securityByUuid = {for (final s in client.securities) s.uuid: s};
+    final priceCursorBySecUuid = {
+      for (final s in client.securities) s.uuid: _MonotonicPriceCursor(s),
+    };
     final accountByUuid = {for (final a in client.accounts) a.uuid: a};
+    final trimmedBaseCurr = client.baseCurrency.trim();
+    final dayFxToBase = <String, double>{};
 
     final sharesBySec = <String, double>{};
     final inTransitSharesBySec = <String, double>{};
@@ -375,42 +452,64 @@ class _PerformanceEngine {
       cumulativeInvested += dayInvestedDelta;
 
       // Compute end-of-day valuation (including in-transit assets for delayed internal transfers)
+      dayFxToBase.clear();
+      double convertDayToBase(double amount, String fromCurr) {
+        final fTrim = fromCurr.trim();
+        if (fTrim.isEmpty || trimmedBaseCurr.isEmpty || fTrim == trimmedBaseCurr) {
+          return amount;
+        }
+        final cached = dayFxToBase[fTrim];
+        if (cached != null) return amount * cached;
+        final rate = client.getExchangeRate(fTrim, trimmedBaseCurr, cur);
+        dayFxToBase[fTrim] = rate;
+        return amount * rate;
+      }
+
       double secVal = 0.0;
       final isWeekend = cur.weekday == DateTime.saturday || cur.weekday == DateTime.sunday;
-      final prevDay = isWeekend ? DateTime(cur.year, cur.month, cur.day - 1) : cur;
+      final prevDayKey = isWeekend
+          ? PortfolioAnalyticsEngine._dayKey(DateTime(cur.year, cur.month, cur.day - 1))
+          : curKey;
       bool hasWeekendSecurityPriceMove = false;
-      final allSecUuids = {...sharesBySec.keys, ...inTransitSharesBySec.keys};
-      for (final secUuid in allSecUuids) {
-        final effectiveShares =
-            (sharesBySec[secUuid] ?? 0.0) + (inTransitSharesBySec[secUuid] ?? 0.0);
-        if (effectiveShares.abs() > 1e-8) {
-          final sec = securityByUuid[secUuid];
-          if (sec != null) {
-            final quotedNative = sec.getPriceOnOrNull(cur);
-            if (quotedNative != null) {
-              final nativeVal = effectiveShares * quotedNative;
-              secVal += client.convertCurrency(nativeVal, sec.currencyCode, client.baseCurrency, cur);
-              if (isWeekend && !hasWeekendSecurityPriceMove) {
-                final prevQuotedNative = sec.getPriceOnOrNull(prevDay);
-                if (prevQuotedNative != null &&
-                    (quotedNative - prevQuotedNative).abs() > 1e-12) {
-                  hasWeekendSecurityPriceMove = true;
-                }
-              }
-            } else {
-              // Purchase predates available quote history: value at last execution price
-              // in the security's native currency converted at [cur]'s FX rate so FX
-              // appreciation/depreciation is accurately captured without fabricating quotes.
-              final fallbackUnitNative = lastTxPriceNativeBySec[secUuid];
-              if (fallbackUnitNative != null) {
-                secVal += client.convertCurrency(
-                  effectiveShares * fallbackUnitNative,
-                  sec.currencyCode,
-                  client.baseCurrency,
-                  cur,
-                );
-              }
+
+      void valuateSecurity(String secUuid, double effectiveShares) {
+        if (effectiveShares.abs() <= 1e-8) return;
+        final sec = securityByUuid[secUuid];
+        if (sec == null) return;
+        final cursor = priceCursorBySecUuid[secUuid];
+        final quotedNative = cursor != null ? cursor.priceOnKey(curKey) : sec.getPriceOnOrNull(cur);
+        if (quotedNative != null) {
+          secVal += convertDayToBase(effectiveShares * quotedNative, sec.currencyCode);
+          if (isWeekend && !hasWeekendSecurityPriceMove) {
+            final prevQuotedNative = cursor != null
+                ? cursor.priceOnPrevDayKey(prevDayKey)
+                : sec.getPriceOnOrNull(DateTime(cur.year, cur.month, cur.day - 1));
+            if (prevQuotedNative != null && (quotedNative - prevQuotedNative).abs() > 1e-12) {
+              hasWeekendSecurityPriceMove = true;
             }
+          }
+        } else {
+          // Purchase predates available quote history: value at last execution price
+          // in the security's native currency converted at [cur]'s FX rate so FX
+          // appreciation/depreciation is accurately captured without fabricating quotes.
+          final fallbackUnitNative = lastTxPriceNativeBySec[secUuid];
+          if (fallbackUnitNative != null) {
+            secVal += convertDayToBase(effectiveShares * fallbackUnitNative, sec.currencyCode);
+          }
+        }
+      }
+
+      if (inTransitSharesBySec.isEmpty) {
+        for (final entry in sharesBySec.entries) {
+          valuateSecurity(entry.key, entry.value);
+        }
+      } else {
+        for (final entry in sharesBySec.entries) {
+          valuateSecurity(entry.key, entry.value + (inTransitSharesBySec[entry.key] ?? 0.0));
+        }
+        for (final entry in inTransitSharesBySec.entries) {
+          if (!sharesBySec.containsKey(entry.key)) {
+            valuateSecurity(entry.key, entry.value);
           }
         }
       }
@@ -420,13 +519,13 @@ class _PerformanceEngine {
         if (bal.abs() > 1e-6) {
           final acc = accountByUuid[accUuid];
           if (acc != null) {
-            cashVal += client.convertCurrency(bal, acc.currencyCode, client.baseCurrency, cur);
+            cashVal += convertDayToBase(bal, acc.currencyCode);
           }
         }
       });
       inTransitCashByCurr.forEach((curr, bal) {
         if (bal.abs() > 1e-6) {
-          cashVal += client.convertCurrency(bal, curr, client.baseCurrency, cur);
+          cashVal += convertDayToBase(bal, curr);
         }
       });
 

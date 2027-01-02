@@ -1,14 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/l10n/generated/app_localizations.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/fintech_widgets.dart';
 import '../../domain/engine/portfolio_analytics.dart';
 import '../../state/portfolio_providers.dart';
 import 'transaction_editor_screen.dart';
-
-enum _TxFilter { all, trades, dividends, cash }
+import 'transaction_search_index.dart';
 
 class TransactionsScreen extends ConsumerStatefulWidget {
   const TransactionsScreen({super.key});
@@ -18,8 +18,34 @@ class TransactionsScreen extends ConsumerStatefulWidget {
 }
 
 class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
-  _TxFilter _filter = _TxFilter.all;
+  TransactionFilterKind _filter = TransactionFilterKind.all;
   String _query = '';
+
+  TransactionSearchIndex? _searchIndex;
+  TransactionFilterKind? _cachedFilter;
+  String? _cachedQuery;
+  List<UnifiedTransaction> _cachedFiltered = const [];
+
+  List<UnifiedTransaction> _resolveFiltered(
+    List<UnifiedTransaction> allTxs,
+    AppLocalizations l10n,
+  ) {
+    final index = _searchIndex;
+    final needsReindex = index == null ||
+        !identical(index.source, allTxs) ||
+        index.localeKey != l10n.localeName;
+    if (needsReindex) {
+      _searchIndex = TransactionSearchIndex(allTxs, l10n: l10n);
+      _cachedFilter = null;
+      _cachedQuery = null;
+    }
+    if (_cachedFilter != _filter || _cachedQuery != _query) {
+      _cachedFiltered = _searchIndex!.filter(filter: _filter, query: _query);
+      _cachedFilter = _filter;
+      _cachedQuery = _query;
+    }
+    return _cachedFiltered;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,30 +55,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
 
-    final filtered = allTxs.where((tx) {
-      final matchesFilter = switch (_filter) {
-        _TxFilter.all => true,
-        _TxFilter.trades => tx.portfolioTx != null,
-        _TxFilter.dividends => tx.typeLabelKey == 'DIVIDENDS' ||
-            tx.typeLabelKey == 'INTEREST' ||
-            tx.typeLabelKey == 'INTEREST_CHARGE',
-        _TxFilter.cash => tx.typeLabelKey == 'DEPOSIT' ||
-            tx.typeLabelKey == 'REMOVAL' ||
-            tx.typeLabelKey == 'TRANSFER_IN' ||
-            tx.typeLabelKey == 'TRANSFER_OUT' ||
-            tx.typeLabelKey == 'FEES' ||
-            tx.typeLabelKey == 'FEES_REFUND' ||
-            tx.typeLabelKey == 'TAXES' ||
-            tx.typeLabelKey == 'TAX_REFUND',
-      };
-      if (!matchesFilter) return false;
-      if (_query.isEmpty) return true;
-      final q = _query.toLowerCase();
-      return tx.title.toLowerCase().contains(q) ||
-          (tx.note?.toLowerCase().contains(q) ?? false) ||
-          tx.typeLabelKey.toLowerCase().contains(q) ||
-          localizedTxTypeLabel(l10n, tx.typeLabelKey).toLowerCase().contains(q);
-    }).toList();
+    final filtered = _resolveFiltered(allTxs, l10n);
 
     return Scaffold(
       appBar: AppBar(
@@ -78,26 +81,26 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     children: [
                       _FilterChipBtn(
                         label: l10n.filterAll,
-                        selected: _filter == _TxFilter.all,
-                        onTap: () => setState(() => _filter = _TxFilter.all),
+                        selected: _filter == TransactionFilterKind.all,
+                        onTap: () => setState(() => _filter = TransactionFilterKind.all),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
                         label: l10n.filterTrades,
-                        selected: _filter == _TxFilter.trades,
-                        onTap: () => setState(() => _filter = _TxFilter.trades),
+                        selected: _filter == TransactionFilterKind.trades,
+                        onTap: () => setState(() => _filter = TransactionFilterKind.trades),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
                         label: l10n.filterDividendsInterest,
-                        selected: _filter == _TxFilter.dividends,
-                        onTap: () => setState(() => _filter = _TxFilter.dividends),
+                        selected: _filter == TransactionFilterKind.dividends,
+                        onTap: () => setState(() => _filter = TransactionFilterKind.dividends),
                       ),
                       const SizedBox(width: 6),
                       _FilterChipBtn(
                         label: l10n.filterCashFlows,
-                        selected: _filter == _TxFilter.cash,
-                        onTap: () => setState(() => _filter = _TxFilter.cash),
+                        selected: _filter == TransactionFilterKind.cash,
+                        onTap: () => setState(() => _filter = TransactionFilterKind.cash),
                       ),
                     ],
                   ),

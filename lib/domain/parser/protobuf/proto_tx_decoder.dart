@@ -1,7 +1,17 @@
 part of '../portfolio_protobuf_codec.dart';
 
 class _ProtoTxDecoder {
-  static void _decodeAndAttachTransaction(PortfolioClient client, Uint8List bytes) {
+  static void _decodeAndAttachTransaction(
+    PortfolioClient client,
+    Uint8List bytes, {
+    Map<String, Account>? accountByUuid,
+    Map<String, Portfolio>? portfolioByUuid,
+  }) {
+    Account? findAccount(String? id) =>
+        id == null ? null : (accountByUuid != null ? accountByUuid[id] : client.findAccountByUuid(id));
+    Portfolio? findPortfolio(String? id) => id == null
+        ? null
+        : (portfolioByUuid != null ? portfolioByUuid[id] : client.findPortfolioByUuid(id));
     final r = _ProtoReader(bytes);
     String? uuid, accUuid, portUuid, otherAccUuid, otherPortUuid, otherUuid, curr, note, secUuid, source;
     int typeInt = 0, amount = 0, shares = 0;
@@ -62,7 +72,7 @@ class _ProtoTxDecoder {
 
     // Unpaired/orphaned portfolio transferIn (SECURITY_TRANSFER with destination only)
     if (typeInt == 4 && portUuid == null && otherPortUuid != null && secUuid != null) {
-      final targetPort = client.findPortfolioByUuid(otherPortUuid);
+      final targetPort = findPortfolio(otherPortUuid);
       if (targetPort != null) {
         targetPort.transactions.add(
           PortfolioTransaction(
@@ -86,11 +96,11 @@ class _ProtoTxDecoder {
 
     // Portfolio transactions (0..4, including SECURITY_TRANSFER = 4)
     if (typeInt >= 0 && typeInt <= 4 && portUuid != null && secUuid != null) {
-      final port = client.findPortfolioByUuid(portUuid);
+      final port = findPortfolio(portUuid);
       if (port == null) {
         // Source portfolio missing: still preserve the inbound transfer leg if present.
         if (typeInt == 4 && otherPortUuid != null) {
-          final targetPort = client.findPortfolioByUuid(otherPortUuid);
+          final targetPort = findPortfolio(otherPortUuid);
           if (targetPort != null) {
             targetPort.transactions.add(
               PortfolioTransaction(
@@ -135,7 +145,7 @@ class _ProtoTxDecoder {
         preservedProtobufFields: preserved,
       );
       if (typeInt == 4 && otherPortUuid != null) {
-        final targetPort = client.findPortfolioByUuid(otherPortUuid);
+        final targetPort = findPortfolio(otherPortUuid);
         if (targetPort != null) {
           final inTx = PortfolioTransaction(
             uuid: otherUuid,
@@ -161,7 +171,7 @@ class _ProtoTxDecoder {
           targetPort.transactions.add(inTx);
         }
       } else if ((typeInt == 0 || typeInt == 1) && accUuid != null) {
-        final acc = client.findAccountByUuid(accUuid);
+        final acc = findAccount(accUuid);
         if (acc != null) {
           final aTx = AccountTransaction(
             uuid: otherUuid,
@@ -193,7 +203,7 @@ class _ProtoTxDecoder {
 
     // Unpaired/orphaned account transferIn (CASH_TRANSFER with destination only)
     if (typeInt == 5 && accUuid == null && otherAccUuid != null) {
-      final toAcc = client.findAccountByUuid(otherAccUuid);
+      final toAcc = findAccount(otherAccUuid);
       if (toAcc != null) {
         toAcc.transactions.add(
           AccountTransaction(
@@ -217,11 +227,11 @@ class _ProtoTxDecoder {
 
     // Account transactions (unpaired BUY=0 / SELL=1, and 5..14)
     if (accUuid != null) {
-      final acc = client.findAccountByUuid(accUuid);
+      final acc = findAccount(accUuid);
       if (acc == null) {
         // Source account missing: still preserve the inbound transfer leg if present.
         if (typeInt == 5 && otherAccUuid != null) {
-          final toAcc = client.findAccountByUuid(otherAccUuid);
+          final toAcc = findAccount(otherAccUuid);
           if (toAcc != null) {
             int destAmountRaw = amount;
             if (toAcc.currencyCode != currencyCode) {
@@ -284,7 +294,7 @@ class _ProtoTxDecoder {
         preservedProtobufFields: preserved,
       );
       if (typeInt == 5 && otherAccUuid != null) {
-        final toAcc = client.findAccountByUuid(otherAccUuid);
+        final toAcc = findAccount(otherAccUuid);
         if (toAcc != null) {
           // Multi-currency cash transfers store the destination amount in a GROSS_VALUE forex unit.
           int destAmountRaw = amount;
