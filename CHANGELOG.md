@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.13.0 — Sync Conflict Diff Viewer, Modular Broker PDF Profiles, APK Signing Verification & 10k-Tx Scale
+
+- **Visual Sync Conflict Diff Viewer (Google Drive, WebDAV & SAF)**:
+  - Added `PortfolioDiffEngine` and `SyncConflictDiffSheet` so users facing a Drive, WebDAV, or SAF conflict can inspect exact local vs remote added/modified/removed transactions, accounts, securities, plans, watchlists, and wealth deltas (with full Discreet Mode masking and EN/FR/DE localizations) before choosing Keep Local, Keep Remote, or Save Local Copy & Pull Remote.
+  - Hardened `SyncCoordinator.saveLocalCopyAndPullRemote` with fresh actor-locked byte/MD5 re-snapshotting, `expectedLocalMd5` concurrency guards, and guaranteed `isSyncing` cleanup on copy errors.
+- **Modular Broker PDF Extractor Registry & Scale Performance**:
+  - Refactored `BrokerPdfImporter` into a modular per-broker profile registry with dedicated extractors and golden fixtures for **Trade Republic**, **Interactive Brokers (IBKR)**, **DEGIRO**, **BoursoBank / Boursorama**, **Scalable Capital**, **ING (DE)**, **Comdirect**, and **Swissquote**, plus a hardened generic fallback (fixing DEGIRO O(N²) ReDoS, ING FX quote-leg misclassification, and Comdirect pre-tax vs post-tax total selection).
+  - Added `TransactionSearchIndex` and optimized analytics/codec hot paths (`_MonotonicPriceCursor`, `Queue`-based FIFO lots, fast XIRR derivative, XML/Protobuf parsing) verified with 10,000-transaction multi-year scale benchmarks.
+- **Desktop Parity, Cryptographic APK Verification & CI**:
+  - Added a 5-fixture Portfolio Performance Desktop golden-corpus parity suite verifying XML, ZIP, and Protobuf numerical equivalence across multi-currency FX, stock splits, dividends/spin-offs, depot transfers, margin/shorts, and nested taxonomies.
+  - Added native Android `ApkSignatureVerifier` (`GET_SIGNING_CERTIFICATES` on API 28+ with API 23–27 fallback + compile-time `RELEASE_SIGNING_CERT_SHA256` pinning verified via `apksigner` in `release.yml`) so the in-app updater refuses any APK whose signing certificate does not match the installed release key.
+  - Added Android instrumented tests (`NativeEncryptedStore`, `PortfolioPulseWidgetProvider`, `SafUriValidator`), verified real macOS Xcode iOS `--no-codesign` builds on `macos-15-intel`, and upgraded GitHub Actions to SHA-pinned Node 24-compatible versions.
+
+---
+
 ## v1.12.1 — Biometric Unlock Fix & Editorial Swiss Wealth Redesign
 
 - **Biometric Unlock Fix**:

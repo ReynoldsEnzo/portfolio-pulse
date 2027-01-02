@@ -1,0 +1,3 @@
+• Visual Sync Conflict Diff Viewer for Google Drive, WebDAV & SAF (inspect exact transaction/balance changes before choosing Keep Local, Keep Remote, or Save Copy).
+• Modular broker PDF importers for Trade Republic, IBKR, DEGIRO, BoursoBank, Scalable Capital, ING, Comdirect & Swissquote + 10k-transaction performance optimizations.
+• Cryptographic APK signing certificate verification in updater, PP Desktop golden parity suite, Android instrumented tests & verified iOS CI builds.
