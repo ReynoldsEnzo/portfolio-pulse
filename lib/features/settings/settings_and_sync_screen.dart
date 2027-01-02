@@ -18,6 +18,7 @@ import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_crypto.dart';
 import '../../domain/parser/portfolio_xml_codec.dart';
 import '../../state/portfolio_providers.dart';
+import 'widgets/sync_conflict_diff_sheet.dart';
 
 part 'widgets/settings_dialogs.dart';
 part 'widgets/settings_sync_actions.dart';

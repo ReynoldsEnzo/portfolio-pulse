@@ -1573,5 +1573,240 @@
   "alertAndroidOnlyBanner": "Les notifications natives et alertes en arrière-plan sont uniquement disponibles sur Android. Les alertes restent visibles dans l'application sur cette plateforme.",
   "diagEmptyLogPlaceholder": "Aucun événement journalisé.",
   "unknownSecurity": "Titre inconnu",
-  "setLocalSnapshotFailedSnack": "Impossible de créer la sauvegarde locale."
+  "setLocalSnapshotFailedSnack": "Impossible de créer la sauvegarde locale.",
+  "conflictDiffCompareButton": "Comparer les modifications",
+  "conflictDiffTitle": "Comparer les modifications",
+  "conflictDiffLoading": "Comparaison des versions locale et distante...",
+  "conflictDiffLoadError": "Impossible de comparer : {error}",
+  "@conflictDiffLoadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "conflictDiffRemoteUnavailable": "Le fichier distant est indisponible pour la comparaison.",
+  "conflictDiffRemotePasswordTitle": "Mot de passe du fichier distant",
+  "conflictDiffLocalPasswordTitle": "Mot de passe du fichier local",
+  "conflictDiffSourceDrive": "Google Drive",
+  "conflictDiffSourceWebDav": "WebDAV",
+  "conflictDiffSourceSaf": "Android SAF",
+  "conflictDiffLocalCopyTag": "Copie locale",
+  "conflictDiffSavedCopyAndPulledSnack": "Copie locale « {copyName} » enregistrée et version distante restaurée.",
+  "@conflictDiffSavedCopyAndPulledSnack": {
+    "placeholders": {
+      "copyName": {
+        "type": "String"
+      }
+    }
+  },
+  "conflictDiffSummaryCounts": "Local : +{localCount} op., Distant : +{remoteCount} op., {modifiedCount} modifiée(s)",
+  "@conflictDiffSummaryCounts": {
+    "placeholders": {
+      "localCount": {
+        "type": "int"
+      },
+      "remoteCount": {
+        "type": "int"
+      },
+      "modifiedCount": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffSummaryEntities": "{count} autre(s) élément(s) modifié(s) (comptes, titres, plans…)",
+  "@conflictDiffSummaryEntities": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffNetWealthDelta": "Écart de patrimoine (Local − Distant)",
+  "conflictDiffLocalWealthLabel": "Local : {amount}",
+  "@conflictDiffLocalWealthLabel": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "conflictDiffRemoteWealthLabel": "Distant : {amount}",
+  "@conflictDiffRemoteWealthLabel": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "conflictDiffBaseCurrencyChanged": "Devise de base : {localCurrency} (local) vs {remoteCurrency} (distant)",
+  "@conflictDiffBaseCurrencyChanged": {
+    "placeholders": {
+      "localCurrency": {
+        "type": "String"
+      },
+      "remoteCurrency": {
+        "type": "String"
+      }
+    }
+  },
+  "conflictDiffNoDifferences": "Aucune différence significative détectée entre les fichiers local et distant.",
+  "conflictDiffNoChangesInTab": "Aucune modification dans cette catégorie.",
+  "conflictDiffTabAll": "Tout ({count})",
+  "@conflictDiffTabAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffTabLocal": "Local ({count})",
+  "@conflictDiffTabLocal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffTabRemote": "Distant ({count})",
+  "@conflictDiffTabRemote": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffTabModified": "Modifiés ({count})",
+  "@conflictDiffTabModified": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffBadgeLocalOnly": "Local seul.",
+  "conflictDiffBadgeRemoteOnly": "Distant seul.",
+  "conflictDiffBadgeModified": "Modifié",
+  "conflictDiffSectionTransactions": "Transactions ({count})",
+  "@conflictDiffSectionTransactions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffSectionAccounts": "Comptes ({count})",
+  "@conflictDiffSectionAccounts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffSectionPortfolios": "Portefeuilles ({count})",
+  "@conflictDiffSectionPortfolios": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffSectionSecurities": "Titres ({count})",
+  "@conflictDiffSectionSecurities": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffSectionPlans": "Plans d'investissement ({count})",
+  "@conflictDiffSectionPlans": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffSectionWatchlists": "Listes de suivi ({count})",
+  "@conflictDiffSectionWatchlists": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffActionKeepLocal": "Garder Local",
+  "conflictDiffActionKeepRemote": "Garder Distant",
+  "conflictDiffActionSaveCopyPullRemote": "Sauver copie locale & Charger distant",
+  "conflictDiffFieldName": "Nom",
+  "conflictDiffFieldCurrency": "Devise",
+  "conflictDiffFieldCashBalance": "Solde espèces",
+  "conflictDiffFieldRetired": "Statut",
+  "conflictDiffFieldNote": "Note",
+  "conflictDiffFieldRefAccount": "Compte de référence",
+  "conflictDiffFieldTicker": "Ticker",
+  "conflictDiffFieldIsin": "ISIN",
+  "conflictDiffFieldWkn": "WKN",
+  "conflictDiffFieldFeed": "Source des cours",
+  "conflictDiffFieldPersistedPrices": "Cours enregistrés",
+  "conflictDiffFieldDate": "Date",
+  "conflictDiffFieldType": "Type",
+  "conflictDiffFieldSecurity": "Titre",
+  "conflictDiffFieldShares": "Parts",
+  "conflictDiffFieldAmount": "Montant",
+  "conflictDiffFieldFees": "Frais",
+  "conflictDiffFieldTaxes": "Impôts",
+  "conflictDiffFieldOwner": "Compte / Portefeuille",
+  "conflictDiffFieldInterval": "Fréquence",
+  "conflictDiffFieldAutoGenerate": "Auto-génération",
+  "conflictDiffStatusActive": "Actif",
+  "conflictDiffStatusRetired": "Inactif",
+  "conflictDiffIntervalMonths": "Tous les {months} mois",
+  "@conflictDiffIntervalMonths": {
+    "placeholders": {
+      "months": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffPersistedPriceUpdates": "{count} point(s) de cours modifié(s)",
+  "@conflictDiffPersistedPriceUpdates": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffWatchlistLocalOnly": "Local uniquement : {names}",
+  "@conflictDiffWatchlistLocalOnly": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "conflictDiffWatchlistRemoteOnly": "Distant uniquement : {names}",
+  "@conflictDiffWatchlistRemoteOnly": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "conflictDiffWatchlistCount": "{count} titre(s)",
+  "@conflictDiffWatchlistCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conflictDiffSharesCount": "{count} parts",
+  "@conflictDiffSharesCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  }
 }

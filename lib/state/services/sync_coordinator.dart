@@ -1,4 +1,5 @@
 import 'dart:async' show Completer;
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import '../../core/l10n/l10n_ext.dart';
@@ -9,10 +10,167 @@ import '../../data/storage/portfolio_storage.dart';
 import '../../data/sync/google_drive_sync_service.dart';
 import '../../data/sync/sync_transport.dart';
 import '../../data/sync/webdav_sync_service.dart';
+import '../../domain/engine/portfolio_diff_engine.dart';
 import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_crypto.dart';
 import '../../domain/parser/portfolio_xml_codec.dart';
 import '../providers/portfolio_controller.dart';
+
+/// Identifies which sync backend reported the conflict being inspected or resolved.
+enum SyncConflictSource {
+  googleDrive,
+  webDav,
+  saf,
+}
+
+/// Thrown by [SyncCoordinator.prepareConflictDiff] when the remote conflict payload
+/// is encrypted with a different password than the active local portfolio password.
+/// Carries the already-downloaded [remoteBytes] in memory so retrying with the user's
+/// entered password avoids a redundant network/SAF read (never logged).
+class ConflictRemotePasswordRequiredException implements Exception {
+  final String message;
+  final Uint8List remoteBytes;
+  final DateTime? remoteModifiedAt;
+
+  const ConflictRemotePasswordRequiredException(
+    this.message, {
+    required this.remoteBytes,
+    this.remoteModifiedAt,
+  });
+
+  @override
+  String toString() => message;
+}
+
+/// Thrown by [SyncCoordinator.prepareConflictDiff] when the local encrypted payload
+/// cannot be decrypted with the active session password.
+class ConflictLocalPasswordRequiredException implements Exception {
+  final String message;
+  final Uint8List? remoteBytes;
+  final DateTime? remoteModifiedAt;
+
+  const ConflictLocalPasswordRequiredException(
+    this.message, {
+    this.remoteBytes,
+    this.remoteModifiedAt,
+  });
+
+  @override
+  String toString() => message;
+}
+
+/// Prepared immutable payload for rendering the visual Sync Conflict Diff Viewer.
+class SyncConflictDiffData {
+  final SyncConflictSource source;
+  final String entryId;
+  final int sessionEpoch;
+  final String portfolioName;
+  final PortfolioDiffSummary summary;
+  final DateTime localModifiedAt;
+  final DateTime? remoteModifiedAt;
+
+  /// In-memory password that successfully decrypted the local file (when encrypted),
+  /// preserved so saving a local copy never drops its Keystore password even if
+  /// `activePassword` was initially absent.
+  final String? resolvedLocalPassword;
+
+  /// In-memory password that successfully decrypted the remote file (when encrypted),
+  /// passed along to Keep Remote / Save Copy & Pull Remote so the user is not prompted twice.
+  final String? resolvedRemotePassword;
+
+  const SyncConflictDiffData({
+    required this.source,
+    required this.entryId,
+    required this.sessionEpoch,
+    required this.portfolioName,
+    required this.summary,
+    required this.localModifiedAt,
+    this.remoteModifiedAt,
+    this.resolvedLocalPassword,
+    this.resolvedRemotePassword,
+  });
+}
+
+/// Result returned by [SyncCoordinator.saveLocalCopyAndPullRemote].
+class SyncConflictSaveCopyPullResult {
+  final PortfolioFileEntry savedLocalCopy;
+  final SyncStatus status;
+  final String message;
+
+  const SyncConflictSaveCopyPullResult({
+    required this.savedLocalCopy,
+    required this.status,
+    required this.message,
+  });
+}
+
+enum _IsolateDiffPasswordStatus {
+  ok,
+  localPasswordRequired,
+  remotePasswordRequired,
+}
+
+/// Top-level Isolate entry point that decodes both local and remote bytes and runs
+/// [PortfolioDiffEngine.diff] entirely off the UI thread with zero `this` capture.
+Future<({
+  _IsolateDiffPasswordStatus status,
+  PortfolioDiffSummary? summary,
+  String? errorMessage,
+  bool localEncrypted,
+  bool remoteEncrypted,
+})> _decodeAndDiffConflictBytesInIsolate({
+  required Uint8List localBytes,
+  required Uint8List remoteBytes,
+  required String? localPassword,
+  required String? remotePassword,
+  required Map<String, Map<DateTime, double>> cachedFxRates,
+  DateTime? asOfDate,
+}) =>
+    Isolate.run(() {
+      final DecodedPortfolio localDecoded;
+      try {
+        localDecoded = PortfolioXmlCodec.decodeBytes(localBytes, password: localPassword);
+      } on IncorrectPortfolioPasswordException catch (e) {
+        return (
+          status: _IsolateDiffPasswordStatus.localPasswordRequired,
+          summary: null,
+          errorMessage: e.message,
+          localEncrypted: true,
+          remoteEncrypted: false,
+        );
+      }
+
+      final DecodedPortfolio remoteDecoded;
+      try {
+        remoteDecoded = PortfolioXmlCodec.decodeBytes(remoteBytes, password: remotePassword);
+      } on IncorrectPortfolioPasswordException catch (e) {
+        return (
+          status: _IsolateDiffPasswordStatus.remotePasswordRequired,
+          summary: null,
+          errorMessage: e.message,
+          localEncrypted: localDecoded.format.isEncrypted,
+          remoteEncrypted: true,
+        );
+      }
+
+      if (cachedFxRates.isNotEmpty) {
+        localDecoded.client.mergeExchangeRates(cachedFxRates, overwriteExisting: false);
+        remoteDecoded.client.mergeExchangeRates(cachedFxRates, overwriteExisting: false);
+      }
+
+      final summary = PortfolioDiffEngine.diff(
+        local: localDecoded.client,
+        remote: remoteDecoded.client,
+        asOfDate: asOfDate,
+      );
+      return (
+        status: _IsolateDiffPasswordStatus.ok,
+        summary: summary,
+        errorMessage: null,
+        localEncrypted: localDecoded.format.isEncrypted,
+        remoteEncrypted: remoteDecoded.format.isEncrypted,
+      );
+    });
 
 /// Unified synchronization coordinator owning Google Drive, WebDAV, and Android
 /// SAF conflict/reload orchestration.
@@ -235,7 +393,7 @@ class SyncCoordinator {
     });
   }
 
-  Future<void> replaceActivePortfolioBytes({
+  Future<bool> replaceActivePortfolioBytes({
     required Uint8List bytes,
     String? password,
     String? webdavHref,
@@ -245,26 +403,29 @@ class SyncCoordinator {
     String? driveFileId,
     String? driveLastSyncedMd5,
     DateTime? driveModifiedTime,
+    int? expectedEpoch,
+    String? expectedEntryId,
   }) async {
     final initialEntry = _controller.currentState.activeEntry;
-    if (initialEntry == null) return;
-    final startEpoch = _controller.portfolioEpoch;
-    final entryId = initialEntry.id;
+    if (initialEntry == null) return false;
+    final startEpoch = expectedEpoch ?? _controller.portfolioEpoch;
+    final entryId = expectedEntryId ?? initialEntry.id;
+    if (!_controller.isSameSession(startEpoch, entryId)) return false;
 
-    await _controller.runActorCommandIfCurrent(
+    final committed = await _controller.runActorCommandIfCurrent<bool>(
       (ctx) async {
         final entry = ctx.activeEntry;
-        if (entry == null) return;
+        if (entry == null) return false;
         final pwd = password ?? ctx.activePassword;
         ctx.updateState(
           (s) => s.copyWith(isUpdatingQuotes: false, isSyncing: true, clearError: true),
         );
         try {
           final decoded = await decodePortfolioInIsolate(bytes, password: pwd);
-          if (!ctx.isSameSession(startEpoch, entryId)) return;
+          if (!ctx.isSameSession(startEpoch, entryId)) return false;
           await storage.hydrateFxRatesCache(decoded.client);
           await storage.hydrateQuotesCache(decoded.client);
-          if (!ctx.isSameSession(startEpoch, entryId)) return;
+          if (!ctx.isSameSession(startEpoch, entryId)) return false;
 
           final updated = await storage.replaceFileBytesAtomic(
             entry,
@@ -296,7 +457,7 @@ class SyncCoordinator {
             }
           }
           final entries = await storage.listEntries();
-          if (!ctx.isSameSession(startEpoch, entryId)) return;
+          if (!ctx.isSameSession(startEpoch, entryId)) return false;
 
           final shouldUpdatePassword = !decoded.format.isEncrypted || pwd != null;
           ctx.replaceSession(
@@ -308,6 +469,7 @@ class SyncCoordinator {
             clearScopeFilter: false,
             bumpEpoch: true,
           );
+          return true;
         } on SafConflictException catch (e) {
           AppLogger.warn('SAF', 'External SAF conflict during in-place portfolio replace', e);
           if (ctx.isSameSession(startEpoch, entryId)) {
@@ -336,22 +498,28 @@ class SyncCoordinator {
       expectedEpoch: startEpoch,
       expectedEntryId: entryId,
     );
+    return committed ?? false;
   }
 
   // ---------------------------------------------------------------------------
   // ANDROID SAF CONFLICT RESOLUTION
   // ---------------------------------------------------------------------------
 
-  Future<void> resolveSafConflictKeepExternal({String? password}) async {
+  Future<bool> resolveSafConflictKeepExternal({
+    String? password,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
     final initialEntry = _controller.currentState.activeEntry;
-    if (initialEntry == null || initialEntry.safUri == null) return;
-    final startEpoch = _controller.portfolioEpoch;
-    final entryId = initialEntry.id;
+    if (initialEntry == null || initialEntry.safUri == null) return false;
+    final startEpoch = expectedEpoch ?? _controller.portfolioEpoch;
+    final entryId = expectedEntryId ?? initialEntry.id;
+    if (!_controller.isSameSession(startEpoch, entryId)) return false;
 
-    await _controller.runActorCommandIfCurrent(
+    final committed = await _controller.runActorCommandIfCurrent<bool>(
       (ctx) async {
         final entry = ctx.activeEntry;
-        if (entry == null || entry.safUri == null) return;
+        if (entry == null || entry.safUri == null) return false;
         final pwd = password ?? ctx.activePassword;
         ctx.updateState(
           (s) => s.copyWith(isUpdatingQuotes: false, isSyncing: true, clearError: true),
@@ -380,7 +548,7 @@ class SyncCoordinator {
               );
             }
           }
-          if (!ctx.isSameSession(startEpoch, entryId)) return;
+          if (!ctx.isSameSession(startEpoch, entryId)) return false;
           final shouldUpdatePassword = !decoded.format.isEncrypted || pwd != null;
           ctx.replaceSession(
             client: decoded.client,
@@ -392,6 +560,7 @@ class SyncCoordinator {
             clearPendingConflict: false,
             bumpEpoch: true,
           );
+          return true;
         } catch (e) {
           AppLogger.error('SAF', 'Reload external SAF document failed', e);
           if (ctx.isSameSession(startEpoch, entryId)) {
@@ -405,10 +574,33 @@ class SyncCoordinator {
       expectedEpoch: startEpoch,
       expectedEntryId: entryId,
     );
+    return committed ?? false;
   }
 
-  Future<void> resolveSafConflictForceLocal() =>
-      _controller.persistMutation(forceOverwriteSaf: true);
+  Future<bool> resolveSafConflictForceLocal({
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
+    final initialEntry = _controller.currentState.activeEntry;
+    if (initialEntry == null) return false;
+    final startEpoch = expectedEpoch ?? _controller.portfolioEpoch;
+    final entryId = expectedEntryId ?? initialEntry.id;
+    if (!_controller.isSameSession(startEpoch, entryId)) return false;
+    if (expectedEpoch == null && expectedEntryId == null) {
+      await _controller.persistMutation(forceOverwriteSaf: true);
+      return true;
+    }
+    final committed = await _controller.runActorCommandIfCurrent<bool>(
+      (ctx) async {
+        await ctx.persistCurrentClient(forceOverwriteSaf: true);
+        return true;
+      },
+      expectedEpoch: startEpoch,
+      expectedEntryId: entryId,
+      trackAsLocalMutation: true,
+    );
+    return committed ?? false;
+  }
 
   // ---------------------------------------------------------------------------
   // WEBDAV SYNC
@@ -422,6 +614,8 @@ class SyncCoordinator {
   Future<SyncTransportResult> syncWithWebDav({
     bool forceOverwriteRemote = false,
     String? password,
+    int? expectedEpoch,
+    String? expectedEntryId,
   }) =>
       _runExclusiveSync(() async {
         final initialEntry = _controller.currentState.activeEntry;
@@ -432,8 +626,15 @@ class SyncCoordinator {
             message: currentAppL10n.ctrlNoActivePortfolio,
           );
         }
-        final epoch = _controller.portfolioEpoch;
-        final entryId = initialEntry.id;
+        final epoch = expectedEpoch ?? _controller.portfolioEpoch;
+        final entryId = expectedEntryId ?? initialEntry.id;
+        if (!_controller.isSameSession(epoch, entryId)) {
+          return SyncTransportResult(
+            kind: SyncTransportKind.webDav,
+            status: SyncStatus.error,
+            message: currentAppL10n.ctrlSyncError('Active portfolio changed during sync'),
+          );
+        }
         _controller.updateState((s) => s.copyWith(isSyncing: true));
         try {
           // Phase 1 (Actor): serialize behind all in-flight local edits & capture
@@ -715,6 +916,8 @@ class SyncCoordinator {
   Future<SyncTransportResult> resolveWebDavConflictKeepRemote(
     String remoteHref, {
     String? password,
+    int? expectedEpoch,
+    String? expectedEntryId,
   }) =>
       _resolveRemoteConflict(
         kind: SyncTransportKind.webDav,
@@ -722,6 +925,8 @@ class SyncCoordinator {
         password: password,
         successMessage: currentAppL10n.setWebDavReloadedSnack,
         errorFormatter: currentAppL10n.setWebDavReloadErrorSnack,
+        expectedEpoch: expectedEpoch,
+        expectedEntryId: expectedEntryId,
       );
 
   // ---------------------------------------------------------------------------
@@ -731,6 +936,8 @@ class SyncCoordinator {
   Future<SyncResult> syncWithGoogleDrive({
     bool forceOverwriteRemote = false,
     String? password,
+    int? expectedEpoch,
+    String? expectedEntryId,
   }) =>
       _runExclusiveSync(() async {
         final initialEntry = _controller.currentState.activeEntry;
@@ -740,8 +947,14 @@ class SyncCoordinator {
             message: currentAppL10n.ctrlNoActivePortfolio,
           );
         }
-        final epoch = _controller.portfolioEpoch;
-        final entryId = initialEntry.id;
+        final epoch = expectedEpoch ?? _controller.portfolioEpoch;
+        final entryId = expectedEntryId ?? initialEntry.id;
+        if (!_controller.isSameSession(epoch, entryId)) {
+          return SyncResult(
+            status: SyncStatus.error,
+            message: currentAppL10n.ctrlSyncError('Active portfolio changed during sync'),
+          );
+        }
         _controller.updateState((s) => s.copyWith(isSyncing: true));
         try {
           // Phase 1 (Actor): serialize behind in-flight local edits & snapshot disk bytes.
@@ -1016,6 +1229,8 @@ class SyncCoordinator {
   Future<SyncResult> resolveDriveConflictKeepRemote(
     String remoteFileId, {
     String? password,
+    int? expectedEpoch,
+    String? expectedEntryId,
   }) async {
     final res = await _resolveRemoteConflict(
       kind: SyncTransportKind.googleDrive,
@@ -1023,6 +1238,8 @@ class SyncCoordinator {
       password: password,
       successMessage: currentAppL10n.ctrlDrivePcVersionRestored,
       errorFormatter: currentAppL10n.ctrlDriveError,
+      expectedEpoch: expectedEpoch,
+      expectedEntryId: expectedEntryId,
     );
     return res.toLegacySyncResult();
   }
@@ -1055,12 +1272,372 @@ class SyncCoordinator {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // VISUAL CONFLICT DIFF INSPECTION & SAFE COPY + PULL RESOLUTION
+  // ---------------------------------------------------------------------------
+
+  /// Non-destructively fetches/reads the conflicting remote bytes for Google Drive,
+  /// WebDAV, or Android SAF, decodes both local and remote snapshots inside `Isolate.run`,
+  /// and computes an immutable [PortfolioDiffSummary].
+  ///
+  /// Handles encrypted portfolios using the active session password first and throws
+  /// [ConflictRemotePasswordRequiredException] (carrying the already-fetched remote bytes)
+  /// or [ConflictLocalPasswordRequiredException] if passwords diverge.
+  ///
+  /// Returns `null` if the active portfolio or session epoch changed mid-flight.
+  Future<SyncConflictDiffData?> prepareConflictDiff({
+    required SyncConflictSource source,
+    String? remoteId,
+    String? localPassword,
+    String? remotePassword,
+    Uint8List? cachedRemoteBytes,
+    DateTime? cachedRemoteModifiedAt,
+    DateTime? asOfDate,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
+    final initialEntry = _controller.currentState.activeEntry;
+    if (initialEntry == null) return null;
+    final epoch = expectedEpoch ?? _controller.portfolioEpoch;
+    final entryId = expectedEntryId ?? initialEntry.id;
+    if (!_controller.isSameSession(epoch, entryId)) return null;
+
+    // Phase 1 (Actor): serialize behind in-flight saves to snapshot consistent local bytes
+    // and active session password without holding the actor lock during network/SAF I/O.
+    final localSnap = await _controller.runActorCommandIfCurrent(
+      (ctx) async {
+        final active = ctx.activeEntry;
+        if (active == null) return null;
+        final (diskEntry, localBytes, _) = await storage.readLatestEntryAndBytesMd5(active);
+        if (!ctx.isSameSession(epoch, entryId)) return null;
+        final fxCopy = <String, Map<DateTime, double>>{};
+        final activeClient = ctx.client;
+        if (activeClient != null) {
+          for (final e in activeClient.exchangeRates.entries) {
+            fxCopy[e.key] = Map<DateTime, double>.of(e.value);
+          }
+        }
+        return (
+          entry: diskEntry,
+          localBytes: localBytes,
+          activePassword: ctx.activePassword,
+          fxRates: fxCopy,
+        );
+      },
+      expectedEpoch: epoch,
+      expectedEntryId: entryId,
+    );
+    if (localSnap == null || !_controller.isSameSession(epoch, entryId)) return null;
+
+    var effectiveLocalPwd = localPassword ?? localSnap.activePassword;
+    if (effectiveLocalPwd == null && localSnap.entry.format.isEncrypted) {
+      try {
+        effectiveLocalPwd = await vault.readPortfolioPassword(entryId);
+      } catch (e) {
+        AppLogger.warn('SecureVault', 'Failed to read stored password for conflict diff', e);
+      }
+      if (!_controller.isSameSession(epoch, entryId)) return null;
+    }
+
+    // Phase 2 (Remote / SAF I/O outside actor lock): fetch remote bytes unless already cached.
+    final Uint8List remoteBytes;
+    DateTime? remoteModifiedAt = cachedRemoteModifiedAt;
+    if (cachedRemoteBytes != null) {
+      remoteBytes = cachedRemoteBytes;
+    } else {
+      switch (source) {
+        case SyncConflictSource.googleDrive:
+          final targetId = remoteId ?? localSnap.entry.driveFileId;
+          if (targetId == null || targetId.isEmpty) {
+            throw StateError(currentAppL10n.conflictDiffRemoteUnavailable);
+          }
+          final (fileInfo, bytes) = await driveTransport.downloadFile(targetId);
+          remoteBytes = bytes;
+          remoteModifiedAt = fileInfo.modifiedTime;
+        case SyncConflictSource.webDav:
+          final targetHref = remoteId ?? localSnap.entry.webdavHref;
+          if (targetHref == null || targetHref.isEmpty) {
+            throw StateError(currentAppL10n.conflictDiffRemoteUnavailable);
+          }
+          final (fileInfo, bytes) = await webDavTransport.downloadFile(targetHref);
+          remoteBytes = bytes;
+          remoteModifiedAt = fileInfo.modifiedTime;
+        case SyncConflictSource.saf:
+          final bytes = await storage.readExternalSafBytes(localSnap.entry);
+          if (bytes == null || bytes.isEmpty) {
+            throw StateError(currentAppL10n.conflictDiffRemoteUnavailable);
+          }
+          remoteBytes = bytes;
+      }
+    }
+
+    if (!_controller.isSameSession(epoch, entryId)) return null;
+
+    // Phase 3 (Isolate): decode both payloads & compute O(N) diff off the UI thread.
+    final effectiveRemotePwd = remotePassword ?? effectiveLocalPwd;
+    final isoResult = await _decodeAndDiffConflictBytesInIsolate(
+      localBytes: localSnap.localBytes,
+      remoteBytes: remoteBytes,
+      localPassword: effectiveLocalPwd,
+      remotePassword: effectiveRemotePwd,
+      cachedFxRates: localSnap.fxRates,
+      asOfDate: asOfDate,
+    );
+
+    if (!_controller.isSameSession(epoch, entryId)) return null;
+
+    switch (isoResult.status) {
+      case _IsolateDiffPasswordStatus.localPasswordRequired:
+        throw ConflictLocalPasswordRequiredException(
+          isoResult.errorMessage ?? 'Password required to decrypt local portfolio.',
+          remoteBytes: remoteBytes,
+          remoteModifiedAt: remoteModifiedAt,
+        );
+      case _IsolateDiffPasswordStatus.remotePasswordRequired:
+        throw ConflictRemotePasswordRequiredException(
+          isoResult.errorMessage ?? 'Password required to decrypt remote portfolio.',
+          remoteBytes: remoteBytes,
+          remoteModifiedAt: remoteModifiedAt,
+        );
+      case _IsolateDiffPasswordStatus.ok:
+        return SyncConflictDiffData(
+          source: source,
+          entryId: entryId,
+          sessionEpoch: epoch,
+          portfolioName: localSnap.entry.name,
+          summary: isoResult.summary!,
+          localModifiedAt: localSnap.entry.lastModifiedLocal,
+          remoteModifiedAt: remoteModifiedAt,
+          resolvedLocalPassword: isoResult.localEncrypted ? effectiveLocalPwd : null,
+          resolvedRemotePassword: isoResult.remoteEncrypted ? effectiveRemotePwd : null,
+        );
+    }
+  }
+
+  /// Safely saves an unlinked standalone local copy of the active portfolio's current
+  /// bytes (preserving its encryption password in the Keystore if encrypted), then
+  /// pulls the remote version through the existing actor- and epoch-guarded commit path.
+  ///
+  /// Serialized via [_runExclusiveSync]; validates remote availability and decryption
+  /// *before* creating the local copy (and rolls back the copy on commit failure or
+  /// stale epoch) so retries, wrong passwords, or double-taps never leave duplicate
+  /// or orphaned copies.
+  Future<SyncConflictSaveCopyPullResult?> saveLocalCopyAndPullRemote({
+    required SyncConflictSource source,
+    String? remoteId,
+    String? localPassword,
+    String? remotePassword,
+    String? copyLabel,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) =>
+      _runExclusiveSync(() async {
+        final initialEntry = _controller.currentState.activeEntry;
+        if (initialEntry == null) return null;
+        final epoch = expectedEpoch ?? _controller.portfolioEpoch;
+        final entryId = expectedEntryId ?? initialEntry.id;
+        if (!_controller.isSameSession(epoch, entryId)) return null;
+
+        // Step 1 (Actor): snapshot exact disk bytes and active password under actor lock.
+        final snap = await _controller.runActorCommandIfCurrent(
+          (ctx) async {
+            final active = ctx.activeEntry;
+            if (active == null) return null;
+            final (diskEntry, bytes, _) = await storage.readLatestEntryAndBytesMd5(active);
+            if (!ctx.isSameSession(epoch, entryId)) return null;
+            return (
+              entry: diskEntry,
+              bytes: bytes,
+              activePassword: ctx.activePassword,
+            );
+          },
+          expectedEpoch: epoch,
+          expectedEntryId: entryId,
+        );
+        if (snap == null || !_controller.isSameSession(epoch, entryId)) return null;
+
+        var effectiveLocalPwd = localPassword ?? snap.activePassword;
+        if (effectiveLocalPwd == null && snap.entry.format.isEncrypted) {
+          try {
+            effectiveLocalPwd = await vault.readPortfolioPassword(entryId);
+          } catch (e) {
+            AppLogger.warn('SecureVault', 'Failed to read password while saving local copy', e);
+          }
+        }
+        if (!_controller.isSameSession(epoch, entryId)) return null;
+
+        // Step 2: Validate remote target, fetch remote bytes, and verify decryption
+        // BEFORE creating any local copy (prevents duplicate/orphaned copies on error or
+        // wrong-password retry).
+        final effectiveRemotePwd = remotePassword ?? effectiveLocalPwd;
+        RemoteSyncFile? remoteFileInfo;
+        Uint8List? remoteBytes;
+        String? resolvedTargetId;
+
+        switch (source) {
+          case SyncConflictSource.googleDrive:
+            resolvedTargetId = remoteId ?? snap.entry.driveFileId;
+            if (resolvedTargetId == null || resolvedTargetId.isEmpty) {
+              throw StateError(currentAppL10n.conflictDiffRemoteUnavailable);
+            }
+            _controller.updateState((s) => s.copyWith(isSyncing: true, clearError: true));
+            try {
+              final (info, bytes) = await driveTransport.downloadFile(resolvedTargetId);
+              remoteFileInfo = info;
+              remoteBytes = bytes;
+              await decodePortfolioInIsolate(bytes, password: effectiveRemotePwd);
+            } catch (_) {
+              if (_controller.isSameSession(epoch, entryId)) {
+                _controller.updateState((s) => s.copyWith(isSyncing: false));
+              }
+              rethrow;
+            }
+          case SyncConflictSource.webDav:
+            resolvedTargetId = remoteId ?? snap.entry.webdavHref;
+            if (resolvedTargetId == null || resolvedTargetId.isEmpty) {
+              throw StateError(currentAppL10n.conflictDiffRemoteUnavailable);
+            }
+            _controller.updateState((s) => s.copyWith(isSyncing: true, clearError: true));
+            try {
+              final (info, bytes) = await webDavTransport.downloadFile(resolvedTargetId);
+              remoteFileInfo = info;
+              remoteBytes = bytes;
+              await decodePortfolioInIsolate(bytes, password: effectiveRemotePwd);
+            } catch (_) {
+              if (_controller.isSameSession(epoch, entryId)) {
+                _controller.updateState((s) => s.copyWith(isSyncing: false));
+              }
+              rethrow;
+            }
+          case SyncConflictSource.saf:
+            if (snap.entry.safUri == null) {
+              throw StateError(currentAppL10n.conflictDiffRemoteUnavailable);
+            }
+            final safBytes = await storage.readExternalSafBytes(snap.entry);
+            if (safBytes == null || safBytes.isEmpty) {
+              throw StateError(currentAppL10n.conflictDiffRemoteUnavailable);
+            }
+            await decodePortfolioInIsolate(safBytes, password: effectiveRemotePwd);
+        }
+
+        if (!_controller.isSameSession(epoch, entryId)) {
+          return null;
+        }
+
+        // Step 3: Persist standalone unlinked local copy now that remote is verified.
+        final now = DateTime.now();
+        final dateTag =
+            '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+        final suffix = copyLabel ?? currentAppL10n.conflictDiffLocalCopyTag;
+        final copyName = '${snap.entry.name} ($suffix $dateTag)';
+
+        final savedCopy = await storage.saveLocalCopyFromBytes(
+          displayName: copyName,
+          bytes: snap.bytes,
+          format: snap.entry.format,
+          zipEntryName: snap.entry.zipEntryName,
+        );
+        if (savedCopy.format.isEncrypted && effectiveLocalPwd != null) {
+          try {
+            await vault.savePortfolioPassword(savedCopy.id, effectiveLocalPwd);
+          } catch (e) {
+            AppLogger.warn('SecureVault', 'Failed to save encryption password for local copy', e);
+          }
+        }
+
+        Future<void> rollbackSavedCopy() async {
+          try {
+            await storage.deleteEntry(savedCopy);
+          } catch (e) {
+            AppLogger.warn('Storage', 'Failed to clean up rolled-back local copy', e);
+          }
+          try {
+            await vault.deletePortfolioPassword(savedCopy.id);
+          } catch (_) {}
+          try {
+            final cleanedEntries = await storage.listEntries();
+            _controller.updateState((s) => s.copyWith(entries: cleanedEntries));
+          } catch (_) {}
+        }
+
+        // Step 4: Commit remote payload atomically under actor & epoch guards.
+        try {
+          switch (source) {
+            case SyncConflictSource.googleDrive:
+              final dlBytes = remoteBytes!;
+              final fileInfo = remoteFileInfo!;
+              final downloadedMd5 = md5.convert(dlBytes).toString();
+              final committed = await replaceActivePortfolioBytes(
+                bytes: dlBytes,
+                password: effectiveRemotePwd,
+                driveFileId: fileInfo.remoteId,
+                driveLastSyncedMd5: fileInfo.versionTag ?? downloadedMd5,
+                driveModifiedTime: fileInfo.modifiedTime,
+                expectedEpoch: epoch,
+                expectedEntryId: entryId,
+              );
+              if (!committed) {
+                await rollbackSavedCopy();
+                return null;
+              }
+              return SyncConflictSaveCopyPullResult(
+                savedLocalCopy: savedCopy,
+                status: SyncStatus.downloaded,
+                message: currentAppL10n.ctrlDrivePcVersionRestored,
+              );
+            case SyncConflictSource.webDav:
+              final dlBytes = remoteBytes!;
+              final fileInfo = remoteFileInfo!;
+              final downloadedMd5 = md5.convert(dlBytes).toString();
+              final committed = await replaceActivePortfolioBytes(
+                bytes: dlBytes,
+                password: effectiveRemotePwd,
+                webdavHref: resolvedTargetId,
+                webdavEtag: fileInfo.versionTag,
+                clearWebdavEtag: fileInfo.versionTag == null,
+                webdavLastSyncedMd5: downloadedMd5,
+                expectedEpoch: epoch,
+                expectedEntryId: entryId,
+              );
+              if (!committed) {
+                await rollbackSavedCopy();
+                return null;
+              }
+              return SyncConflictSaveCopyPullResult(
+                savedLocalCopy: savedCopy,
+                status: SyncStatus.downloaded,
+                message: currentAppL10n.setWebDavReloadedSnack,
+              );
+            case SyncConflictSource.saf:
+              final committed = await resolveSafConflictKeepExternal(
+                password: effectiveRemotePwd,
+                expectedEpoch: epoch,
+                expectedEntryId: entryId,
+              );
+              if (!committed) {
+                await rollbackSavedCopy();
+                return null;
+              }
+              return SyncConflictSaveCopyPullResult(
+                savedLocalCopy: savedCopy,
+                status: SyncStatus.downloaded,
+                message: currentAppL10n.dashSafReloadedSuccess,
+              );
+          }
+        } catch (_) {
+          await rollbackSavedCopy();
+          rethrow;
+        }
+      });
+
   Future<SyncTransportResult> _resolveRemoteConflict({
     required SyncTransportKind kind,
     required String remoteId,
     required String? password,
     required String successMessage,
     required String Function(String) errorFormatter,
+    int? expectedEpoch,
+    String? expectedEntryId,
   }) =>
       _runExclusiveSync(() async {
         final entry = _controller.currentState.activeEntry;
@@ -1071,8 +1648,15 @@ class SyncCoordinator {
             message: currentAppL10n.ctrlNoActivePortfolio,
           );
         }
-        final epoch = _controller.portfolioEpoch;
-        final entryId = entry.id;
+        final epoch = expectedEpoch ?? _controller.portfolioEpoch;
+        final entryId = expectedEntryId ?? entry.id;
+        if (!_controller.isSameSession(epoch, entryId)) {
+          return SyncTransportResult(
+            kind: kind,
+            status: SyncStatus.error,
+            message: currentAppL10n.ctrlSyncError('Active portfolio changed during download'),
+          );
+        }
         _controller.updateState((s) => s.copyWith(isSyncing: true, clearError: true));
         try {
           final (fileInfo, bytes) = await transportFor(kind).downloadFile(remoteId);
@@ -1084,7 +1668,7 @@ class SyncCoordinator {
             );
           }
           final downloadedMd5 = md5.convert(bytes).toString();
-          await replaceActivePortfolioBytes(
+          final committed = await replaceActivePortfolioBytes(
             bytes: bytes,
             password: password,
             webdavHref: kind == SyncTransportKind.webDav ? remoteId : null,
@@ -1096,7 +1680,16 @@ class SyncCoordinator {
                 ? (fileInfo.versionTag ?? downloadedMd5)
                 : null,
             driveModifiedTime: kind == SyncTransportKind.googleDrive ? fileInfo.modifiedTime : null,
+            expectedEpoch: epoch,
+            expectedEntryId: entryId,
           );
+          if (!committed) {
+            return SyncTransportResult(
+              kind: kind,
+              status: SyncStatus.error,
+              message: currentAppL10n.ctrlSyncError('Active portfolio changed during download'),
+            );
+          }
           return SyncTransportResult(
             kind: kind,
             status: SyncStatus.downloaded,

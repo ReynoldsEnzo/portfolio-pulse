@@ -1,7 +1,12 @@
 part of '../settings_and_sync_screen.dart';
 
 extension _SettingsSyncActions on _SettingsAndSyncScreenState {
-  Future<void> _uploadToWebDav({bool ignoreEtag = false, String? password}) async {
+  Future<void> _uploadToWebDav({
+    bool ignoreEtag = false,
+    String? password,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
     final l10n = context.l10n;
     final sync = ref.read(syncCoordinatorProvider);
     final SyncTransportResult res;
@@ -9,6 +14,8 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
       res = await sync.syncWithWebDav(
         forceOverwriteRemote: ignoreEtag,
         password: password,
+        expectedEpoch: expectedEpoch,
+        expectedEntryId: expectedEntryId,
       );
     } catch (e) {
       _snack(l10n.setWebDavErrorSnack('$e'));
@@ -19,7 +26,12 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     if (res.requiresPassword) {
       final pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
       if (pwd == null || pwd.isEmpty || !mounted) return;
-      await _uploadToWebDav(ignoreEtag: ignoreEtag, password: pwd);
+      await _uploadToWebDav(
+        ignoreEtag: ignoreEtag,
+        password: pwd,
+        expectedEpoch: expectedEpoch,
+        expectedEntryId: expectedEntryId,
+      );
       return;
     }
 
@@ -32,6 +44,10 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             TextButton(
+              onPressed: () => Navigator.pop(ctx, 'compare'),
+              child: Text(l10n.conflictDiffCompareButton),
+            ),
+            TextButton(
               onPressed: () => Navigator.pop(ctx, 'remote'),
               child: Text(l10n.setWebDavReloadRemoteButton),
             ),
@@ -43,27 +59,30 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         ),
       );
       if (!mounted) return;
-      if (choice == 'force') {
+      if (choice == 'compare') {
+        final diffChoice = await openSyncConflictDiffWorkflow(
+          context: context,
+          ref: ref,
+          source: SyncConflictSource.webDav,
+          remoteId: res.remoteId,
+          askPassword: (title) => _askPasswordDialog(title: title),
+        );
+        if (!mounted || diffChoice == null) return;
+        await _applyWebDavConflictResolution(
+          remoteId: res.remoteId!,
+          action: diffChoice.action,
+          localPassword: diffChoice.resolvedLocalPassword,
+          remotePassword: diffChoice.resolvedRemotePassword,
+          expectedEpoch: diffChoice.sessionEpoch,
+          expectedEntryId: diffChoice.entryId,
+        );
+      } else if (choice == 'force') {
         await _uploadToWebDav(ignoreEtag: true);
       } else if (choice == 'remote') {
-        try {
-          SyncTransportResult out;
-          try {
-            out = await sync.resolveWebDavConflictKeepRemote(res.remoteId!);
-          } on IncorrectPortfolioPasswordException {
-            if (!mounted) return;
-            final pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
-            if (pwd == null || pwd.isEmpty || !mounted) return;
-            out = await sync.resolveWebDavConflictKeepRemote(
-              res.remoteId!,
-              password: pwd,
-            );
-          }
-          if (!mounted) return;
-          _snack(out.message);
-        } catch (err) {
-          _snack(l10n.setWebDavReloadErrorSnack('$err'));
-        }
+        await _applyWebDavConflictResolution(
+          remoteId: res.remoteId!,
+          action: SyncConflictResolutionAction.keepRemote,
+        );
       }
       return;
     }
@@ -289,13 +308,20 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     }
   }
 
-  Future<void> _runSync({bool forceOverwriteRemote = false, String? password}) async {
+  Future<void> _runSync({
+    bool forceOverwriteRemote = false,
+    String? password,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
     final l10n = context.l10n;
     final SyncResult res;
     try {
       res = await ref.read(syncCoordinatorProvider).syncWithGoogleDrive(
             forceOverwriteRemote: forceOverwriteRemote,
             password: password,
+            expectedEpoch: expectedEpoch,
+            expectedEntryId: expectedEntryId,
           );
     } catch (e) {
       _snack(l10n.setDriveErrorSnack('$e'));
@@ -306,7 +332,12 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     if (res.requiresPassword) {
       final pwd = await _askPasswordDialog(title: l10n.dashEncryptedDriveFileTitle);
       if (pwd == null || pwd.isEmpty || !mounted) return;
-      await _runSync(forceOverwriteRemote: forceOverwriteRemote, password: pwd);
+      await _runSync(
+        forceOverwriteRemote: forceOverwriteRemote,
+        password: pwd,
+        expectedEpoch: expectedEpoch,
+        expectedEntryId: expectedEntryId,
+      );
       return;
     }
     if (res.status == SyncStatus.conflict) {
@@ -316,14 +347,100 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     }
   }
 
+  Future<void> _applyWebDavConflictResolution({
+    required String remoteId,
+    required SyncConflictResolutionAction action,
+    String? localPassword,
+    String? remotePassword,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
+    final l10n = context.l10n;
+    final sync = ref.read(syncCoordinatorProvider);
+    switch (action) {
+      case SyncConflictResolutionAction.keepLocal:
+        await _uploadToWebDav(
+          ignoreEtag: true,
+          expectedEpoch: expectedEpoch,
+          expectedEntryId: expectedEntryId,
+        );
+      case SyncConflictResolutionAction.keepRemote:
+        try {
+          SyncTransportResult out;
+          try {
+            out = await sync.resolveWebDavConflictKeepRemote(
+              remoteId,
+              password: remotePassword,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          } on IncorrectPortfolioPasswordException {
+            if (!mounted) return;
+            final pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
+            if (pwd == null || pwd.isEmpty || !mounted) return;
+            out = await sync.resolveWebDavConflictKeepRemote(
+              remoteId,
+              password: pwd,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          }
+          if (!mounted) return;
+          _snack(out.message);
+        } catch (err) {
+          _snack(l10n.setWebDavReloadErrorSnack('$err'));
+        }
+      case SyncConflictResolutionAction.saveLocalCopyAndPullRemote:
+        try {
+          SyncConflictSaveCopyPullResult? out;
+          try {
+            out = await sync.saveLocalCopyAndPullRemote(
+              source: SyncConflictSource.webDav,
+              remoteId: remoteId,
+              localPassword: localPassword,
+              remotePassword: remotePassword,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          } on IncorrectPortfolioPasswordException {
+            if (!mounted) return;
+            final pwd = await _askPasswordDialog(title: l10n.setWebDavEncryptedTitle);
+            if (pwd == null || pwd.isEmpty || !mounted) return;
+            out = await sync.saveLocalCopyAndPullRemote(
+              source: SyncConflictSource.webDav,
+              remoteId: remoteId,
+              localPassword: localPassword,
+              remotePassword: pwd,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          }
+          if (!mounted || out == null) return;
+          _snack(
+            out.status == SyncStatus.downloaded
+                ? l10n.conflictDiffSavedCopyAndPulledSnack(out.savedLocalCopy.name)
+                : out.message,
+          );
+        } catch (err) {
+          _snack(l10n.setWebDavReloadErrorSnack('$err'));
+        }
+    }
+  }
+
   Future<void> _showConflictDialog(SyncResult res) async {
     final l10n = context.l10n;
+    final remoteId = res.remoteInfo?.id ?? ref.read(portfolioProvider).activeEntry?.driveFileId;
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.setSyncConflictTitle),
         content: Text(l10n.setSyncConflictBody(res.message)),
         actions: [
+          if (remoteId != null)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'compare'),
+              child: Text(l10n.conflictDiffCompareButton),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'copy'),
             child: Text(l10n.setSyncConflictSaveCopyButton),
@@ -341,27 +458,30 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
     );
 
     if (!mounted) return;
-    if (action == 'local') {
+    if (action == 'compare' && remoteId != null) {
+      final diffChoice = await openSyncConflictDiffWorkflow(
+        context: context,
+        ref: ref,
+        source: SyncConflictSource.googleDrive,
+        remoteId: remoteId,
+        askPassword: (title) => _askPasswordDialog(title: title),
+      );
+      if (!mounted || diffChoice == null) return;
+      await _applyDriveConflictResolution(
+        remoteId: remoteId,
+        action: diffChoice.action,
+        localPassword: diffChoice.resolvedLocalPassword,
+        remotePassword: diffChoice.resolvedRemotePassword,
+        expectedEpoch: diffChoice.sessionEpoch,
+        expectedEntryId: diffChoice.entryId,
+      );
+    } else if (action == 'local') {
       await _runSync(forceOverwriteRemote: true);
-    } else if (action == 'remote' && res.remoteInfo != null) {
-      final sync = ref.read(syncCoordinatorProvider);
-      try {
-        SyncResult out;
-        try {
-          out = await sync.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
-        } on IncorrectPortfolioPasswordException {
-          if (!mounted) return;
-          final pwd = await _askPasswordDialog(title: l10n.dashEncryptedDriveFileTitle);
-          if (pwd == null || pwd.isEmpty || !mounted) return;
-          out = await sync.resolveDriveConflictKeepRemote(
-            res.remoteInfo!.id,
-            password: pwd,
-          );
-        }
-        _snack(out.message);
-      } catch (e) {
-        _snack(l10n.setDriveErrorSnack('$e'));
-      }
+    } else if (action == 'remote' && remoteId != null) {
+      await _applyDriveConflictResolution(
+        remoteId: remoteId,
+        action: SyncConflictResolutionAction.keepRemote,
+      );
     } else if (action == 'copy') {
       try {
         final saved = await ref.read(syncCoordinatorProvider).saveDriveBackupCopyForActive();
@@ -372,6 +492,86 @@ extension _SettingsSyncActions on _SettingsAndSyncScreenState {
         if (!mounted) return;
         _snack(l10n.setDriveErrorSnack('$e'));
       }
+    }
+  }
+
+  Future<void> _applyDriveConflictResolution({
+    required String remoteId,
+    required SyncConflictResolutionAction action,
+    String? localPassword,
+    String? remotePassword,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
+    final l10n = context.l10n;
+    final sync = ref.read(syncCoordinatorProvider);
+    switch (action) {
+      case SyncConflictResolutionAction.keepLocal:
+        await _runSync(
+          forceOverwriteRemote: true,
+          expectedEpoch: expectedEpoch,
+          expectedEntryId: expectedEntryId,
+        );
+      case SyncConflictResolutionAction.keepRemote:
+        try {
+          SyncResult out;
+          try {
+            out = await sync.resolveDriveConflictKeepRemote(
+              remoteId,
+              password: remotePassword,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          } on IncorrectPortfolioPasswordException {
+            if (!mounted) return;
+            final pwd = await _askPasswordDialog(title: l10n.dashEncryptedDriveFileTitle);
+            if (pwd == null || pwd.isEmpty || !mounted) return;
+            out = await sync.resolveDriveConflictKeepRemote(
+              remoteId,
+              password: pwd,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          }
+          if (!mounted) return;
+          _snack(out.message);
+        } catch (e) {
+          _snack(l10n.setDriveErrorSnack('$e'));
+        }
+      case SyncConflictResolutionAction.saveLocalCopyAndPullRemote:
+        try {
+          SyncConflictSaveCopyPullResult? out;
+          try {
+            out = await sync.saveLocalCopyAndPullRemote(
+              source: SyncConflictSource.googleDrive,
+              remoteId: remoteId,
+              localPassword: localPassword,
+              remotePassword: remotePassword,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          } on IncorrectPortfolioPasswordException {
+            if (!mounted) return;
+            final pwd = await _askPasswordDialog(title: l10n.dashEncryptedDriveFileTitle);
+            if (pwd == null || pwd.isEmpty || !mounted) return;
+            out = await sync.saveLocalCopyAndPullRemote(
+              source: SyncConflictSource.googleDrive,
+              remoteId: remoteId,
+              localPassword: localPassword,
+              remotePassword: pwd,
+              expectedEpoch: expectedEpoch,
+              expectedEntryId: expectedEntryId,
+            );
+          }
+          if (!mounted || out == null) return;
+          _snack(
+            out.status == SyncStatus.downloaded
+                ? l10n.conflictDiffSavedCopyAndPulledSnack(out.savedLocalCopy.name)
+                : out.message,
+          );
+        } catch (e) {
+          _snack(l10n.setDriveErrorSnack('$e'));
+        }
     }
   }
 
