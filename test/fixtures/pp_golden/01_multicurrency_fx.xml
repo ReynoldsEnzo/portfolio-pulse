@@ -1,0 +1,444 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<client>
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security>
+      <uuid>f1-sec-us</uuid>
+      <name>US Tech Corp</name>
+      <currencyCode>USD</currencyCode>
+      <isin>US0000000001</isin>
+      <tickerSymbol>USTC</tickerSymbol>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="10000000000"/>
+        <price t="2023-06-15" v="12000000000"/>
+        <price t="2024-06-15" v="14000000000"/>
+        <price t="2025-12-31" v="15000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f1-sec-uk</uuid>
+      <name>London FTSE ETF (GBp)</name>
+      <currencyCode>GBp</currencyCode>
+      <isin>GB0000000002</isin>
+      <tickerSymbol>FTSE.L</tickerSymbol>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="250000000000"/>
+        <price t="2023-06-15" v="280000000000"/>
+        <price t="2024-06-15" v="300000000000"/>
+        <price t="2025-12-31" v="320000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f1-sec-ch</uuid>
+      <name>Swiss Pharma AG</name>
+      <currencyCode>CHF</currencyCode>
+      <isin>CH0000000003</isin>
+      <tickerSymbol>SWPH.SW</tickerSymbol>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="8000000000"/>
+        <price t="2023-06-15" v="9000000000"/>
+        <price t="2024-06-15" v="9500000000"/>
+        <price t="2025-12-31" v="10000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f1-sec-eu</uuid>
+      <name>Euro Stoxx Core</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>LU0000000004</isin>
+      <tickerSymbol>EUSC.DE</tickerSymbol>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="5000000000"/>
+        <price t="2024-06-15" v="6000000000"/>
+        <price t="2025-12-31" v="6500000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account>
+      <uuid>f1-acc-eur</uuid>
+      <name>EUR Cash</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction>
+          <uuid>f1-dep-eur</uuid>
+          <date>2022-01-05T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>2000000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f1-fx-xfer-out</uuid>
+          <date>2022-01-08T10:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>450000</amount>
+          <crossEntry class="account-transfer">
+            <accountFrom reference="../../../.."/>
+            <transactionFrom reference="../.."/>
+            <accountTo>
+              <uuid>f1-acc-usd</uuid>
+              <name>USD Cash</name>
+              <currencyCode>USD</currencyCode>
+              <isRetired>false</isRetired>
+              <transactions>
+                <account-transaction>
+                  <uuid>f1-fx-xfer-in</uuid>
+                  <date>2022-01-08T10:00</date>
+                  <currencyCode>USD</currencyCode>
+                  <amount>500000</amount>
+                  <crossEntry class="account-transfer" reference="../../../.."/>
+                  <shares>0</shares>
+                  <note>FX transfer EUR to USD</note>
+                  <type>TRANSFER_IN</type>
+                </account-transaction>
+                <account-transaction>
+                  <uuid>f1-atx-us-buy2</uuid>
+                  <date>2023-06-15T14:00</date>
+                  <currencyCode>USD</currencyCode>
+                  <amount>361000</amount>
+                  <security reference="../../../../../../../../../securities/security"/>
+                  <crossEntry class="buysell">
+                    <portfolio>
+                      <uuid>f1-port-main</uuid>
+                      <name>Global Multi-Currency Depot</name>
+                      <isRetired>false</isRetired>
+                      <referenceAccount reference="../../../../../../../../.."/>
+                      <transactions>
+                        <portfolio-transaction>
+                          <uuid>f1-ptx-us-buy1</uuid>
+                          <date>2022-01-10T10:00</date>
+                          <currencyCode>EUR</currencyCode>
+                          <amount>457000</amount>
+                          <security reference="../../../../../../../../../../../../../securities/security"/>
+                          <crossEntry class="buysell">
+                            <portfolio reference="../../../.."/>
+                            <portfolioTransaction reference="../.."/>
+                            <account reference="../../../../../../../../../../../.."/>
+                            <accountTransaction>
+                              <uuid>f1-atx-us-buy1</uuid>
+                              <date>2022-01-10T10:00</date>
+                              <currencyCode>EUR</currencyCode>
+                              <amount>457000</amount>
+                              <security reference="../../../../../../../../../../../../../../../securities/security"/>
+                              <crossEntry class="buysell" reference="../.."/>
+                              <shares>0</shares>
+                              <type>BUY</type>
+                            </accountTransaction>
+                          </crossEntry>
+                          <shares>5000000000</shares>
+                          <units>
+                            <unit type="GROSS_VALUE">
+                              <amount currency="EUR" amount="455000"/>
+                              <forex currency="USD" amount="500000"/>
+                              <exchangeRate>0.91</exchangeRate>
+                            </unit>
+                            <unit type="FEE">
+                              <amount currency="EUR" amount="1500"/>
+                            </unit>
+                            <unit type="TAX">
+                              <amount currency="EUR" amount="500"/>
+                            </unit>
+                          </units>
+                          <type>BUY</type>
+                        </portfolio-transaction>
+                        <portfolio-transaction>
+                          <uuid>f1-ptx-uk-buy1</uuid>
+                          <date>2022-01-10T11:00</date>
+                          <currencyCode>GBP</currencyCode>
+                          <amount>252000</amount>
+                          <security reference="../../../../../../../../../../../../../securities/security[2]"/>
+                          <crossEntry class="buysell">
+                            <portfolio reference="../../../.."/>
+                            <portfolioTransaction reference="../.."/>
+                            <account>
+                              <uuid>f1-acc-gbp</uuid>
+                              <name>GBP Cash</name>
+                              <currencyCode>GBP</currencyCode>
+                              <isRetired>false</isRetired>
+                              <transactions>
+                                <account-transaction>
+                                  <uuid>f1-dep-gbp</uuid>
+                                  <date>2022-01-06T09:00</date>
+                                  <currencyCode>GBP</currencyCode>
+                                  <amount>500000</amount>
+                                  <shares>0</shares>
+                                  <type>DEPOSIT</type>
+                                </account-transaction>
+                                <account-transaction>
+                                  <uuid>f1-atx-uk-buy1</uuid>
+                                  <date>2022-01-10T11:00</date>
+                                  <currencyCode>GBP</currencyCode>
+                                  <amount>252000</amount>
+                                  <security reference="../../../../../../../../../../../../../../../../../securities/security[2]"/>
+                                  <crossEntry class="buysell" reference="../../../.."/>
+                                  <shares>0</shares>
+                                  <type>BUY</type>
+                                </account-transaction>
+                              </transactions>
+                            </account>
+                            <accountTransaction reference="../account/transactions/account-transaction[2]"/>
+                          </crossEntry>
+                          <shares>10000000000</shares>
+                          <units>
+                            <unit type="GROSS_VALUE">
+                              <amount currency="GBP" amount="250000"/>
+                              <forex currency="GBp" amount="25000000"/>
+                              <exchangeRate>0.01</exchangeRate>
+                            </unit>
+                            <unit type="FEE">
+                              <amount currency="GBP" amount="750"/>
+                            </unit>
+                            <unit type="TAX">
+                              <amount currency="GBP" amount="1250"/>
+                            </unit>
+                          </units>
+                          <type>BUY</type>
+                        </portfolio-transaction>
+                        <portfolio-transaction>
+                          <uuid>f1-ptx-ch-buy1</uuid>
+                          <date>2022-01-10T12:00</date>
+                          <currencyCode>CHF</currencyCode>
+                          <amount>321680</amount>
+                          <security reference="../../../../../../../../../../../../../securities/security[3]"/>
+                          <crossEntry class="buysell">
+                            <portfolio reference="../../../.."/>
+                            <portfolioTransaction reference="../.."/>
+                            <account>
+                              <uuid>f1-acc-chf</uuid>
+                              <name>CHF Cash</name>
+                              <currencyCode>CHF</currencyCode>
+                              <isRetired>false</isRetired>
+                              <transactions>
+                                <account-transaction>
+                                  <uuid>f1-dep-chf</uuid>
+                                  <date>2022-01-07T09:00</date>
+                                  <currencyCode>CHF</currencyCode>
+                                  <amount>400000</amount>
+                                  <shares>0</shares>
+                                  <type>DEPOSIT</type>
+                                </account-transaction>
+                                <account-transaction>
+                                  <uuid>f1-atx-ch-buy1</uuid>
+                                  <date>2022-01-10T12:00</date>
+                                  <currencyCode>CHF</currencyCode>
+                                  <amount>321680</amount>
+                                  <security reference="../../../../../../../../../../../../../../../../../securities/security[3]"/>
+                                  <crossEntry class="buysell" reference="../../../.."/>
+                                  <shares>0</shares>
+                                  <type>BUY</type>
+                                </account-transaction>
+                                <account-transaction>
+                                  <uuid>f1-div-ch</uuid>
+                                  <date>2025-05-15T09:00</date>
+                                  <currencyCode>CHF</currencyCode>
+                                  <amount>13000</amount>
+                                  <security reference="../../../../../../../../../../../../../../../../../securities/security[3]"/>
+                                  <shares>4000000000</shares>
+                                  <units>
+                                    <unit type="TAX">
+                                      <amount currency="CHF" amount="7000"/>
+                                    </unit>
+                                  </units>
+                                  <type>DIVIDENDS</type>
+                                </account-transaction>
+                              </transactions>
+                            </account>
+                            <accountTransaction reference="../account/transactions/account-transaction[2]"/>
+                          </crossEntry>
+                          <shares>4000000000</shares>
+                          <units>
+                            <unit type="FEE">
+                              <amount currency="CHF" amount="1200"/>
+                            </unit>
+                            <unit type="TAX">
+                              <amount currency="CHF" amount="480"/>
+                            </unit>
+                          </units>
+                          <type>BUY</type>
+                        </portfolio-transaction>
+                        <portfolio-transaction>
+                          <uuid>f1-ptx-eu-buy1</uuid>
+                          <date>2022-01-10T13:00</date>
+                          <currencyCode>EUR</currencyCode>
+                          <amount>501000</amount>
+                          <security reference="../../../../../../../../../../../../../securities/security[4]"/>
+                          <crossEntry class="buysell">
+                            <portfolio reference="../../../.."/>
+                            <portfolioTransaction reference="../.."/>
+                            <account reference="../../../../../../../../../../../.."/>
+                            <accountTransaction>
+                              <uuid>f1-atx-eu-buy1</uuid>
+                              <date>2022-01-10T13:00</date>
+                              <currencyCode>EUR</currencyCode>
+                              <amount>501000</amount>
+                              <security reference="../../../../../../../../../../../../../../../securities/security[4]"/>
+                              <crossEntry class="buysell" reference="../.."/>
+                              <shares>0</shares>
+                              <type>BUY</type>
+                            </accountTransaction>
+                          </crossEntry>
+                          <shares>10000000000</shares>
+                          <units>
+                            <unit type="FEE">
+                              <amount currency="EUR" amount="1000"/>
+                            </unit>
+                          </units>
+                          <type>BUY</type>
+                        </portfolio-transaction>
+                        <portfolio-transaction>
+                          <uuid>f1-ptx-us-buy2</uuid>
+                          <date>2023-06-15T14:00</date>
+                          <currencyCode>USD</currencyCode>
+                          <amount>361000</amount>
+                          <security reference="../../../../../../../../../../../../../securities/security"/>
+                          <crossEntry class="buysell" reference="../../../.."/>
+                          <shares>3000000000</shares>
+                          <units>
+                            <unit type="FEE">
+                              <amount currency="USD" amount="1000"/>
+                            </unit>
+                          </units>
+                          <type>BUY</type>
+                        </portfolio-transaction>
+                        <portfolio-transaction>
+                          <uuid>f1-ptx-eu-buy2-usd</uuid>
+                          <date>2023-06-15T14:30</date>
+                          <currencyCode>USD</currencyCode>
+                          <amount>106050</amount>
+                          <security reference="../../../../../../../../../../../../../securities/security[4]"/>
+                          <crossEntry class="buysell">
+                            <portfolio reference="../../../.."/>
+                            <portfolioTransaction reference="../.."/>
+                            <account reference="../../../../../../../.."/>
+                            <accountTransaction>
+                              <uuid>f1-atx-eu-buy2-usd</uuid>
+                              <date>2023-06-15T14:30</date>
+                              <currencyCode>USD</currencyCode>
+                              <amount>106050</amount>
+                              <security reference="../../../../../../../../../../../../../../../securities/security[4]"/>
+                              <crossEntry class="buysell" reference="../.."/>
+                              <shares>0</shares>
+                              <type>BUY</type>
+                            </accountTransaction>
+                          </crossEntry>
+                          <shares>2000000000</shares>
+                          <units>
+                            <unit type="GROSS_VALUE">
+                              <amount currency="USD" amount="105000"/>
+                              <forex currency="EUR" amount="100000"/>
+                              <exchangeRate>1.05</exchangeRate>
+                            </unit>
+                            <unit type="FEE">
+                              <amount currency="USD" amount="1050"/>
+                              <forex currency="EUR" amount="1000"/>
+                              <exchangeRate>1.05</exchangeRate>
+                            </unit>
+                          </units>
+                          <type>BUY</type>
+                        </portfolio-transaction>
+                        <portfolio-transaction>
+                          <uuid>f1-ptx-us-sell1</uuid>
+                          <date>2024-06-15T15:00</date>
+                          <currencyCode>USD</currencyCode>
+                          <amount>828000</amount>
+                          <security reference="../../../../../../../../../../../../../securities/security"/>
+                          <crossEntry class="buysell">
+                            <portfolio reference="../../../.."/>
+                            <portfolioTransaction reference="../.."/>
+                            <account reference="../../../../../../../.."/>
+                            <accountTransaction>
+                              <uuid>f1-atx-us-sell1</uuid>
+                              <date>2024-06-15T15:00</date>
+                              <currencyCode>USD</currencyCode>
+                              <amount>828000</amount>
+                              <security reference="../../../../../../../../../../../../../../../securities/security"/>
+                              <crossEntry class="buysell" reference="../.."/>
+                              <shares>0</shares>
+                              <type>SELL</type>
+                            </accountTransaction>
+                          </crossEntry>
+                          <shares>6000000000</shares>
+                          <units>
+                            <unit type="FEE">
+                              <amount currency="USD" amount="2000"/>
+                            </unit>
+                            <unit type="TAX">
+                              <amount currency="USD" amount="10000"/>
+                            </unit>
+                          </units>
+                          <type>SELL</type>
+                        </portfolio-transaction>
+                      </transactions>
+                    </portfolio>
+                    <portfolioTransaction reference="../portfolio/transactions/portfolio-transaction[5]"/>
+                    <account reference="../../../.."/>
+                    <accountTransaction reference="../.."/>
+                  </crossEntry>
+                  <shares>0</shares>
+                  <type>BUY</type>
+                </account-transaction>
+                <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[6]/crossEntry/accountTransaction"/>
+                <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[7]/crossEntry/accountTransaction"/>
+              </transactions>
+            </accountTo>
+            <transactionTo reference="../accountTo/transactions/account-transaction"/>
+          </crossEntry>
+          <shares>0</shares>
+          <note>FX transfer EUR to USD</note>
+          <units>
+            <unit type="GROSS_VALUE">
+              <amount currency="EUR" amount="450000"/>
+              <forex currency="USD" amount="500000"/>
+              <exchangeRate>0.9</exchangeRate>
+            </unit>
+          </units>
+          <type>TRANSFER_OUT</type>
+        </account-transaction>
+        <account-transaction reference="../account-transaction[2]/crossEntry/accountTo/transactions/account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction/crossEntry/accountTransaction"/>
+        <account-transaction reference="../account-transaction[2]/crossEntry/accountTo/transactions/account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[4]/crossEntry/accountTransaction"/>
+        <account-transaction>
+          <uuid>f1-div-us</uuid>
+          <date>2025-06-20T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>7650</amount>
+          <security reference="../../../../../securities/security"/>
+          <shares>2000000000</shares>
+          <units>
+            <unit type="GROSS_VALUE">
+              <amount currency="EUR" amount="9000"/>
+              <forex currency="USD" amount="10000"/>
+              <exchangeRate>0.9</exchangeRate>
+            </unit>
+            <unit type="TAX">
+              <amount currency="EUR" amount="1350"/>
+              <forex currency="USD" amount="1500"/>
+              <exchangeRate>0.9</exchangeRate>
+            </unit>
+          </units>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+      </transactions>
+    </account>
+    <account reference="../account/transactions/account-transaction[2]/crossEntry/accountTo"/>
+    <account reference="../account/transactions/account-transaction[2]/crossEntry/accountTo/transactions/account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[2]/crossEntry/account"/>
+    <account reference="../account/transactions/account-transaction[2]/crossEntry/accountTo/transactions/account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[3]/crossEntry/account"/>
+  </accounts>
+  <portfolios>
+    <portfolio reference="../../accounts/account/transactions/account-transaction[2]/crossEntry/accountTo/transactions/account-transaction[2]/crossEntry/portfolio"/>
+  </portfolios>
+  <plans/>
+  <taxonomies/>
+  <properties/>
+</client>

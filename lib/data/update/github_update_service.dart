@@ -55,6 +55,13 @@ class GitHubUpdateService {
     'GITHUB_REPO_NAME',
     defaultValue: 'portfolio-pulse',
   );
+  /// Optional compile-time pinned SHA-256 signing certificate fingerprint of the
+  /// official release keystore (injected by `.github/workflows/release.yml` via
+  /// `--dart-define=RELEASE_SIGNING_CERT_SHA256=...`).
+  static const String pinnedReleaseSigningCertSha256 = String.fromEnvironment(
+    'RELEASE_SIGNING_CERT_SHA256',
+    defaultValue: '',
+  );
   static const String apkSubdirName = 'apk_updates';
   static const int maxApkBytes = 250 * 1024 * 1024; // 250 MB safety cap
   static const int maxMetadataBytes = 5 * 1024 * 1024; // 5 MB JSON / SHA256SUMS cap
@@ -70,6 +77,7 @@ class GitHubUpdateService {
   final int _maxApkBytes;
   final Duration _streamChunkTimeout;
   final Duration _totalDownloadTimeout;
+  final String _expectedSigningCertSha256;
 
   GitHubUpdateService({
     http.Client? httpClient,
@@ -78,10 +86,12 @@ class GitHubUpdateService {
     int? maxApkBytes,
     Duration? streamChunkTimeout,
     Duration? totalDownloadTimeout,
+    String? expectedSigningCertSha256,
   })  : _http = httpClient ?? http.Client(),
         _maxApkBytes = maxApkBytes ?? GitHubUpdateService.maxApkBytes,
         _streamChunkTimeout = streamChunkTimeout ?? GitHubUpdateService.streamChunkTimeout,
-        _totalDownloadTimeout = totalDownloadTimeout ?? GitHubUpdateService.totalDownloadTimeout;
+        _totalDownloadTimeout = totalDownloadTimeout ?? GitHubUpdateService.totalDownloadTimeout,
+        _expectedSigningCertSha256 = expectedSigningCertSha256 ?? pinnedReleaseSigningCertSha256;
 
   void close() => _http.close();
 
@@ -313,6 +323,21 @@ class GitHubUpdateService {
         .replaceAll('..', '_')
         .replaceAll(RegExp(r'[^0-9A-Za-z._\-]'), '_');
     return clean.isEmpty ? 'latest' : clean;
+  }
+
+  static final RegExp _sha256HexRe = RegExp(r'^[0-9a-f]{64}$');
+
+  /// Normalizes an optional SHA-256 certificate fingerprint (stripping `:` and
+  /// whitespace, lowercasing) and rejects non-empty malformed values fail-closed.
+  static String? normalizeSigningCertSha256(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final cleaned = raw.replaceAll(':', '').replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    if (!_sha256HexRe.hasMatch(cleaned)) {
+      throw const FormatException(
+        'Security: malformed RELEASE_SIGNING_CERT_SHA256 certificate fingerprint.',
+      );
+    }
+    return cleaned;
   }
 
   static Future<String> getInstalledVersion() async {
@@ -628,6 +653,8 @@ class GitHubUpdateService {
       );
     }
 
+    final expectedSigningCert = normalizeSigningCertSha256(_expectedSigningCertSha256);
+
     final installedVersion = await _resolveInstalledVersion(overrideCurrentVersion);
     if (release.version.trim().isEmpty ||
         compareVersions(release.version, installedVersion) <= 0 ||
@@ -689,6 +716,7 @@ class GitHubUpdateService {
     final nonce =
         '${DateTime.now().microsecondsSinceEpoch}_${_secureRandom.nextInt(1 << 32).toRadixString(16)}';
     final tempFile = File(p.join(updatesDir.path, 'update_${safeVer}_$nonce.apk.part'));
+    final stagingApkFile = File(p.join(updatesDir.path, 'update_${safeVer}_$nonce.staging.apk'));
     final finalApkFile = File(p.join(updatesDir.path, 'update_$safeVer.apk'));
 
     final fileSink = tempFile.openWrite();
@@ -732,7 +760,16 @@ class GitHubUpdateService {
         await iterator.cancel();
       } catch (_) {}
       if (downloadSucceeded) {
-        await fileSink.close();
+        try {
+          await fileSink.close();
+        } catch (_) {
+          if (await tempFile.exists()) {
+            try {
+              await tempFile.delete();
+            } catch (_) {}
+          }
+          rethrow;
+        }
       } else {
         try {
           await fileSink.close();
@@ -759,9 +796,12 @@ class GitHubUpdateService {
       );
     }
 
-    // 5. Atomically promote verified temp file to final APK and clean up stale files
+    // 5. Move SHA-verified download to a staging `.apk` filename (required by Android's
+    // PackageManager.getPackageArchiveInfo on API 23-36) and cryptographically verify
+    // that the APK's signing certificate matches the currently installed app (and any
+    // compile-time pinned release signing cert) BEFORE promoting or installing.
     try {
-      await tempFile.rename(finalApkFile.path);
+      await tempFile.rename(stagingApkFile.path);
     } catch (_) {
       if (await tempFile.exists()) {
         try {
@@ -770,12 +810,62 @@ class GitHubUpdateService {
       }
       rethrow;
     }
+
+    final bridge = platform ?? NativeBridge.bridge;
+    bool signatureVerified = false;
+    Object? signatureError;
+    try {
+      signatureVerified = await bridge.verifyApkMatchesInstalledSignature(
+        stagingApkFile.path,
+        expectedCertSha256: expectedSigningCert,
+      );
+    } catch (e) {
+      signatureError = e;
+      signatureVerified = false;
+    }
+
+    if (!signatureVerified) {
+      if (await stagingApkFile.exists()) {
+        try {
+          await stagingApkFile.delete();
+        } catch (_) {}
+      }
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+      if (signatureError != null) {
+        throw Exception(
+          'Security alert: APK signing certificate verification failed '
+          '($signatureError). Downloaded file deleted.',
+        );
+      }
+      throw Exception(
+        'Security alert: APK signing certificate does not match the installed app. '
+        'Downloaded file deleted.',
+      );
+    }
+
+    // 6. Atomically promote SHA- & signature-verified APK and clean up stale files
+    try {
+      await stagingApkFile.rename(finalApkFile.path);
+    } catch (_) {
+      if (await stagingApkFile.exists()) {
+        try {
+          await stagingApkFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
     await _cleanupStaleUpdates(updatesDir, keepFileName: p.basename(finalApkFile.path));
 
-    // 6. Launch native Android installer
+    // 7. Launch native Android installer (passing pinned cert for defense-in-depth re-check)
     onProgress(1.0, l10n.dataUpdateLaunchingInstaller);
-    final bridge = platform ?? NativeBridge.bridge;
-    await bridge.installApk(finalApkFile.path);
+    await bridge.installApk(
+      finalApkFile.path,
+      expectedCertSha256: expectedSigningCert,
+    );
   }
 }
 

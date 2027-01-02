@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<client>
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security>
+      <uuid>f4-sec-long</uuid>
+      <name>Leveraged Core ETF</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>IE0000004001</isin>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2023-01-10" v="10000000000"/>
+        <price t="2024-01-10" v="11200000000"/>
+        <price t="2025-01-10" v="12000000000"/>
+        <price t="2025-12-31" v="13000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f4-sec-short</uuid>
+      <name>Overvalued Tech Short</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>US0000004002</isin>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2023-06-01" v="8000000000"/>
+        <price t="2024-06-01" v="6000000000"/>
+        <price t="2025-06-01" v="7000000000"/>
+        <price t="2025-12-31" v="6500000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account>
+      <uuid>f4-acc-margin</uuid>
+      <name>Margin Cash Account</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction>
+          <uuid>f4-dep-1</uuid>
+          <date>2023-01-10T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>1000000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f4-atx-long-buy1</uuid>
+          <date>2023-01-10T10:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>1501500</amount>
+          <security reference="../../../../../securities/security"/>
+          <crossEntry class="buysell">
+            <portfolio>
+              <uuid>f4-port-margin</uuid>
+              <name>Margin &amp; Short Depot</name>
+              <isRetired>false</isRetired>
+              <referenceAccount reference="../../../../.."/>
+              <transactions>
+                <portfolio-transaction>
+                  <uuid>f4-ptx-long-buy1</uuid>
+                  <date>2023-01-10T10:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>1501500</amount>
+                  <security reference="../../../../../../../../../securities/security"/>
+                  <crossEntry class="buysell" reference="../../../.."/>
+                  <shares>15000000000</shares>
+                  <units>
+                    <unit type="FEE">
+                      <amount currency="EUR" amount="1500"/>
+                    </unit>
+                  </units>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f4-ptx-short-open</uuid>
+                  <date>2023-06-01T11:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>799000</amount>
+                  <security reference="../../../../../../../../../securities/security[2]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f4-atx-short-open</uuid>
+                      <date>2023-06-01T11:00</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>799000</amount>
+                      <security reference="../../../../../../../../../../../securities/security[2]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>SELL</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>10000000000</shares>
+                  <units>
+                    <unit type="FEE">
+                      <amount currency="EUR" amount="1000"/>
+                    </unit>
+                  </units>
+                  <type>SELL</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f4-ptx-short-cover1</uuid>
+                  <date>2024-06-01T11:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>240500</amount>
+                  <security reference="../../../../../../../../../securities/security[2]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f4-atx-short-cover1</uuid>
+                      <date>2024-06-01T11:00</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>240500</amount>
+                      <security reference="../../../../../../../../../../../securities/security[2]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>BUY</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>4000000000</shares>
+                  <units>
+                    <unit type="FEE">
+                      <amount currency="EUR" amount="500"/>
+                    </unit>
+                  </units>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f4-ptx-short-cover2</uuid>
+                  <date>2025-06-01T11:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>210500</amount>
+                  <security reference="../../../../../../../../../securities/security[2]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f4-atx-short-cover2</uuid>
+                      <date>2025-06-01T11:00</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>210500</amount>
+                      <security reference="../../../../../../../../../../../securities/security[2]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>BUY</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>3000000000</shares>
+                  <units>
+                    <unit type="FEE">
+                      <amount currency="EUR" amount="500"/>
+                    </unit>
+                  </units>
+                  <type>BUY</type>
+                </portfolio-transaction>
+              </transactions>
+            </portfolio>
+            <portfolioTransaction reference="../portfolio/transactions/portfolio-transaction"/>
+            <account reference="../../../.."/>
+            <accountTransaction reference="../.."/>
+          </crossEntry>
+          <shares>0</shares>
+          <type>BUY</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f4-int-2023</uuid>
+          <date>2023-12-31T18:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>12000</amount>
+          <shares>0</shares>
+          <note>2023 margin debit interest</note>
+          <type>INTEREST_CHARGE</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f4-int-2024</uuid>
+          <date>2024-12-31T18:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>10000</amount>
+          <shares>0</shares>
+          <note>2024 margin debit interest</note>
+          <type>INTEREST_CHARGE</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f4-int-2025</uuid>
+          <date>2025-12-31T18:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>8000</amount>
+          <shares>0</shares>
+          <note>2025 margin debit interest</note>
+          <type>INTEREST_CHARGE</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f4-div-long</uuid>
+          <date>2025-04-15T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>30000</amount>
+          <security reference="../../../../../securities/security"/>
+          <shares>15000000000</shares>
+          <units>
+            <unit type="TAX">
+              <amount currency="EUR" amount="4500"/>
+            </unit>
+          </units>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[2]/crossEntry/accountTransaction"/>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[3]/crossEntry/accountTransaction"/>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[4]/crossEntry/accountTransaction"/>
+        <account-transaction>
+          <uuid>f4-rem-1</uuid>
+          <date>2025-07-01T10:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>400000</amount>
+          <shares>0</shares>
+          <type>REMOVAL</type>
+        </account-transaction>
+      </transactions>
+    </account>
+  </accounts>
+  <portfolios>
+    <portfolio reference="../../accounts/account/transactions/account-transaction[2]/crossEntry/portfolio"/>
+  </portfolios>
+  <plans/>
+  <taxonomies/>
+  <properties/>
+</client>

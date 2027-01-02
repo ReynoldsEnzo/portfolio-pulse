@@ -1,0 +1,322 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<client>
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security>
+      <uuid>f2-sec-split2</uuid>
+      <name>Alpha Split 2:1 Corp</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>DE0000002001</isin>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="5000000000"/>
+        <price t="2023-06-01" v="6000000000"/>
+        <price t="2024-12-31" v="7000000000"/>
+        <price t="2025-12-31" v="7500000000"/>
+      </prices>
+      <events>
+        <event>
+          <date>2023-06-01</date>
+          <type>STOCK_SPLIT</type>
+          <details>2:1</details>
+        </event>
+      </events>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f2-sec-split10</uuid>
+      <name>MegaChip 10:1 Inc</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>US0000002002</isin>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-02-01" v="2000000000"/>
+        <price t="2024-06-10" v="10000000000"/>
+        <price t="2025-03-15" v="12000000000"/>
+        <price t="2025-12-31" v="13000000000"/>
+      </prices>
+      <events>
+        <event>
+          <date>2024-06-10</date>
+          <type>STOCK_SPLIT</type>
+          <details>10:1</details>
+        </event>
+      </events>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f2-sec-revsplit</uuid>
+      <name>ReverseSplit 1:5 PLC</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>GB0000002003</isin>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-03-01" v="5000000000"/>
+        <price t="2024-09-01" v="4000000000"/>
+        <price t="2025-12-31" v="4500000000"/>
+      </prices>
+      <events>
+        <event>
+          <date>2024-09-01</date>
+          <type>STOCK_SPLIT</type>
+          <details>1:5</details>
+        </event>
+      </events>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f2-sec-parent</uuid>
+      <name>Conglomerate ParentCo AG</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>DE0000002004</isin>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2023-01-10" v="10000000000"/>
+        <price t="2024-03-14" v="10000000000"/>
+        <price t="2024-03-15" v="8000000000"/>
+        <price t="2025-12-31" v="9000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f2-sec-spinoff</uuid>
+      <name>SpinCo Mobility AG</name>
+      <currencyCode>EUR</currencyCode>
+      <isin>DE0000002005</isin>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2024-03-15" v="10000000000"/>
+        <price t="2025-06-01" v="11000000000"/>
+        <price t="2025-12-31" v="12000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account>
+      <uuid>f2-acc-eur</uuid>
+      <name>Broker Cash EUR</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction>
+          <uuid>f2-dep-1</uuid>
+          <date>2022-01-05T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>1000000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f2-atx-s2-buy</uuid>
+          <date>2022-01-10T10:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>401000</amount>
+          <security reference="../../../../../securities/security"/>
+          <crossEntry class="buysell">
+            <portfolio>
+              <uuid>f2-port-main</uuid>
+              <name>Corporate Actions Depot</name>
+              <isRetired>false</isRetired>
+              <referenceAccount reference="../../../../.."/>
+              <transactions>
+                <portfolio-transaction>
+                  <uuid>f2-ptx-s2-buy</uuid>
+                  <date>2022-01-10T10:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>401000</amount>
+                  <security reference="../../../../../../../../../securities/security"/>
+                  <crossEntry class="buysell" reference="../../../.."/>
+                  <shares>8000000000</shares>
+                  <units>
+                    <unit type="FEE">
+                      <amount currency="EUR" amount="1000"/>
+                    </unit>
+                  </units>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f2-ptx-s10-buy</uuid>
+                  <date>2022-02-01T10:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>200000</amount>
+                  <security reference="../../../../../../../../../securities/security[2]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f2-atx-s10-buy</uuid>
+                      <date>2022-02-01T10:00</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>200000</amount>
+                      <security reference="../../../../../../../../../../../securities/security[2]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>BUY</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>10000000000</shares>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f2-ptx-rev-buy</uuid>
+                  <date>2022-03-01T10:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>100000</amount>
+                  <security reference="../../../../../../../../../securities/security[3]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f2-atx-rev-buy</uuid>
+                      <date>2022-03-01T10:00</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>100000</amount>
+                      <security reference="../../../../../../../../../../../securities/security[3]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>BUY</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>2000000000</shares>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f2-ptx-s10-sell</uuid>
+                  <date>2025-03-15T11:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>478500</amount>
+                  <security reference="../../../../../../../../../securities/security[2]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f2-atx-s10-sell</uuid>
+                      <date>2025-03-15T11:00</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>478500</amount>
+                      <security reference="../../../../../../../../../../../securities/security[2]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>SELL</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>4000000000</shares>
+                  <units>
+                    <unit type="FEE">
+                      <amount currency="EUR" amount="1500"/>
+                    </unit>
+                  </units>
+                  <type>SELL</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f2-ptx-parent-delin</uuid>
+                  <date>2023-01-10T10:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>1000000</amount>
+                  <security reference="../../../../../../../../../securities/security[4]"/>
+                  <shares>10000000000</shares>
+                  <type>DELIVERY_INBOUND</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f2-ptx-spinoff-delin</uuid>
+                  <date>2024-03-15T09:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>0</amount>
+                  <security reference="../../../../../../../../../securities/security[5]"/>
+                  <shares>2000000000</shares>
+                  <note>Spin-off from ParentCo (1:5 ratio)</note>
+                  <type>DELIVERY_INBOUND</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f2-ptx-spinoff-delout</uuid>
+                  <date>2025-06-01T10:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>55000</amount>
+                  <security reference="../../../../../../../../../securities/security[5]"/>
+                  <shares>500000000</shares>
+                  <note>Outbound delivery of 5 SpinCo shares</note>
+                  <type>DELIVERY_OUTBOUND</type>
+                </portfolio-transaction>
+              </transactions>
+            </portfolio>
+            <portfolioTransaction reference="../portfolio/transactions/portfolio-transaction"/>
+            <account reference="../../../.."/>
+            <accountTransaction reference="../.."/>
+          </crossEntry>
+          <shares>0</shares>
+          <type>BUY</type>
+        </account-transaction>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[2]/crossEntry/accountTransaction"/>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[3]/crossEntry/accountTransaction"/>
+        <account-transaction>
+          <uuid>f2-div-s2-pre</uuid>
+          <date>2023-04-15T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>12000</amount>
+          <security reference="../../../../../securities/security"/>
+          <shares>8000000000</shares>
+          <units>
+            <unit type="TAX">
+              <amount currency="EUR" amount="4000"/>
+            </unit>
+          </units>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f2-div-s2-post</uuid>
+          <date>2025-04-15T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>16000</amount>
+          <security reference="../../../../../securities/security"/>
+          <shares>8000000000</shares>
+          <units>
+            <unit type="TAX">
+              <amount currency="EUR" amount="4000"/>
+            </unit>
+          </units>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f2-div-s10-pre</uuid>
+          <date>2024-03-01T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>5000</amount>
+          <security reference="../../../../../securities/security[2]"/>
+          <shares>10000000000</shares>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[4]/crossEntry/accountTransaction"/>
+        <account-transaction>
+          <uuid>f2-div-s10-post</uuid>
+          <date>2025-09-01T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>6000</amount>
+          <security reference="../../../../../securities/security[2]"/>
+          <shares>6000000000</shares>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f2-div-rev-post</uuid>
+          <date>2025-05-01T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>3000</amount>
+          <security reference="../../../../../securities/security[3]"/>
+          <shares>2000000000</shares>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+      </transactions>
+    </account>
+  </accounts>
+  <portfolios>
+    <portfolio reference="../../accounts/account/transactions/account-transaction[2]/crossEntry/portfolio"/>
+  </portfolios>
+  <plans/>
+  <taxonomies/>
+  <properties/>
+</client>

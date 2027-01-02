@@ -104,7 +104,13 @@ class _RecordingWidgetPlatformBridge implements PlatformBridge {
   @override
   Future<String> getDeviceAbi() async => 'arm64-v8a';
   @override
-  Future<void> installApk(String filePath) async {}
+  Future<bool> verifyApkMatchesInstalledSignature(
+    String filePath, {
+    String? expectedCertSha256,
+  }) async =>
+      true;
+  @override
+  Future<void> installApk(String filePath, {String? expectedCertSha256}) async {}
   @override
   Future<String?> getAppVersion() async => '1.10.6';
   @override

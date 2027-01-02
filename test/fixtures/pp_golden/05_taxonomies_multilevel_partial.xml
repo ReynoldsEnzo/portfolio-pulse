@@ -1,0 +1,366 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<client>
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security>
+      <uuid>f5-sec-bonds</uuid>
+      <name>Euro Gov Bonds 1-3Y</name>
+      <currencyCode>EUR</currencyCode>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="10000000000"/>
+        <price t="2025-12-31" v="10500000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f5-sec-world</uuid>
+      <name>MSCI World Developed ETF</name>
+      <currencyCode>EUR</currencyCode>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="8000000000"/>
+        <price t="2025-12-31" v="10000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f5-sec-em</uuid>
+      <name>MSCI Emerging Markets ETF</name>
+      <currencyCode>EUR</currencyCode>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="4000000000"/>
+        <price t="2025-12-31" v="5000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+    <security>
+      <uuid>f5-sec-gold</uuid>
+      <name>Unassigned Gold ETC</name>
+      <currencyCode>EUR</currencyCode>
+      <feed>YAHOO</feed>
+      <prices>
+        <price t="2022-01-10" v="5000000000"/>
+        <price t="2025-12-31" v="6000000000"/>
+      </prices>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account>
+      <uuid>f5-acc-cash</uuid>
+      <name>Reserve Cash EUR</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction>
+          <uuid>f5-dep-1</uuid>
+          <date>2022-01-05T09:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>2500000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction>
+          <uuid>f5-atx-bonds</uuid>
+          <date>2022-01-10T10:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>400000</amount>
+          <security reference="../../../../../securities/security"/>
+          <crossEntry class="buysell">
+            <portfolio>
+              <uuid>f5-port-main</uuid>
+              <name>Kommer-Style Asset Allocation Depot</name>
+              <isRetired>false</isRetired>
+              <referenceAccount reference="../../../../.."/>
+              <transactions>
+                <portfolio-transaction>
+                  <uuid>f5-ptx-bonds</uuid>
+                  <date>2022-01-10T10:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>400000</amount>
+                  <security reference="../../../../../../../../../securities/security"/>
+                  <crossEntry class="buysell" reference="../../../.."/>
+                  <shares>4000000000</shares>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f5-ptx-world</uuid>
+                  <date>2022-01-10T10:05</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>800000</amount>
+                  <security reference="../../../../../../../../../securities/security[2]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f5-atx-world</uuid>
+                      <date>2022-01-10T10:05</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>800000</amount>
+                      <security reference="../../../../../../../../../../../securities/security[2]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>BUY</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>10000000000</shares>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f5-ptx-em</uuid>
+                  <date>2022-01-10T10:10</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>400000</amount>
+                  <security reference="../../../../../../../../../securities/security[3]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f5-atx-em</uuid>
+                      <date>2022-01-10T10:10</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>400000</amount>
+                      <security reference="../../../../../../../../../../../securities/security[3]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>BUY</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>10000000000</shares>
+                  <type>BUY</type>
+                </portfolio-transaction>
+                <portfolio-transaction>
+                  <uuid>f5-ptx-gold</uuid>
+                  <date>2022-01-10T10:15</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>250000</amount>
+                  <security reference="../../../../../../../../../securities/security[4]"/>
+                  <crossEntry class="buysell">
+                    <portfolio reference="../../../.."/>
+                    <portfolioTransaction reference="../.."/>
+                    <account reference="../../../../../../../.."/>
+                    <accountTransaction>
+                      <uuid>f5-atx-gold</uuid>
+                      <date>2022-01-10T10:15</date>
+                      <currencyCode>EUR</currencyCode>
+                      <amount>250000</amount>
+                      <security reference="../../../../../../../../../../../securities/security[4]"/>
+                      <crossEntry class="buysell" reference="../.."/>
+                      <shares>0</shares>
+                      <type>BUY</type>
+                    </accountTransaction>
+                  </crossEntry>
+                  <shares>5000000000</shares>
+                  <type>BUY</type>
+                </portfolio-transaction>
+              </transactions>
+            </portfolio>
+            <portfolioTransaction reference="../portfolio/transactions/portfolio-transaction"/>
+            <account reference="../../../.."/>
+            <accountTransaction reference="../.."/>
+          </crossEntry>
+          <shares>0</shares>
+          <type>BUY</type>
+        </account-transaction>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[2]/crossEntry/accountTransaction"/>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[3]/crossEntry/accountTransaction"/>
+        <account-transaction reference="../account-transaction[2]/crossEntry/portfolio/transactions/portfolio-transaction[4]/crossEntry/accountTransaction"/>
+      </transactions>
+    </account>
+  </accounts>
+  <portfolios>
+    <portfolio reference="../../accounts/account/transactions/account-transaction[2]/crossEntry/portfolio"/>
+  </portfolios>
+  <plans/>
+  <taxonomies>
+    <taxonomy>
+      <id>f5-tax-aa</id>
+      <name>Asset Allocation (Kommer Multi-Level)</name>
+      <dimensions>
+        <string>Asset Class</string>
+        <string>Region</string>
+        <string>Sub-Region</string>
+      </dimensions>
+      <root>
+        <id>f5-aa-root</id>
+        <name>Asset Allocation</name>
+        <children>
+          <classification>
+            <id>f5-aa-rf</id>
+            <name>Risk-Free</name>
+            <color>#22C55E</color>
+            <parent reference="../../.."/>
+            <children/>
+            <assignments>
+              <assignment>
+                <investmentVehicle class="account" reference="../../../../../../../../accounts/account"/>
+                <weight>8000</weight>
+                <rank>0</rank>
+              </assignment>
+              <assignment>
+                <investmentVehicle class="security" reference="../../../../../../../../securities/security"/>
+                <weight>10000</weight>
+                <rank>1</rank>
+              </assignment>
+            </assignments>
+            <weight>3000</weight>
+            <rank>0</rank>
+          </classification>
+          <classification>
+            <id>f5-aa-risky</id>
+            <name>Risky</name>
+            <color>#3B82F6</color>
+            <parent reference="../../.."/>
+            <children>
+              <classification>
+                <id>f5-aa-dev</id>
+                <name>Developed Equities</name>
+                <color>#60A5FA</color>
+                <parent reference="../../.."/>
+                <children>
+                  <classification>
+                    <id>f5-aa-na</id>
+                    <name>North America</name>
+                    <color>#93C5FD</color>
+                    <parent reference="../../.."/>
+                    <children/>
+                    <assignments>
+                      <assignment>
+                        <investmentVehicle class="security" reference="../../../../../../../../../../../../securities/security[2]"/>
+                        <weight>6500</weight>
+                        <rank>0</rank>
+                      </assignment>
+                    </assignments>
+                    <weight>6000</weight>
+                    <rank>0</rank>
+                  </classification>
+                  <classification>
+                    <id>f5-aa-eu</id>
+                    <name>Europe</name>
+                    <color>#BFDBFE</color>
+                    <parent reference="../../.."/>
+                    <children/>
+                    <assignments>
+                      <assignment>
+                        <investmentVehicle class="security" reference="../../../../../../../../../../../../securities/security[2]"/>
+                        <weight>3500</weight>
+                        <rank>0</rank>
+                      </assignment>
+                    </assignments>
+                    <weight>4000</weight>
+                    <rank>1</rank>
+                  </classification>
+                </children>
+                <assignments/>
+                <weight>7000</weight>
+                <rank>0</rank>
+              </classification>
+              <classification>
+                <id>f5-aa-em</id>
+                <name>Emerging Markets</name>
+                <color>#F59E0B</color>
+                <parent reference="../../.."/>
+                <children/>
+                <assignments>
+                  <assignment>
+                    <investmentVehicle class="security" reference="../../../../../../../../../../securities/security[3]"/>
+                    <weight>10000</weight>
+                    <rank>0</rank>
+                  </assignment>
+                </assignments>
+                <weight>3000</weight>
+                <rank>1</rank>
+              </classification>
+            </children>
+            <assignments/>
+            <weight>7000</weight>
+            <rank>1</rank>
+          </classification>
+        </children>
+        <assignments/>
+        <weight>10000</weight>
+        <rank>0</rank>
+      </root>
+    </taxonomy>
+    <taxonomy>
+      <id>f5-tax-unnorm</id>
+      <name>Desktop Unnormalized Regions</name>
+      <root>
+        <id>f5-un-root</id>
+        <name>Regions</name>
+        <children>
+          <classification>
+            <id>f5-un-1</id>
+            <name>Bucket A</name>
+            <parent reference="../../.."/>
+            <children/>
+            <assignments>
+              <assignment>
+                <investmentVehicle class="security" reference="../../../../../../../../securities/security"/>
+                <weight>10000</weight>
+                <rank>0</rank>
+              </assignment>
+            </assignments>
+            <weight>10000</weight>
+            <rank>0</rank>
+          </classification>
+          <classification>
+            <id>f5-un-2</id>
+            <name>Bucket B</name>
+            <parent reference="../../.."/>
+            <children/>
+            <assignments>
+              <assignment>
+                <investmentVehicle class="security" reference="../../../../../../../../securities/security[2]"/>
+                <weight>10000</weight>
+                <rank>0</rank>
+              </assignment>
+            </assignments>
+            <weight>10000</weight>
+            <rank>1</rank>
+          </classification>
+          <classification>
+            <id>f5-un-3</id>
+            <name>Bucket C</name>
+            <parent reference="../../.."/>
+            <children/>
+            <assignments>
+              <assignment>
+                <investmentVehicle class="security" reference="../../../../../../../../securities/security[3]"/>
+                <weight>10000</weight>
+                <rank>0</rank>
+              </assignment>
+            </assignments>
+            <weight>10000</weight>
+            <rank>2</rank>
+          </classification>
+          <classification>
+            <id>f5-un-4</id>
+            <name>Bucket D</name>
+            <parent reference="../../.."/>
+            <children/>
+            <assignments>
+              <assignment>
+                <investmentVehicle class="security" reference="../../../../../../../../securities/security[4]"/>
+                <weight>10000</weight>
+                <rank>0</rank>
+              </assignment>
+            </assignments>
+            <weight>10000</weight>
+            <rank>3</rank>
+          </classification>
+        </children>
+        <assignments/>
+        <weight>0</weight>
+        <rank>0</rank>
+      </root>
+    </taxonomy>
+  </taxonomies>
+  <properties/>
+</client>

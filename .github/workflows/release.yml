@@ -127,16 +127,35 @@ jobs:
           print("storeFile=upload-keystore.jks")
           PY
           chmod 600 android/key.properties
+          CERT_DER="$(mktemp)"
+          trap 'rm -f "$CERT_DER"' EXIT
+          keytool -exportcert -keystore android/app/upload-keystore.jks -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD -file "$CERT_DER"
+          if [ ! -s "$CERT_DER" ]; then
+            echo "::error::keytool produced an empty certificate from upload-keystore.jks."
+            exit 1
+          fi
+          CERT_SHA256="$(sha256sum "$CERT_DER" | awk '{print $1}')"
+          if ! [[ "$CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to compute valid SHA-256 signing certificate fingerprint from upload-keystore.jks."
+            exit 1
+          fi
+          echo "RELEASE_SIGNING_CERT_SHA256=${CERT_SHA256}" >> "$GITHUB_ENV"
+          echo "Pinned release signing certificate SHA-256 fingerprint: ${CERT_SHA256:0:12}..."
 
       - name: Build universal release APK (obfuscated)
         env:
           GITHUB_REPO_OWNER: ${{ github.repository_owner }}
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          if ! [[ "${RELEASE_SIGNING_CERT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::RELEASE_SIGNING_CERT_SHA256 is missing or malformed."
+            exit 1
+          fi
           REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
           flutter build apk --release \
             --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
             --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
+            --dart-define="RELEASE_SIGNING_CERT_SHA256=${RELEASE_SIGNING_CERT_SHA256}" \
             --obfuscate --split-debug-info=build/app/outputs/symbols-universal
           cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-universal/mapping.txt
 
@@ -145,10 +164,15 @@ jobs:
           GITHUB_REPO_OWNER: ${{ github.repository_owner }}
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          if ! [[ "${RELEASE_SIGNING_CERT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::RELEASE_SIGNING_CERT_SHA256 is missing or malformed."
+            exit 1
+          fi
           REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
           flutter build apk --release --split-per-abi \
             --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
             --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
+            --dart-define="RELEASE_SIGNING_CERT_SHA256=${RELEASE_SIGNING_CERT_SHA256}" \
             --obfuscate --split-debug-info=build/app/outputs/symbols-split
           cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-split/mapping.txt
 
@@ -187,11 +211,16 @@ jobs:
           GITHUB_REPO_OWNER: ${{ github.repository_owner }}
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          if ! [[ "${RELEASE_SIGNING_CERT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::RELEASE_SIGNING_CERT_SHA256 is missing or malformed."
+            exit 1
+          fi
           REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
           flutter build apk --release \
             --dart-define=FOSS_BUILD=true \
             --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
             --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
+            --dart-define="RELEASE_SIGNING_CERT_SHA256=${RELEASE_SIGNING_CERT_SHA256}" \
             --obfuscate --split-debug-info=build/app/outputs/symbols-foss-universal
           cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-foss-universal/mapping.txt
 
@@ -200,11 +229,16 @@ jobs:
           GITHUB_REPO_OWNER: ${{ github.repository_owner }}
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          if ! [[ "${RELEASE_SIGNING_CERT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::RELEASE_SIGNING_CERT_SHA256 is missing or malformed."
+            exit 1
+          fi
           REPO_NAME="${GITHUB_REPO_NAME:-${GITHUB_REPOSITORY#*/}}"
           flutter build apk --release --split-per-abi \
             --dart-define=FOSS_BUILD=true \
             --dart-define="GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER}" \
             --dart-define="GITHUB_REPO_NAME=${REPO_NAME}" \
+            --dart-define="RELEASE_SIGNING_CERT_SHA256=${RELEASE_SIGNING_CERT_SHA256}" \
             --obfuscate --split-debug-info=build/app/outputs/symbols-foss-split
           cp build/app/outputs/mapping/release/mapping.txt build/app/outputs/symbols-foss-split/mapping.txt
 
@@ -241,6 +275,18 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-foss-armeabi-v7a.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "release-assets/portfolio-pulse-${VERSION_TAG}-foss-x86_64.apk"
           rm -f pubspec_overrides.yaml
+          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::Could not locate apksigner under Android SDK build-tools to verify release APK signatures."
+            exit 1
+          fi
+          for apk in release-assets/*.apk; do
+            ACTUAL_SHA256="$("$APKSIGNER" verify --print-certs "$apk" | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF); exit}')"
+            if [ "$ACTUAL_SHA256" != "$RELEASE_SIGNING_CERT_SHA256" ]; then
+              echo "::error::Signed APK ${apk} certificate SHA-256 (${ACTUAL_SHA256}) does not match pinned RELEASE_SIGNING_CERT_SHA256!"
+              exit 1
+            fi
+          done
           cd release-assets && sha256sum *.apk > SHA256SUMS.txt
 
       - name: Upload APK build artifacts

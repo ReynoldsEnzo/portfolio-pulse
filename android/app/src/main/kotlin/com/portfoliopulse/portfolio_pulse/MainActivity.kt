@@ -427,16 +427,100 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                         }
                     }
                 }
-                "installApk" -> {
+                "verifyApkMatchesInstalledSignature" -> {
                     val path = call.argument<String>("path")
-                    if (path == null) {
+                    val expectedCertSha256 = call.argument<String>("expectedCertSha256")
+                    if (path.isNullOrBlank()) {
                         result.error("INVALID_ARG", "Missing APK path", null)
                     } else {
-                        try {
-                            installApkFile(path)
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("INSTALL_ERROR", e.message, null)
+                        val appCtx = applicationContext
+                        submitSafe(
+                            ioExecutor,
+                            onRejected = {
+                                result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null)
+                            }
+                        ) {
+                            try {
+                                val matches = ApkSignatureVerifier.verifyApkMatchesInstalled(
+                                    context = appCtx,
+                                    apkPath = path,
+                                    expectedCertSha256 = expectedCertSha256
+                                )
+                                runOnUiThread { result.success(matches) }
+                            } catch (e: SecurityException) {
+                                runOnUiThread {
+                                    result.error(
+                                        "INVALID_APK_PATH",
+                                        e.message ?: "Unauthorized APK path",
+                                        null
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "SIGNATURE_VERIFY_ERROR",
+                                        e.message ?: "APK signature verification failed",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                "installApk" -> {
+                    val path = call.argument<String>("path")
+                    val expectedCertSha256 = call.argument<String>("expectedCertSha256")
+                    if (path.isNullOrBlank()) {
+                        result.error("INVALID_ARG", "Missing APK path", null)
+                    } else {
+                        val appCtx = applicationContext
+                        submitSafe(
+                            ioExecutor,
+                            onRejected = {
+                                result.error("ACTIVITY_DESTROYED", "Activity is shutting down.", null)
+                            }
+                        ) {
+                            try {
+                                val verified = ApkSignatureVerifier.verifyApkMatchesInstalled(
+                                    context = appCtx,
+                                    apkPath = path,
+                                    expectedCertSha256 = expectedCertSha256
+                                )
+                                if (!verified) {
+                                    // Defense-in-depth: refuse installation & immediately delete
+                                    // unverified APK even if installApk is called directly.
+                                    try {
+                                        val badFile = File(path)
+                                        if (ApkSignatureVerifier.isAllowedApkPath(badFile, appCtx.cacheDir)) {
+                                            badFile.delete()
+                                        }
+                                    } catch (_: Exception) {}
+                                    runOnUiThread {
+                                        result.error(
+                                            "SIGNATURE_MISMATCH",
+                                            "Security alert: APK signing certificate or versionCode verification failed.",
+                                            null
+                                        )
+                                    }
+                                    return@submitSafe
+                                }
+                                runOnUiThread {
+                                    try {
+                                        installApkFile(path)
+                                        result.success(true)
+                                    } catch (e: Exception) {
+                                        result.error("INSTALL_ERROR", e.message, null)
+                                    }
+                                }
+                            } catch (e: SecurityException) {
+                                runOnUiThread {
+                                    result.error("INVALID_APK_PATH", e.message ?: "Unauthorized APK path", null)
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error("INSTALL_ERROR", e.message ?: "APK verification failed", null)
+                                }
+                            }
                         }
                     }
                 }
@@ -900,13 +984,8 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
             throw IllegalStateException("Autorisez l'installation depuis cette source dans les paramètres Android, puis réessayez.")
         }
 
-        val updatesDir = File(cacheDir, "apk_updates").canonicalFile
         val file = File(filePath).canonicalFile
-        val updatesPrefix = updatesDir.path.trimEnd(File.separatorChar) + File.separator
-        if (!file.path.startsWith(updatesPrefix) ||
-            !file.isFile ||
-            !file.name.lowercase().endsWith(".apk")
-        ) {
+        if (!ApkSignatureVerifier.isAllowedApkPath(file, cacheDir)) {
             throw SecurityException("Chemin APK non autorisé.")
         }
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
