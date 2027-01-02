@@ -56,7 +56,11 @@ abstract interface class PlatformBridge {
 
   Future<bool> isIosGoogleSignInConfigured();
   Future<String> getDeviceAbi();
-  Future<void> installApk(String filePath);
+  Future<bool> verifyApkMatchesInstalledSignature(
+    String filePath, {
+    String? expectedCertSha256,
+  });
+  Future<void> installApk(String filePath, {String? expectedCertSha256});
   Future<String?> getAppVersion();
   Future<String?> extractPdfText(Uint8List pdfBytes);
   Future<({String uri, String name, Uint8List bytes})?> openSafDocument();
@@ -306,11 +310,32 @@ class MethodChannelPlatformBridge implements PlatformBridge {
   }
 
   @override
-  Future<void> installApk(String filePath) async {
+  Future<bool> verifyApkMatchesInstalledSignature(
+    String filePath, {
+    String? expectedCertSha256,
+  }) async {
+    if (!supportsApkInstall) return false;
+    final args = <String, dynamic>{'path': filePath};
+    if (expectedCertSha256 != null && expectedCertSha256.isNotEmpty) {
+      args['expectedCertSha256'] = expectedCertSha256;
+    }
+    final ok = await _channel.invokeMethod<bool>(
+      'verifyApkMatchesInstalledSignature',
+      args,
+    );
+    return ok == true;
+  }
+
+  @override
+  Future<void> installApk(String filePath, {String? expectedCertSha256}) async {
     if (!supportsApkInstall) {
       throw UnsupportedError('L\'installation APK directe est disponible sur Android.');
     }
-    await _channel.invokeMethod('installApk', {'path': filePath});
+    final args = <String, dynamic>{'path': filePath};
+    if (expectedCertSha256 != null && expectedCertSha256.isNotEmpty) {
+      args['expectedCertSha256'] = expectedCertSha256;
+    }
+    await _channel.invokeMethod('installApk', args);
   }
 
   @override
@@ -480,7 +505,17 @@ class NativeBridge {
 
   static Future<String> getDeviceAbi() => bridge.getDeviceAbi();
 
-  static Future<void> installApk(String filePath) => bridge.installApk(filePath);
+  static Future<bool> verifyApkMatchesInstalledSignature(
+    String filePath, {
+    String? expectedCertSha256,
+  }) =>
+      bridge.verifyApkMatchesInstalledSignature(
+        filePath,
+        expectedCertSha256: expectedCertSha256,
+      );
+
+  static Future<void> installApk(String filePath, {String? expectedCertSha256}) =>
+      bridge.installApk(filePath, expectedCertSha256: expectedCertSha256);
 
   static Future<String?> getAppVersion() => bridge.getAppVersion();
 

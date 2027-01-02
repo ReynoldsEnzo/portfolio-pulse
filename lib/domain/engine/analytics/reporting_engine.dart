@@ -67,10 +67,13 @@ class _ReportingEngine {
       }
     }
 
-    // YoC divides only TTM dividends of currently held securities by their FIFO cost basis
-    // (excluding cash interest and dividends from already-sold securities).
+    // YoC divides TTM dividends of currently held long securities strictly by their
+    // long FIFO cost basis (excluding short liabilities, cash interest, and sold positions).
+    final longHeldCostBasis = stmt.positions
+        .where((p) => p.shares > 1e-8 && p.fifoCostBasisBase > 0)
+        .fold(0.0, (sum, p) => sum + p.fifoCostBasisBase);
     final yieldOnCost =
-        stmt.totalCostBasisBase > 1e-6 ? ttmHeldSecDividends / stmt.totalCostBasisBase : 0.0;
+        longHeldCostBasis > 1e-6 ? ttmHeldSecDividends / longHeldCostBasis : 0.0;
 
     return DividendAnalytics(
       totalAllTime: totalAll,
@@ -163,7 +166,7 @@ class _ReportingEngine {
     }
 
     final rootNode = buildNode(taxonomy.root, 1.0, isRoot: true);
-    final unassigned = max(0.0, stmt.totalWealthBase - totalAssigned);
+    final unassigned = stmt.totalWealthBase - totalAssigned;
 
     return TaxonomyReport(
       taxonomy: taxonomy,
@@ -258,7 +261,11 @@ class _ReportingEngine {
       }
     }
 
-    result.sort((a, b) => b.date.compareTo(a.date));
+    result.sort((a, b) {
+      final dateCmp = b.date.compareTo(a.date);
+      if (dateCmp != 0) return dateCmp;
+      return a.id.compareTo(b.id);
+    });
     return result;
   }
 
