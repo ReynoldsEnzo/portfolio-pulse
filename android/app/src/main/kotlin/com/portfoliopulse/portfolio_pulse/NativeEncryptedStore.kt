@@ -40,8 +40,8 @@ import javax.crypto.spec.GCMParameterSpec
  *   transient errors (e.g., locked device / direct boot).
  */
 object NativeEncryptedStore {
-    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-    private const val KEY_ALIAS = "portfolio_pulse_native_prefs_aes256_v1"
+    internal const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    internal const val KEY_ALIAS = "portfolio_pulse_native_prefs_aes256_v1"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
     private const val GCM_IV_BYTES = 12

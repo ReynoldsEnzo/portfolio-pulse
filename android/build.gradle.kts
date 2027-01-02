@@ -20,7 +20,7 @@ subprojects {
     if (project.name != "app") {
         afterEvaluate {
             plugins.withId("com.android.library") {
-                extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
+                extensions.configure<com.android.build.api.dsl.LibraryExtension>("android") {
                     val currentSdk = compileSdk ?: 0
                     if (currentSdk < 36) {
                         compileSdk = 36

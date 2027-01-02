@@ -210,6 +210,25 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         private const val SHAKE_THRESHOLD_G = 2.35
         private const val SHAKE_DEBOUNCE_MS = 1200L
         private const val MAX_SAF_FILE_BYTES = 100 * 1024 * 1024 // 100 MB OOM safety cap
+
+        internal fun validateParsedSafUri(uri: Uri, packageName: String) {
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
+                !SafUriValidator.isValidSafUriString(uri.toString(), packageName) ||
+                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
+                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
+            ) {
+                throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
+            }
+        }
+
+        internal fun parseAndValidateSafUri(uriStr: String, packageName: String): Uri {
+            if (!SafUriValidator.isValidSafUriString(uriStr, packageName)) {
+                throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
+            }
+            val uri = Uri.parse(uriStr)
+            validateParsedSafUri(uri, packageName)
+            return uri
+        }
     }
 
     private var methodChannel: MethodChannel? = null
@@ -593,11 +612,9 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
                 cb(null)
                 return
             }
-            if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
-                !SafUriValidator.isValidSafUriString(uri.toString(), packageName) ||
-                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
-                !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
-            ) {
+            try {
+                validateParsedSafUri(uri, packageName)
+            } catch (_: SecurityException) {
                 cb("INVALID_SAF_URI" to "Only external content:// SAF URIs are permitted.")
                 return
             }
@@ -760,19 +777,8 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
         return true
     }
 
-    private fun parseAndValidateSafUri(uriStr: String): Uri {
-        if (!SafUriValidator.isValidSafUriString(uriStr, packageName)) {
-            throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
-        }
-        val uri = Uri.parse(uriStr)
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
-            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
-            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
-        ) {
-            throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
-        }
-        return uri
-    }
+    private fun parseAndValidateSafUri(uriStr: String): Uri =
+        Companion.parseAndValidateSafUri(uriStr, packageName)
 
     private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray {
         val out = ByteArrayOutputStream()
@@ -802,13 +808,7 @@ class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     }
 
     private fun writeSafDocumentBytes(uri: Uri, bytes: ByteArray) {
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
-            !SafUriValidator.isValidSafUriString(uri.toString(), packageName) ||
-            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.authority, packageName) ||
-            !SafUriValidator.isValidParsedSafUri(uri.scheme, uri.encodedAuthority, packageName)
-        ) {
-            throw SecurityException("Invalid SAF URI: only external content:// URIs are permitted.")
-        }
+        validateParsedSafUri(uri, packageName)
 
         // Open ParcelFileDescriptor directly in both "wt" and fallback "w" paths so
         // any write/flush/sync failure invokes pfd.closeWithError(...) and prevents
