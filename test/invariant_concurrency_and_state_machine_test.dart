@@ -54,7 +54,18 @@ void main() {
         if (lifecycle == AppLifecycleState.resumed) {
           expect(res.state.phase, BiometricGatePhase.unlocked);
           expect(res.state.veilVisible, isFalse);
+          expect(res.state.autoUnlockOnResume, isFalse);
+          expect(res.state.backgroundedDuringAuth, isFalse);
           expect(res.shouldResetInactivityTimer, isTrue);
+        } else if (lifecycle == AppLifecycleState.inactive) {
+          // OS biometric overlay dismissal race: defer unlock until resumed arrives
+          // while keeping child hidden (phase != unlocked).
+          expect(res.state.phase, BiometricGatePhase.pendingResumeUnlock);
+          expect(res.state.phase, isNot(BiometricGatePhase.unlocked));
+          expect(res.state.veilVisible, isFalse);
+          expect(res.state.autoUnlockOnResume, isFalse);
+          expect(res.shouldTriggerAuth, isFalse);
+          expect(res.shouldResetInactivityTimer, isFalse);
         } else {
           expect(
             res.state.phase,
@@ -63,11 +74,203 @@ void main() {
           );
           expect(res.state.veilVisible, isTrue);
           expect(res.state.autoUnlockOnResume, isTrue);
+          expect(res.state.backgroundedDuringAuth, isFalse);
         }
       }
     });
 
+    test('Real-device Android/iOS sequence: locked -> authStarted -> inactive -> authCompleted(true) -> resumed unlocks with zero loop', () {
+      var s = const BiometricGateMachineState(
+        phase: BiometricGatePhase.locked,
+        lifecycle: AppLifecycleState.resumed,
+      );
+
+      var t = BiometricGateStateMachine.onAuthStarted(s);
+      s = t.state;
+      expect(s.phase, BiometricGatePhase.authenticating);
+      expect(s.backgroundedDuringAuth, isFalse);
+      expect(t.shouldTriggerAuth, isFalse);
+
+      // OS BiometricPrompt / Face ID opens -> inactive (window focus loss, not backgrounded)
+      t = BiometricGateStateMachine.onLifecycle(
+        s,
+        AppLifecycleState.inactive,
+        biometricLockEnabled: true,
+        screenshotProtectionEnabled: true,
+      );
+      s = t.state;
+      expect(s.phase, BiometricGatePhase.authenticating);
+      expect(s.lifecycle, AppLifecycleState.inactive);
+      expect(s.backgroundedDuringAuth, isFalse);
+      expect(t.shouldTriggerAuth, isFalse);
+
+      // local_auth resolves true BEFORE OS overlay finishes dismissing
+      t = BiometricGateStateMachine.onAuthCompleted(s, succeeded: true);
+      s = t.state;
+      expect(s.phase, BiometricGatePhase.pendingResumeUnlock);
+      expect(s.autoUnlockOnResume, isFalse);
+      expect(t.shouldTriggerAuth, isFalse);
+
+      // Milliseconds later OS overlay dismisses -> resumed completes unlock without re-triggering auth
+      t = BiometricGateStateMachine.onLifecycle(
+        s,
+        AppLifecycleState.resumed,
+        biometricLockEnabled: true,
+        screenshotProtectionEnabled: true,
+      );
+      s = t.state;
+      expect(s.phase, BiometricGatePhase.unlocked);
+      expect(s.lifecycle, AppLifecycleState.resumed);
+      expect(s.veilVisible, isFalse);
+      expect(s.autoUnlockOnResume, isFalse);
+      expect(t.shouldTriggerAuth, isFalse);
+      expect(t.shouldResetInactivityTimer, isTrue);
+    });
+
+    test('Attack sequence 1: pendingResumeUnlock revoked fail-closed on hidden/paused/detached', () {
+      for (final bgState in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.detached,
+      ]) {
+        var s = const BiometricGateMachineState(
+          phase: BiometricGatePhase.locked,
+          lifecycle: AppLifecycleState.resumed,
+        );
+        s = BiometricGateStateMachine.onAuthStarted(s).state;
+        s = BiometricGateStateMachine.onLifecycle(
+          s,
+          AppLifecycleState.inactive,
+          biometricLockEnabled: true,
+          screenshotProtectionEnabled: true,
+        ).state;
+        s = BiometricGateStateMachine.onAuthCompleted(s, succeeded: true).state;
+        expect(s.phase, BiometricGatePhase.pendingResumeUnlock);
+
+        final revoked = BiometricGateStateMachine.onLifecycle(
+          s,
+          bgState,
+          biometricLockEnabled: true,
+          screenshotProtectionEnabled: true,
+        );
+        expect(
+          revoked.state.phase,
+          BiometricGatePhase.locked,
+          reason: '$bgState MUST revoke pendingResumeUnlock fail-closed',
+        );
+        expect(revoked.state.veilVisible, isTrue);
+        expect(revoked.state.autoUnlockOnResume, isTrue);
+        expect(revoked.shouldCancelInactivityTimer, isTrue);
+      }
+    });
+
+    test('Attack sequence 2: backgrounding mid-auth then resuming before callback returns MUST fail closed', () {
+      for (final bgSequence in const [
+        [AppLifecycleState.inactive, AppLifecycleState.paused, AppLifecycleState.resumed],
+        [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed],
+        [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.resumed],
+        [AppLifecycleState.inactive, AppLifecycleState.detached, AppLifecycleState.resumed],
+      ]) {
+        var s = const BiometricGateMachineState(
+          phase: BiometricGatePhase.locked,
+          lifecycle: AppLifecycleState.resumed,
+        );
+        s = BiometricGateStateMachine.onAuthStarted(s).state;
+        for (final ev in bgSequence) {
+          s = BiometricGateStateMachine.onLifecycle(
+            s,
+            ev,
+            biometricLockEnabled: true,
+            screenshotProtectionEnabled: true,
+          ).state;
+        }
+        expect(s.phase, BiometricGatePhase.authenticating);
+        expect(s.lifecycle, AppLifecycleState.resumed);
+        expect(s.backgroundedDuringAuth, isTrue,
+            reason: 'backgroundedDuringAuth MUST remain true across resume until stale auth completes');
+
+        final staleResult = BiometricGateStateMachine.onAuthCompleted(s, succeeded: true);
+        expect(staleResult.state.phase, BiometricGatePhase.locked);
+        expect(staleResult.state.veilVisible, isTrue);
+        expect(staleResult.state.autoUnlockOnResume, isTrue);
+        expect(staleResult.state.backgroundedDuringAuth, isFalse);
+        expect(staleResult.shouldResetInactivityTimer, isFalse);
+        expect(staleResult.shouldCancelInactivityTimer, isTrue);
+      }
+    });
+
+    test('onSettingsToggled handles enabledAtRuntime safely across all lifecycle states', () {
+      // resumed -> unlocked immediately
+      final resumedRes = BiometricGateStateMachine.onSettingsToggled(
+        const BiometricGateMachineState(
+          phase: BiometricGatePhase.locked,
+          lifecycle: AppLifecycleState.resumed,
+        ),
+        enabledAtRuntime: true,
+        disabledAtRuntime: false,
+      );
+      expect(resumedRes.state.phase, BiometricGatePhase.unlocked);
+      expect(resumedRes.state.autoUnlockOnResume, isFalse);
+      expect(resumedRes.shouldResetInactivityTimer, isTrue);
+
+      // inactive (right after Settings bio.authenticate resolves) -> pendingResumeUnlock -> resumed -> unlocked
+      final inactiveRes = BiometricGateStateMachine.onSettingsToggled(
+        const BiometricGateMachineState(
+          phase: BiometricGatePhase.locked,
+          lifecycle: AppLifecycleState.inactive,
+          veilVisible: true,
+        ),
+        enabledAtRuntime: true,
+        disabledAtRuntime: false,
+      );
+      expect(inactiveRes.state.phase, BiometricGatePhase.pendingResumeUnlock);
+      expect(inactiveRes.state.autoUnlockOnResume, isFalse);
+      expect(inactiveRes.shouldTriggerAuth, isFalse);
+
+      final afterResume = BiometricGateStateMachine.onLifecycle(
+        inactiveRes.state,
+        AppLifecycleState.resumed,
+        biometricLockEnabled: true,
+        screenshotProtectionEnabled: true,
+      );
+      expect(afterResume.state.phase, BiometricGatePhase.unlocked);
+      expect(afterResume.shouldTriggerAuth, isFalse);
+      expect(afterResume.shouldResetInactivityTimer, isTrue);
+
+      // hidden / paused / detached -> fail closed to locked (even if phase was unlocked!)
+      for (final bg in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.detached,
+      ]) {
+        final bgRes = BiometricGateStateMachine.onSettingsToggled(
+          BiometricGateMachineState(
+            phase: BiometricGatePhase.unlocked,
+            lifecycle: bg,
+          ),
+          enabledAtRuntime: true,
+          disabledAtRuntime: false,
+        );
+        expect(bgRes.state.phase, BiometricGatePhase.locked);
+        expect(bgRes.state.veilVisible, isTrue);
+        expect(bgRes.state.autoUnlockOnResume, isTrue);
+      }
+    });
+
+    test('onPendingResumeTimeout fails closed to locked without triggering a loop', () {
+      const pending = BiometricGateMachineState(
+        phase: BiometricGatePhase.pendingResumeUnlock,
+        lifecycle: AppLifecycleState.inactive,
+      );
+      final timedOut = BiometricGateStateMachine.onPendingResumeTimeout(pending);
+      expect(timedOut.state.phase, BiometricGatePhase.locked);
+      expect(timedOut.state.autoUnlockOnResume, isFalse);
+      expect(timedOut.shouldTriggerAuth, isFalse);
+      expect(timedOut.shouldCancelInactivityTimer, isTrue);
+    });
+
     test('Every (phase, lifecycleEvent) pair produces a valid, deterministic transition', () {
+      expect(BiometricGatePhase.values, contains(BiometricGatePhase.pendingResumeUnlock));
       for (final phase in BiometricGatePhase.values) {
         for (final prevLifecycle in AppLifecycleState.values) {
           for (final nextLifecycle in AppLifecycleState.values) {
@@ -90,6 +293,28 @@ void main() {
               expect(t.state.phase, BiometricGatePhase.locked);
               expect(t.state.veilVisible, isTrue);
               expect(t.state.autoUnlockOnResume, isTrue);
+            }
+            // pendingResumeUnlock invariants
+            if (phase == BiometricGatePhase.pendingResumeUnlock) {
+              if (nextLifecycle == AppLifecycleState.resumed) {
+                expect(t.state.phase, BiometricGatePhase.unlocked);
+                expect(t.state.autoUnlockOnResume, isFalse);
+                expect(t.shouldTriggerAuth, isFalse);
+                expect(t.shouldResetInactivityTimer, isTrue);
+              } else if (nextLifecycle == AppLifecycleState.inactive) {
+                expect(t.state.phase, BiometricGatePhase.pendingResumeUnlock);
+                expect(t.shouldTriggerAuth, isFalse);
+              } else {
+                expect(t.state.phase, BiometricGatePhase.locked);
+                expect(t.state.veilVisible, isTrue);
+                expect(t.state.autoUnlockOnResume, isTrue);
+                expect(t.shouldCancelInactivityTimer, isTrue);
+              }
+            }
+            // Never transition to unlocked unless nextLifecycle == resumed
+            if (nextLifecycle != AppLifecycleState.resumed &&
+                phase != BiometricGatePhase.unlocked) {
+              expect(t.state.phase, isNot(BiometricGatePhase.unlocked));
             }
             // Entering resumed clears privacy veil
             if (nextLifecycle == AppLifecycleState.resumed) {

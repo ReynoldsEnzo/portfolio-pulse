@@ -10,6 +10,7 @@ import 'native_bridge.dart';
 enum BiometricGatePhase {
   locked,
   authenticating,
+  pendingResumeUnlock,
   unlocked,
 }
 
@@ -26,6 +27,7 @@ class BiometricGateMachineState {
   final AppLifecycleState lifecycle;
   final bool veilVisible;
   final bool autoUnlockOnResume;
+  final bool backgroundedDuringAuth;
   final BiometricLockReason reason;
 
   const BiometricGateMachineState({
@@ -33,6 +35,7 @@ class BiometricGateMachineState {
     this.lifecycle = AppLifecycleState.resumed,
     this.veilVisible = false,
     this.autoUnlockOnResume = false,
+    this.backgroundedDuringAuth = false,
     this.reason = BiometricLockReason.none,
   });
 
@@ -41,6 +44,7 @@ class BiometricGateMachineState {
     AppLifecycleState? lifecycle,
     bool? veilVisible,
     bool? autoUnlockOnResume,
+    bool? backgroundedDuringAuth,
     BiometricLockReason? reason,
   }) {
     return BiometricGateMachineState(
@@ -48,6 +52,7 @@ class BiometricGateMachineState {
       lifecycle: lifecycle ?? this.lifecycle,
       veilVisible: veilVisible ?? this.veilVisible,
       autoUnlockOnResume: autoUnlockOnResume ?? this.autoUnlockOnResume,
+      backgroundedDuringAuth: backgroundedDuringAuth ?? this.backgroundedDuringAuth,
       reason: reason ?? this.reason,
     );
   }
@@ -72,9 +77,13 @@ class BiometricGateTransition {
 
 /// Pure, exhaustive state machine governing [BiometricLockGate].
 ///
-/// Centralizes the single security invariant:
+/// Centralizes the security invariants:
 /// - **Can only transition to [BiometricGatePhase.unlocked] while
 ///   `lifecycle == AppLifecycleState.resumed`** ([canTransitionToUnlocked]).
+/// - When OS biometric dismissal resolves auth during `AppLifecycleState.inactive`
+///   without backgrounding, enters [BiometricGatePhase.pendingResumeUnlock]
+///   (child stays hidden) until `resumed` arrives, and revokes fail-closed on
+///   any background lifecycle event (`hidden` / `paused` / `detached`).
 class BiometricGateStateMachine {
   const BiometricGateStateMachine._();
 
@@ -105,6 +114,7 @@ class BiometricGateStateMachine {
           current.copyWith(
             lifecycle: nextLifecycle,
             veilVisible: (isLeavingForeground && wantsVeil) ? true : current.veilVisible,
+            backgroundedDuringAuth: false,
           ),
         ),
       (BiometricGatePhase.unlocked, AppLifecycleState.hidden) => isEnteringHiddenFromForeground
@@ -115,6 +125,7 @@ class BiometricGateStateMachine {
                     lifecycle: nextLifecycle,
                     veilVisible: true,
                     autoUnlockOnResume: true,
+                    backgroundedDuringAuth: false,
                     reason: BiometricLockReason.none,
                   ),
                   shouldCancelInactivityTimer: true,
@@ -124,6 +135,7 @@ class BiometricGateStateMachine {
                   current.copyWith(
                     lifecycle: nextLifecycle,
                     veilVisible: wantsVeil ? true : current.veilVisible,
+                    backgroundedDuringAuth: false,
                   ),
                   shouldCancelInactivityTimer: true,
                 ))
@@ -137,6 +149,7 @@ class BiometricGateStateMachine {
                   lifecycle: nextLifecycle,
                   veilVisible: true,
                   autoUnlockOnResume: true,
+                  backgroundedDuringAuth: false,
                   reason: BiometricLockReason.none,
                 ),
                 shouldCancelInactivityTimer: true,
@@ -146,6 +159,7 @@ class BiometricGateStateMachine {
                 current.copyWith(
                   lifecycle: nextLifecycle,
                   veilVisible: wantsVeil ? true : current.veilVisible,
+                  backgroundedDuringAuth: false,
                 ),
                 shouldCancelInactivityTimer: true,
               ),
@@ -154,6 +168,7 @@ class BiometricGateStateMachine {
             lifecycle: nextLifecycle,
             veilVisible: false,
             autoUnlockOnResume: false,
+            backgroundedDuringAuth: false,
           ),
           shouldResetInactivityTimer: true,
         ),
@@ -163,12 +178,15 @@ class BiometricGateStateMachine {
       // -----------------------------------------------------------------------
       (BiometricGatePhase.authenticating, AppLifecycleState.inactive) => BiometricGateTransition(
           // OS biometric sheet puts Flutter into inactive without pausing it;
-          // record lifecycle without cancelling auth or raising a duplicate veil.
+          // record lifecycle without marking backgroundedDuringAuth or raising a duplicate veil.
           current.copyWith(lifecycle: nextLifecycle),
         ),
       (BiometricGatePhase.authenticating, AppLifecycleState.hidden) => BiometricGateTransition(
           current.copyWith(
             lifecycle: nextLifecycle,
+            backgroundedDuringAuth:
+                isEnteringHiddenFromForeground ? true : current.backgroundedDuringAuth,
+            veilVisible: isEnteringHiddenFromForeground ? true : current.veilVisible,
             autoUnlockOnResume:
                 isEnteringHiddenFromForeground ? true : current.autoUnlockOnResume,
           ),
@@ -179,16 +197,55 @@ class BiometricGateStateMachine {
         BiometricGateTransition(
           current.copyWith(
             lifecycle: nextLifecycle,
+            backgroundedDuringAuth: true,
             veilVisible: true,
             autoUnlockOnResume: true,
           ),
           shouldCancelInactivityTimer: true,
         ),
       (BiometricGatePhase.authenticating, AppLifecycleState.resumed) => BiometricGateTransition(
+          // Preserve backgroundedDuringAuth so a stale auth callback from a
+          // backgrounded session still fails closed on completion.
           current.copyWith(
             lifecycle: nextLifecycle,
             veilVisible: false,
           ),
+        ),
+
+      // -----------------------------------------------------------------------
+      // PENDING RESUME UNLOCK (auth succeeded during OS sheet inactive window)
+      // -----------------------------------------------------------------------
+      (BiometricGatePhase.pendingResumeUnlock, AppLifecycleState.resumed) =>
+        BiometricGateTransition(
+          current.copyWith(
+            phase: BiometricGatePhase.unlocked,
+            lifecycle: nextLifecycle,
+            veilVisible: false,
+            autoUnlockOnResume: false,
+            backgroundedDuringAuth: false,
+            reason: BiometricLockReason.none,
+          ),
+          shouldTriggerAuth: false,
+          shouldResetInactivityTimer: true,
+        ),
+      (BiometricGatePhase.pendingResumeUnlock, AppLifecycleState.inactive) =>
+        BiometricGateTransition(
+          current.copyWith(lifecycle: nextLifecycle),
+        ),
+      (BiometricGatePhase.pendingResumeUnlock, AppLifecycleState.hidden) ||
+      (BiometricGatePhase.pendingResumeUnlock, AppLifecycleState.paused) ||
+      (BiometricGatePhase.pendingResumeUnlock, AppLifecycleState.detached) =>
+        BiometricGateTransition(
+          // Fail-closed: revoke pending unlock if app backgrounds before resumed arrives.
+          current.copyWith(
+            phase: BiometricGatePhase.locked,
+            lifecycle: nextLifecycle,
+            veilVisible: true,
+            autoUnlockOnResume: true,
+            backgroundedDuringAuth: false,
+            reason: BiometricLockReason.none,
+          ),
+          shouldCancelInactivityTimer: true,
         ),
 
       // -----------------------------------------------------------------------
@@ -225,6 +282,7 @@ class BiometricGateStateMachine {
             lifecycle: nextLifecycle,
             veilVisible: false,
             autoUnlockOnResume: false,
+            backgroundedDuringAuth: false,
           ),
           shouldTriggerAuth: biometricLockEnabled && current.autoUnlockOnResume,
         ),
@@ -233,42 +291,60 @@ class BiometricGateStateMachine {
 
   /// Begins an unlock authentication challenge.
   static BiometricGateTransition onAuthStarted(BiometricGateMachineState current) {
-    if (current.phase == BiometricGatePhase.authenticating) {
+    if (current.phase == BiometricGatePhase.authenticating ||
+        current.phase == BiometricGatePhase.pendingResumeUnlock) {
       return BiometricGateTransition(current);
     }
     return BiometricGateTransition(
       current.copyWith(
         phase: BiometricGatePhase.authenticating,
+        backgroundedDuringAuth: false,
         reason: BiometricLockReason.none,
       ),
     );
   }
 
   /// Resolves an unlock authentication challenge.
-  /// Enforces the single rule: can only transition to [BiometricGatePhase.unlocked]
-  /// when `lifecycle == AppLifecycleState.resumed`.
+  /// Enforces the security invariant: can only transition to [BiometricGatePhase.unlocked]
+  /// when `!backgroundedDuringAuth && lifecycle == AppLifecycleState.resumed`.
+  /// When auth succeeds during `inactive` without backgrounding (OS sheet dismissal race),
+  /// transitions to [BiometricGatePhase.pendingResumeUnlock] while keeping child hidden.
   static BiometricGateTransition onAuthCompleted(
     BiometricGateMachineState current, {
     required bool succeeded,
   }) {
-    if (succeeded && canTransitionToUnlocked(current.lifecycle)) {
-      return BiometricGateTransition(
-        current.copyWith(
-          phase: BiometricGatePhase.unlocked,
-          veilVisible: false,
-          autoUnlockOnResume: false,
-          reason: BiometricLockReason.none,
-        ),
-        shouldResetInactivityTimer: true,
-      );
-    }
-    if (succeeded && !canTransitionToUnlocked(current.lifecycle)) {
-      // Fail-closed: app was no longer resumed when auth completed.
+    if (succeeded) {
+      if (!current.backgroundedDuringAuth && canTransitionToUnlocked(current.lifecycle)) {
+        return BiometricGateTransition(
+          current.copyWith(
+            phase: BiometricGatePhase.unlocked,
+            veilVisible: false,
+            autoUnlockOnResume: false,
+            backgroundedDuringAuth: false,
+            reason: BiometricLockReason.none,
+          ),
+          shouldResetInactivityTimer: true,
+        );
+      }
+      if (!current.backgroundedDuringAuth && current.lifecycle == AppLifecycleState.inactive) {
+        return BiometricGateTransition(
+          current.copyWith(
+            phase: BiometricGatePhase.pendingResumeUnlock,
+            veilVisible: false,
+            autoUnlockOnResume: false,
+            backgroundedDuringAuth: false,
+            reason: BiometricLockReason.none,
+          ),
+          shouldTriggerAuth: false,
+        );
+      }
+      // Fail-closed: app was backgrounded during auth or is hidden/paused/detached.
       return BiometricGateTransition(
         current.copyWith(
           phase: BiometricGatePhase.locked,
           veilVisible: true,
           autoUnlockOnResume: true,
+          backgroundedDuringAuth: false,
           reason: BiometricLockReason.none,
         ),
         shouldCancelInactivityTimer: true,
@@ -277,7 +353,27 @@ class BiometricGateStateMachine {
     return BiometricGateTransition(
       current.copyWith(
         phase: BiometricGatePhase.locked,
+        autoUnlockOnResume:
+            current.lifecycle == AppLifecycleState.resumed ? false : current.autoUnlockOnResume,
+        backgroundedDuringAuth: false,
         reason: BiometricLockReason.authFailed,
+      ),
+      shouldCancelInactivityTimer: true,
+    );
+  }
+
+  /// Fails closed if [BiometricGatePhase.pendingResumeUnlock] does not receive
+  /// [AppLifecycleState.resumed] within the bounded dismissal window.
+  static BiometricGateTransition onPendingResumeTimeout(BiometricGateMachineState current) {
+    if (current.phase != BiometricGatePhase.pendingResumeUnlock) {
+      return BiometricGateTransition(current);
+    }
+    return BiometricGateTransition(
+      current.copyWith(
+        phase: BiometricGatePhase.locked,
+        autoUnlockOnResume: false,
+        backgroundedDuringAuth: false,
+        reason: BiometricLockReason.none,
       ),
       shouldCancelInactivityTimer: true,
     );
@@ -291,6 +387,7 @@ class BiometricGateStateMachine {
     return BiometricGateTransition(
       current.copyWith(
         phase: BiometricGatePhase.locked,
+        backgroundedDuringAuth: false,
         reason: BiometricLockReason.inactivity,
       ),
       shouldCancelInactivityTimer: true,
@@ -304,21 +401,48 @@ class BiometricGateStateMachine {
     required bool enabledAtRuntime,
     required bool disabledAtRuntime,
   }) {
-    if (enabledAtRuntime && canTransitionToUnlocked(current.lifecycle)) {
+    if (enabledAtRuntime) {
+      if (canTransitionToUnlocked(current.lifecycle)) {
+        return BiometricGateTransition(
+          current.copyWith(
+            phase: BiometricGatePhase.unlocked,
+            veilVisible: false,
+            autoUnlockOnResume: false,
+            backgroundedDuringAuth: false,
+            reason: BiometricLockReason.none,
+          ),
+          shouldResetInactivityTimer: true,
+        );
+      }
+      if (current.lifecycle == AppLifecycleState.inactive) {
+        return BiometricGateTransition(
+          current.copyWith(
+            phase: BiometricGatePhase.pendingResumeUnlock,
+            veilVisible: false,
+            autoUnlockOnResume: false,
+            backgroundedDuringAuth: false,
+            reason: BiometricLockReason.none,
+          ),
+          shouldTriggerAuth: false,
+        );
+      }
       return BiometricGateTransition(
         current.copyWith(
-          phase: BiometricGatePhase.unlocked,
-          veilVisible: false,
-          autoUnlockOnResume: false,
+          phase: BiometricGatePhase.locked,
+          veilVisible: true,
+          autoUnlockOnResume: true,
+          backgroundedDuringAuth: false,
           reason: BiometricLockReason.none,
         ),
-        shouldResetInactivityTimer: true,
+        shouldCancelInactivityTimer: true,
       );
     }
     if (disabledAtRuntime) {
       return BiometricGateTransition(
         current.copyWith(
+          phase: BiometricGatePhase.locked,
           autoUnlockOnResume: false,
+          backgroundedDuringAuth: false,
           reason: BiometricLockReason.none,
         ),
         shouldCancelInactivityTimer: true,
@@ -334,6 +458,11 @@ class BiometricGateStateMachine {
 /// 3. Configurable inactivity auto-lock timer
 /// 4. Android FLAG_SECURE screenshot / screen-recording protection
 class BiometricLockGate extends ConsumerStatefulWidget {
+  /// Maximum time [BiometricGatePhase.pendingResumeUnlock] waits for the OS
+  /// biometric sheet to dismiss and deliver [AppLifecycleState.resumed] before
+  /// failing closed back to [BiometricGatePhase.locked].
+  static const Duration pendingResumeTimeout = Duration(seconds: 2);
+
   final Widget child;
 
   const BiometricLockGate({super.key, required this.child});
@@ -348,6 +477,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   bool _hasUnlockedOnce = false;
   bool _hasTriggeredInitialAuth = false;
   Timer? _inactivityTimer;
+  Timer? _pendingResumeTimer;
   bool? _lastFlagSecure;
   bool? _lastShakeEnabled;
   late final PlatformBridge _platform;
@@ -403,9 +533,57 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   @override
   void dispose() {
     _inactivityTimer?.cancel();
+    _pendingResumeTimer?.cancel();
     _platform.registerShakeListener(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _syncPendingResumeTimer() {
+    if (_machine.phase == BiometricGatePhase.pendingResumeUnlock) {
+      _pendingResumeTimer ??= Timer(
+        BiometricLockGate.pendingResumeTimeout,
+        _handlePendingResumeTimeout,
+      );
+    } else {
+      _pendingResumeTimer?.cancel();
+      _pendingResumeTimer = null;
+    }
+  }
+
+  void _handlePendingResumeTimeout() {
+    _pendingResumeTimer = null;
+    if (!mounted || _machine.phase != BiometricGatePhase.pendingResumeUnlock) {
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      final settings = ref.read(appSettingsProvider);
+      _applyTransition(
+        BiometricGateStateMachine.onLifecycle(
+          _machine,
+          AppLifecycleState.resumed,
+          biometricLockEnabled: settings.biometricLockEnabled,
+          screenshotProtectionEnabled: settings.screenshotProtectionEnabled,
+        ),
+      );
+      return;
+    }
+    _applyTransition(BiometricGateStateMachine.onPendingResumeTimeout(_machine));
+  }
+
+  void _syncBindingResumedIfNeeded(AppSettingsState settings, {bool callSetState = false}) {
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        _machine.lifecycle == AppLifecycleState.inactive) {
+      _applyTransition(
+        BiometricGateStateMachine.onLifecycle(
+          _machine,
+          AppLifecycleState.resumed,
+          biometricLockEnabled: settings.biometricLockEnabled,
+          screenshotProtectionEnabled: settings.screenshotProtectionEnabled,
+        ),
+        callSetState: callSetState,
+      );
+    }
   }
 
   void _applyTransition(BiometricGateTransition transition, {bool callSetState = true}) {
@@ -428,6 +606,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
         _hasUnlockedOnce = true;
       }
     }
+    _syncPendingResumeTimer();
     if (transition.shouldResetInactivityTimer) {
       _resetInactivityTimer();
     }
@@ -469,7 +648,11 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   }
 
   Future<void> _triggerUnlock() async {
-    if (_machine.phase == BiometricGatePhase.authenticating) return;
+    if (_machine.phase == BiometricGatePhase.authenticating ||
+        _machine.phase == BiometricGatePhase.pendingResumeUnlock) {
+      return;
+    }
+    _hasTriggeredInitialAuth = true;
     final bioService = ref.read(biometricLockServiceProvider);
     final settings = ref.read(appSettingsProvider);
     if (!bioService.isPlatformSupported) {
@@ -487,6 +670,11 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       biometricOnly: settings.biometricStrictOnly,
     );
     if (!mounted) return;
+
+    // Defensive OEM sync: if the platform binding already returned to resumed
+    // without delivering didChangeAppLifecycleState(resumed) yet, sync before
+    // resolving auth (keeping backgroundedDuringAuth intact).
+    _syncBindingResumedIfNeeded(ref.read(appSettingsProvider));
 
     _applyTransition(
       BiometricGateStateMachine.onAuthCompleted(_machine, succeeded: ok),
@@ -511,6 +699,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
       if (enabledAtRuntime || disabledAtRuntime) {
         if (enabledAtRuntime) {
           _hasTriggeredInitialAuth = true;
+          _syncBindingResumedIfNeeded(next, callSetState: false);
         }
         _applyTransition(
           BiometricGateStateMachine.onSettingsToggled(
@@ -558,12 +747,18 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
     }
 
     if (isLocked && !_hasTriggeredInitialAuth) {
-      _hasTriggeredInitialAuth = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _machine.phase == BiometricGatePhase.locked) {
-          _triggerUnlock();
-        }
-      });
+      if (_machine.lifecycle == AppLifecycleState.resumed) {
+        _hasTriggeredInitialAuth = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              _machine.phase == BiometricGatePhase.locked &&
+              _machine.lifecycle == AppLifecycleState.resumed) {
+            _triggerUnlock();
+          }
+        });
+      } else if (!_machine.autoUnlockOnResume) {
+        _machine = _machine.copyWith(autoUnlockOnResume: true);
+      }
     }
 
     return PopScope(
@@ -614,7 +809,8 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
   Widget _buildLockOverlay(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    final isAuthenticating = _machine.phase == BiometricGatePhase.authenticating;
+    final isVerifying = _machine.phase == BiometricGatePhase.authenticating ||
+        _machine.phase == BiometricGatePhase.pendingResumeUnlock;
     final statusMessage = switch (_machine.reason) {
       BiometricLockReason.inactivity => l10n.bioLockedInactivity,
       BiometricLockReason.authFailed => l10n.bioAuthFailed,
@@ -685,12 +881,12 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: isAuthenticating ? null : _triggerUnlock,
+                    onPressed: isVerifying ? null : _triggerUnlock,
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     ),
-                    icon: isAuthenticating
+                    icon: isVerifying
                         ? const SizedBox(
                             width: 18,
                             height: 18,
@@ -698,7 +894,7 @@ class _BiometricLockGateState extends ConsumerState<BiometricLockGate>
                           )
                         : const Icon(Icons.fingerprint_rounded, size: 22),
                     label: Text(
-                      isAuthenticating ? l10n.verifying : l10n.unlock,
+                      isVerifying ? l10n.verifying : l10n.unlock,
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                   ),

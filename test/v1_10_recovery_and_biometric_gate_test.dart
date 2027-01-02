@@ -677,6 +677,352 @@ void main() {
         expect(find.text('SETTINGS_CONTENT'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'Real-device Android/iOS BiometricPrompt inactive timing race unlocks cleanly in exactly 1 call without looping',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
+        var authCompleter = Completer<bool>();
+        final fakeBio = _FakeBiometricService(onAuth: () => authCompleter.future);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                final notifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                notifier.state = const AppSettingsState(
+                  biometricLockEnabled: true,
+                  isLoaded: true,
+                );
+                return notifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: const Scaffold(body: Center(child: Text('PORTFOLIO_DASHBOARD'))),
+            ),
+          ),
+        );
+        // Post-frame callback starts initial biometric auth.
+        await tester.pump();
+        expect(fakeBio.authCalls, 1);
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+
+        // 1. OS BiometricPrompt / Face ID opens -> Flutter enters inactive.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+
+        // 2. Fingerprint recognized -> authenticate() resolves true BEFORE OS sheet dismisses.
+        authCompleter.complete(true);
+        await tester.pump();
+        // Security invariant: child MUST remain hidden until AppLifecycleState.resumed arrives!
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+        expect(fakeBio.authCalls, 1);
+
+        // 3. Milliseconds later, OS sheet dismisses -> Flutter emits resumed.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+
+        // MUST be unlocked with exactly 1 authenticate() call (NO infinite loop!).
+        expect(fakeBio.authCalls, 1);
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsOneWidget);
+
+        // Verify a full background -> return cycle also unlocks in exactly 1 additional call.
+        authCompleter = Completer<bool>();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(fakeBio.authCalls, 2);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        authCompleter.complete(true);
+        await tester.pump();
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(fakeBio.authCalls, 2);
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Attack 1: backgrounding after auth succeeds in inactive revokes pendingResumeUnlock and never reveals child',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
+        var authCompleter = Completer<bool>();
+        final fakeBio = _FakeBiometricService(onAuth: () => authCompleter.future);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                final notifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                notifier.state = const AppSettingsState(
+                  biometricLockEnabled: true,
+                  isLoaded: true,
+                );
+                return notifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: const Scaffold(body: Center(child: Text('SECRET_HOLDINGS'))),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(fakeBio.authCalls, 1);
+
+        // Prompt opens -> inactive -> auth resolves true -> pendingResumeUnlock
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        authCompleter.complete(true);
+        await tester.pump();
+        expect(find.text('SECRET_HOLDINGS'), findsNothing);
+
+        // User backgrounds app before resumed arrives -> MUST revoke pending unlock!
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        expect(find.text('SECRET_HOLDINGS'), findsNothing);
+
+        // Returning later MUST challenge again (not reuse revoked pending unlock)
+        authCompleter = Completer<bool>();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(fakeBio.authCalls, 2);
+        expect(find.text('SECRET_HOLDINGS'), findsNothing);
+
+        authCompleter.complete(false);
+        await tester.pumpAndSettle();
+        expect(find.text('SECRET_HOLDINGS'), findsNothing);
+        expect(find.text('Unlock'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Attack 2: backgrounding mid-auth then resuming before stale auth callback returns MUST fail closed',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
+        final staleAuthCompleter = Completer<bool>();
+        final fakeBio = _FakeBiometricService(onAuth: () => staleAuthCompleter.future);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                final notifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                notifier.state = const AppSettingsState(
+                  biometricLockEnabled: true,
+                  isLoaded: true,
+                );
+                return notifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: const Scaffold(body: Center(child: Text('SECRET_HOLDINGS'))),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(fakeBio.authCalls, 1);
+
+        // Prompt opens -> inactive -> user backgrounds app -> user returns to resumed
+        // BEFORE the stale authenticate() future resolves!
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(find.text('SECRET_HOLDINGS'), findsNothing);
+
+        // Stale auth resolves true -> MUST fail closed because backgroundedDuringAuth == true!
+        staleAuthCompleter.complete(true);
+        await tester.pumpAndSettle();
+        expect(find.text('SECRET_HOLDINGS'), findsNothing);
+        expect(find.text('Unlock'), findsOneWidget);
+        expect(fakeBio.authCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'Enabling biometric lock at runtime while lifecycle is inactive unlocks cleanly on resumed without prompting again',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final fakeBio = _FakeBiometricService(onAuth: () async => true);
+        int settingsMountCount = 0;
+        int settingsDisposeCount = 0;
+        late AppSettingsNotifier settingsNotifier;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                settingsNotifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                settingsNotifier.state = const AppSettingsState(
+                  biometricLockEnabled: false,
+                  isLoaded: true,
+                );
+                return settingsNotifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: _TestHomeWithPushRoute(
+                onFormInit: () => settingsMountCount++,
+                onFormDispose: () => settingsDisposeCount++,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Editor'));
+        await tester.pumpAndSettle();
+        expect(find.text('Unsaved Order Form'), findsOneWidget);
+
+        // Simulate Settings calling bio.authenticate() -> OS sheet puts app into inactive,
+        // then authenticate() resolves true and Settings enables biometricLockEnabled BEFORE resumed!
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        await settingsNotifier.setBiometricLockEnabled(true);
+        await tester.pump();
+
+        // While still inactive, child MUST stay hidden (pendingResumeUnlock).
+        expect(find.text('Unsaved Order Form'), findsNothing);
+        expect(fakeBio.authCalls, 0);
+
+        // OS sheet dismisses -> resumed unlocks cleanly without locking out or re-prompting!
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+
+        expect(fakeBio.authCalls, 0);
+        expect(find.text('Unsaved Order Form'), findsOneWidget);
+        expect(settingsMountCount, 1);
+        expect(settingsDisposeCount, 0);
+      },
+    );
+
+    testWidgets(
+      'Bounded pendingResumeUnlock fallback fails closed if resumed never arrives',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({'app_biometric_lock': true});
+        final authCompleter = Completer<bool>();
+        final fakeBio = _FakeBiometricService(onAuth: () => authCompleter.future);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              biometricLockServiceProvider.overrideWithValue(fakeBio),
+              appSettingsProvider.overrideWith((ref) {
+                final notifier = AppSettingsNotifier();
+                // ignore: invalid_use_of_protected_member
+                notifier.state = const AppSettingsState(
+                  biometricLockEnabled: true,
+                  isLoaded: true,
+                );
+                return notifier;
+              }),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              builder: (context, child) => BiometricLockGate(
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: const Scaffold(body: Center(child: Text('PORTFOLIO_DASHBOARD'))),
+            ),
+          ),
+        );
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        authCompleter.complete(true);
+        await tester.pump();
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+        expect(find.text('Verifying...'), findsOneWidget);
+
+        // If OEM/window never returns resumed within timeout, fail closed to locked with enabled Unlock button.
+        await tester.pump(BiometricLockGate.pendingResumeTimeout + const Duration(milliseconds: 50));
+        expect(find.text('PORTFOLIO_DASHBOARD'), findsNothing);
+        expect(find.text('Unlock'), findsOneWidget);
+        expect(fakeBio.authCalls, 1);
+      },
+    );
   });
 }
 
