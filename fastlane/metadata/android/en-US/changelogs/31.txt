@@ -1,0 +1,2 @@
+• Fixed infinite fingerprint/biometric unlock loop on real Android & iOS devices while keeping fail-closed background lock protection.
+• Redesigned UI in Editorial Swiss Wealth style: warm paper & matte charcoal palette, serif hero figures with tabular numerals, un-boxed dashboard chart, hairline holding lists, and matching home widget.

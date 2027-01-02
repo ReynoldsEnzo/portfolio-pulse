@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.12.1 — Biometric Unlock Fix & Editorial Swiss Wealth Redesign
+
+- **Biometric Unlock Fix**:
+  - Fixed an infinite fingerprint/biometric prompt loop on real Android and iOS devices caused by `BiometricPrompt` resolving `authenticate()` while the activity was still in `AppLifecycleState.inactive` before the OS overlay finished dismissing.
+  - Added `BiometricGatePhase.pendingResumeUnlock`, `backgroundedDuringAuth` tracking, bounded resume timeout, lifecycle reconciliation, and disabled `stickyAuth` so valid unlocks complete in a single prompt while background-during-auth attacks still fail closed.
+- **Editorial Swiss Wealth Redesign**:
+  - Replaced the blue-slate / Indigo-Cyan gradient theme with a warm alabaster paper (`#F6F4EE`) light mode, matte warm charcoal (`#111110`) dark mode, Swiss pine forest & antique brass accents, restrained 10-hue editorial chart palette, serif display headings/hero balances, and `tabularFigures` across all numeric displays.
+  - Un-boxed the Dashboard hero wealth balance and interactive chart directly onto the canvas with borderless underline period tabs, converted holdings into a clean hairline-divided ledger sheet with stone monograms, decluttered the AppBar and Tools hub, removed decorative gradients across charts and the lock screen, and harmonized the Android home-screen widget.
+
+---
+
 ## v1.12.0 — Architecture, Financial Conservation, Security & Cross-Platform Hardening
 
 - **Single-Writer Actor, Sync & Storage Integrity**:

@@ -57,7 +57,7 @@ class LiveQuoteService {
   static const int _maxConcurrency = 6;
   static const int defaultMaxResponseBytes = 10 * 1024 * 1024; // 10 MB safety cap
   static const Duration defaultRequestTimeout = Duration(seconds: 12);
-  static const String _userAgent = 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.12.0';
+  static const String _userAgent = 'Mozilla/5.0 (Linux; Android 14) PortfolioPulse/1.12.1';
   final http.Client _http;
   final DateTime Function() _now;
   final int _maxResponseBytes;
