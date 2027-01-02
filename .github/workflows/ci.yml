@@ -78,9 +78,9 @@ jobs:
 
   ios-build-verification:
     name: iOS Build Verification (no-codesign)
-    # Pinned to macos-15 (Apple Silicon, Xcode 16): macos-14 is retired and
-    # macos-latest (macos-26) repeatedly timed out acquiring a hosted runner.
-    runs-on: macos-15
+    # Use macos-15-intel (separate x86_64 pool, supported until Nov 2027) to avoid
+    # GitHub's macOS arm64 hosted-runner capacity acquisition timeouts.
+    runs-on: macos-15-intel
     timeout-minutes: 30
 
     steps:
