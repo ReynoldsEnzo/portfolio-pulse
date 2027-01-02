@@ -268,34 +268,237 @@ extension _DashboardDialogs on _DashboardScreenState {
     );
   }
 
+  Future<void> _compareDriveConflict(
+    BuildContext context,
+    SyncResult res,
+  ) async {
+    final remoteId = res.remoteInfo?.id ?? ref.read(portfolioProvider).activeEntry?.driveFileId;
+    if (remoteId == null) return;
+    final choice = await openSyncConflictDiffWorkflow(
+      context: context,
+      ref: ref,
+      source: SyncConflictSource.googleDrive,
+      remoteId: remoteId,
+      askPassword: (title) => _askPasswordPrompt(context, title),
+    );
+    if (!context.mounted || choice == null) return;
+    switch (choice.action) {
+      case SyncConflictResolutionAction.keepLocal:
+        await _resolveConflict(
+          context,
+          res,
+          'local',
+          expectedEpoch: choice.sessionEpoch,
+          expectedEntryId: choice.entryId,
+        );
+      case SyncConflictResolutionAction.keepRemote:
+        await _resolveConflict(
+          context,
+          res,
+          'remote',
+          remotePassword: choice.resolvedRemotePassword,
+          expectedEpoch: choice.sessionEpoch,
+          expectedEntryId: choice.entryId,
+        );
+      case SyncConflictResolutionAction.saveLocalCopyAndPullRemote:
+        await _resolveConflict(
+          context,
+          res,
+          'copy_and_pull',
+          localPassword: choice.resolvedLocalPassword,
+          remotePassword: choice.resolvedRemotePassword,
+          expectedEpoch: choice.sessionEpoch,
+          expectedEntryId: choice.entryId,
+        );
+    }
+  }
+
+  Future<void> _compareSafConflict(BuildContext context) async {
+    final choice = await openSyncConflictDiffWorkflow(
+      context: context,
+      ref: ref,
+      source: SyncConflictSource.saf,
+      askPassword: (title) => _askPasswordPrompt(context, title),
+    );
+    if (!context.mounted || choice == null) return;
+    final sync = ref.read(syncCoordinatorProvider);
+    switch (choice.action) {
+      case SyncConflictResolutionAction.keepLocal:
+        try {
+          final committed = await sync.resolveSafConflictForceLocal(
+            expectedEpoch: choice.sessionEpoch,
+            expectedEntryId: choice.entryId,
+          );
+          if (committed && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.l10n.dashSafSavedSuccess)),
+            );
+          }
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.l10n.dashSafWriteError(e.toString()))),
+            );
+          }
+        }
+      case SyncConflictResolutionAction.keepRemote:
+        try {
+          bool committed;
+          try {
+            committed = await sync.resolveSafConflictKeepExternal(
+              password: choice.resolvedRemotePassword,
+              expectedEpoch: choice.sessionEpoch,
+              expectedEntryId: choice.entryId,
+            );
+          } on IncorrectPortfolioPasswordException {
+            if (!context.mounted) return;
+            final pwd = await _askPasswordPrompt(
+              context,
+              context.l10n.setEncryptedPortfolioTitle,
+            );
+            if (pwd == null || pwd.isEmpty || !context.mounted) return;
+            committed = await sync.resolveSafConflictKeepExternal(
+              password: pwd,
+              expectedEpoch: choice.sessionEpoch,
+              expectedEntryId: choice.entryId,
+            );
+          }
+          if (committed && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.l10n.dashSafReloadedSuccess)),
+            );
+          }
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.l10n.dashSafReloadError(e.toString()))),
+            );
+          }
+        }
+      case SyncConflictResolutionAction.saveLocalCopyAndPullRemote:
+        try {
+          SyncConflictSaveCopyPullResult? out;
+          try {
+            out = await sync.saveLocalCopyAndPullRemote(
+              source: SyncConflictSource.saf,
+              localPassword: choice.resolvedLocalPassword,
+              remotePassword: choice.resolvedRemotePassword,
+              expectedEpoch: choice.sessionEpoch,
+              expectedEntryId: choice.entryId,
+            );
+          } on IncorrectPortfolioPasswordException {
+            if (!context.mounted) return;
+            final pwd = await _askPasswordPrompt(
+              context,
+              context.l10n.setEncryptedPortfolioTitle,
+            );
+            if (pwd == null || pwd.isEmpty || !context.mounted) return;
+            out = await sync.saveLocalCopyAndPullRemote(
+              source: SyncConflictSource.saf,
+              localPassword: choice.resolvedLocalPassword,
+              remotePassword: pwd,
+              expectedEpoch: choice.sessionEpoch,
+              expectedEntryId: choice.entryId,
+            );
+          }
+          if (context.mounted && out != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  context.l10n.conflictDiffSavedCopyAndPulledSnack(out.savedLocalCopy.name),
+                ),
+              ),
+            );
+          }
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.l10n.dashSafReloadError(e.toString()))),
+            );
+          }
+        }
+    }
+  }
+
   Future<void> _resolveConflict(
     BuildContext context,
     SyncResult res,
-    String action,
-  ) async {
+    String action, {
+    String? localPassword,
+    String? remotePassword,
+    int? expectedEpoch,
+    String? expectedEntryId,
+  }) async {
     final sync = ref.read(syncCoordinatorProvider);
     final notifier = ref.read(portfolioProvider.notifier);
+    final remoteId = res.remoteInfo?.id ?? ref.read(portfolioProvider).activeEntry?.driveFileId;
     try {
       if (action == 'local') {
-        final out = await sync.syncWithGoogleDrive(forceOverwriteRemote: true);
+        final out = await sync.syncWithGoogleDrive(
+          forceOverwriteRemote: true,
+          expectedEpoch: expectedEpoch,
+          expectedEntryId: expectedEntryId,
+        );
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(out.message)));
         }
-      } else if (action == 'remote' && res.remoteInfo != null) {
+      } else if (action == 'remote' && remoteId != null) {
         SyncResult out;
         try {
-          out = await sync.resolveDriveConflictKeepRemote(res.remoteInfo!.id);
+          out = await sync.resolveDriveConflictKeepRemote(
+            remoteId,
+            password: remotePassword,
+            expectedEpoch: expectedEpoch,
+            expectedEntryId: expectedEntryId,
+          );
         } on IncorrectPortfolioPasswordException {
           if (!context.mounted) return;
           final pwd = await _askPasswordPrompt(context, context.l10n.dashEncryptedDriveFileTitle);
           if (pwd == null || pwd.isEmpty || !mounted) return;
           out = await sync.resolveDriveConflictKeepRemote(
-            res.remoteInfo!.id,
+            remoteId,
             password: pwd,
+            expectedEpoch: expectedEpoch,
+            expectedEntryId: expectedEntryId,
           );
         }
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(out.message)));
+        }
+      } else if (action == 'copy_and_pull' && remoteId != null) {
+        SyncConflictSaveCopyPullResult? out;
+        try {
+          out = await sync.saveLocalCopyAndPullRemote(
+            source: SyncConflictSource.googleDrive,
+            remoteId: remoteId,
+            localPassword: localPassword,
+            remotePassword: remotePassword,
+            expectedEpoch: expectedEpoch,
+            expectedEntryId: expectedEntryId,
+          );
+        } on IncorrectPortfolioPasswordException {
+          if (!context.mounted) return;
+          final pwd = await _askPasswordPrompt(context, context.l10n.dashEncryptedDriveFileTitle);
+          if (pwd == null || pwd.isEmpty || !mounted) return;
+          out = await sync.saveLocalCopyAndPullRemote(
+            source: SyncConflictSource.googleDrive,
+            remoteId: remoteId,
+            localPassword: localPassword,
+            remotePassword: pwd,
+            expectedEpoch: expectedEpoch,
+            expectedEntryId: expectedEntryId,
+          );
+        }
+        if (context.mounted && out != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                out.status == SyncStatus.downloaded
+                    ? context.l10n.conflictDiffSavedCopyAndPulledSnack(out.savedLocalCopy.name)
+                    : out.message,
+              ),
+            ),
+          );
         }
       } else if (action == 'copy') {
         final saved = await sync.saveDriveBackupCopyForActive();

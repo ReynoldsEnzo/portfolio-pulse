@@ -3870,6 +3870,403 @@ abstract class AppLocalizations {
   /// In fr, this message translates to:
   /// **'Impossible de créer la sauvegarde locale.'**
   String get setLocalSnapshotFailedSnack;
+
+  /// No description provided for @conflictDiffCompareButton.
+  ///
+  /// In fr, this message translates to:
+  /// **'Comparer les modifications'**
+  String get conflictDiffCompareButton;
+
+  /// No description provided for @conflictDiffTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Comparer les modifications'**
+  String get conflictDiffTitle;
+
+  /// No description provided for @conflictDiffLoading.
+  ///
+  /// In fr, this message translates to:
+  /// **'Comparaison des versions locale et distante...'**
+  String get conflictDiffLoading;
+
+  /// No description provided for @conflictDiffLoadError.
+  ///
+  /// In fr, this message translates to:
+  /// **'Impossible de comparer : {error}'**
+  String conflictDiffLoadError(String error);
+
+  /// No description provided for @conflictDiffRemoteUnavailable.
+  ///
+  /// In fr, this message translates to:
+  /// **'Le fichier distant est indisponible pour la comparaison.'**
+  String get conflictDiffRemoteUnavailable;
+
+  /// No description provided for @conflictDiffRemotePasswordTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Mot de passe du fichier distant'**
+  String get conflictDiffRemotePasswordTitle;
+
+  /// No description provided for @conflictDiffLocalPasswordTitle.
+  ///
+  /// In fr, this message translates to:
+  /// **'Mot de passe du fichier local'**
+  String get conflictDiffLocalPasswordTitle;
+
+  /// No description provided for @conflictDiffSourceDrive.
+  ///
+  /// In fr, this message translates to:
+  /// **'Google Drive'**
+  String get conflictDiffSourceDrive;
+
+  /// No description provided for @conflictDiffSourceWebDav.
+  ///
+  /// In fr, this message translates to:
+  /// **'WebDAV'**
+  String get conflictDiffSourceWebDav;
+
+  /// No description provided for @conflictDiffSourceSaf.
+  ///
+  /// In fr, this message translates to:
+  /// **'Android SAF'**
+  String get conflictDiffSourceSaf;
+
+  /// No description provided for @conflictDiffLocalCopyTag.
+  ///
+  /// In fr, this message translates to:
+  /// **'Copie locale'**
+  String get conflictDiffLocalCopyTag;
+
+  /// No description provided for @conflictDiffSavedCopyAndPulledSnack.
+  ///
+  /// In fr, this message translates to:
+  /// **'Copie locale « {copyName} » enregistrée et version distante restaurée.'**
+  String conflictDiffSavedCopyAndPulledSnack(String copyName);
+
+  /// No description provided for @conflictDiffSummaryCounts.
+  ///
+  /// In fr, this message translates to:
+  /// **'Local : +{localCount} op., Distant : +{remoteCount} op., {modifiedCount} modifiée(s)'**
+  String conflictDiffSummaryCounts(
+    int localCount,
+    int remoteCount,
+    int modifiedCount,
+  );
+
+  /// No description provided for @conflictDiffSummaryEntities.
+  ///
+  /// In fr, this message translates to:
+  /// **'{count} autre(s) élément(s) modifié(s) (comptes, titres, plans…)'**
+  String conflictDiffSummaryEntities(int count);
+
+  /// No description provided for @conflictDiffNetWealthDelta.
+  ///
+  /// In fr, this message translates to:
+  /// **'Écart de patrimoine (Local − Distant)'**
+  String get conflictDiffNetWealthDelta;
+
+  /// No description provided for @conflictDiffLocalWealthLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Local : {amount}'**
+  String conflictDiffLocalWealthLabel(String amount);
+
+  /// No description provided for @conflictDiffRemoteWealthLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Distant : {amount}'**
+  String conflictDiffRemoteWealthLabel(String amount);
+
+  /// No description provided for @conflictDiffBaseCurrencyChanged.
+  ///
+  /// In fr, this message translates to:
+  /// **'Devise de base : {localCurrency} (local) vs {remoteCurrency} (distant)'**
+  String conflictDiffBaseCurrencyChanged(
+    String localCurrency,
+    String remoteCurrency,
+  );
+
+  /// No description provided for @conflictDiffNoDifferences.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucune différence significative détectée entre les fichiers local et distant.'**
+  String get conflictDiffNoDifferences;
+
+  /// No description provided for @conflictDiffNoChangesInTab.
+  ///
+  /// In fr, this message translates to:
+  /// **'Aucune modification dans cette catégorie.'**
+  String get conflictDiffNoChangesInTab;
+
+  /// No description provided for @conflictDiffTabAll.
+  ///
+  /// In fr, this message translates to:
+  /// **'Tout ({count})'**
+  String conflictDiffTabAll(int count);
+
+  /// No description provided for @conflictDiffTabLocal.
+  ///
+  /// In fr, this message translates to:
+  /// **'Local ({count})'**
+  String conflictDiffTabLocal(int count);
+
+  /// No description provided for @conflictDiffTabRemote.
+  ///
+  /// In fr, this message translates to:
+  /// **'Distant ({count})'**
+  String conflictDiffTabRemote(int count);
+
+  /// No description provided for @conflictDiffTabModified.
+  ///
+  /// In fr, this message translates to:
+  /// **'Modifiés ({count})'**
+  String conflictDiffTabModified(int count);
+
+  /// No description provided for @conflictDiffBadgeLocalOnly.
+  ///
+  /// In fr, this message translates to:
+  /// **'Local seul.'**
+  String get conflictDiffBadgeLocalOnly;
+
+  /// No description provided for @conflictDiffBadgeRemoteOnly.
+  ///
+  /// In fr, this message translates to:
+  /// **'Distant seul.'**
+  String get conflictDiffBadgeRemoteOnly;
+
+  /// No description provided for @conflictDiffBadgeModified.
+  ///
+  /// In fr, this message translates to:
+  /// **'Modifié'**
+  String get conflictDiffBadgeModified;
+
+  /// No description provided for @conflictDiffSectionTransactions.
+  ///
+  /// In fr, this message translates to:
+  /// **'Transactions ({count})'**
+  String conflictDiffSectionTransactions(int count);
+
+  /// No description provided for @conflictDiffSectionAccounts.
+  ///
+  /// In fr, this message translates to:
+  /// **'Comptes ({count})'**
+  String conflictDiffSectionAccounts(int count);
+
+  /// No description provided for @conflictDiffSectionPortfolios.
+  ///
+  /// In fr, this message translates to:
+  /// **'Portefeuilles ({count})'**
+  String conflictDiffSectionPortfolios(int count);
+
+  /// No description provided for @conflictDiffSectionSecurities.
+  ///
+  /// In fr, this message translates to:
+  /// **'Titres ({count})'**
+  String conflictDiffSectionSecurities(int count);
+
+  /// No description provided for @conflictDiffSectionPlans.
+  ///
+  /// In fr, this message translates to:
+  /// **'Plans d\'investissement ({count})'**
+  String conflictDiffSectionPlans(int count);
+
+  /// No description provided for @conflictDiffSectionWatchlists.
+  ///
+  /// In fr, this message translates to:
+  /// **'Listes de suivi ({count})'**
+  String conflictDiffSectionWatchlists(int count);
+
+  /// No description provided for @conflictDiffActionKeepLocal.
+  ///
+  /// In fr, this message translates to:
+  /// **'Garder Local'**
+  String get conflictDiffActionKeepLocal;
+
+  /// No description provided for @conflictDiffActionKeepRemote.
+  ///
+  /// In fr, this message translates to:
+  /// **'Garder Distant'**
+  String get conflictDiffActionKeepRemote;
+
+  /// No description provided for @conflictDiffActionSaveCopyPullRemote.
+  ///
+  /// In fr, this message translates to:
+  /// **'Sauver copie locale & Charger distant'**
+  String get conflictDiffActionSaveCopyPullRemote;
+
+  /// No description provided for @conflictDiffFieldName.
+  ///
+  /// In fr, this message translates to:
+  /// **'Nom'**
+  String get conflictDiffFieldName;
+
+  /// No description provided for @conflictDiffFieldCurrency.
+  ///
+  /// In fr, this message translates to:
+  /// **'Devise'**
+  String get conflictDiffFieldCurrency;
+
+  /// No description provided for @conflictDiffFieldCashBalance.
+  ///
+  /// In fr, this message translates to:
+  /// **'Solde espèces'**
+  String get conflictDiffFieldCashBalance;
+
+  /// No description provided for @conflictDiffFieldRetired.
+  ///
+  /// In fr, this message translates to:
+  /// **'Statut'**
+  String get conflictDiffFieldRetired;
+
+  /// No description provided for @conflictDiffFieldNote.
+  ///
+  /// In fr, this message translates to:
+  /// **'Note'**
+  String get conflictDiffFieldNote;
+
+  /// No description provided for @conflictDiffFieldRefAccount.
+  ///
+  /// In fr, this message translates to:
+  /// **'Compte de référence'**
+  String get conflictDiffFieldRefAccount;
+
+  /// No description provided for @conflictDiffFieldTicker.
+  ///
+  /// In fr, this message translates to:
+  /// **'Ticker'**
+  String get conflictDiffFieldTicker;
+
+  /// No description provided for @conflictDiffFieldIsin.
+  ///
+  /// In fr, this message translates to:
+  /// **'ISIN'**
+  String get conflictDiffFieldIsin;
+
+  /// No description provided for @conflictDiffFieldWkn.
+  ///
+  /// In fr, this message translates to:
+  /// **'WKN'**
+  String get conflictDiffFieldWkn;
+
+  /// No description provided for @conflictDiffFieldFeed.
+  ///
+  /// In fr, this message translates to:
+  /// **'Source des cours'**
+  String get conflictDiffFieldFeed;
+
+  /// No description provided for @conflictDiffFieldPersistedPrices.
+  ///
+  /// In fr, this message translates to:
+  /// **'Cours enregistrés'**
+  String get conflictDiffFieldPersistedPrices;
+
+  /// No description provided for @conflictDiffFieldDate.
+  ///
+  /// In fr, this message translates to:
+  /// **'Date'**
+  String get conflictDiffFieldDate;
+
+  /// No description provided for @conflictDiffFieldType.
+  ///
+  /// In fr, this message translates to:
+  /// **'Type'**
+  String get conflictDiffFieldType;
+
+  /// No description provided for @conflictDiffFieldSecurity.
+  ///
+  /// In fr, this message translates to:
+  /// **'Titre'**
+  String get conflictDiffFieldSecurity;
+
+  /// No description provided for @conflictDiffFieldShares.
+  ///
+  /// In fr, this message translates to:
+  /// **'Parts'**
+  String get conflictDiffFieldShares;
+
+  /// No description provided for @conflictDiffFieldAmount.
+  ///
+  /// In fr, this message translates to:
+  /// **'Montant'**
+  String get conflictDiffFieldAmount;
+
+  /// No description provided for @conflictDiffFieldFees.
+  ///
+  /// In fr, this message translates to:
+  /// **'Frais'**
+  String get conflictDiffFieldFees;
+
+  /// No description provided for @conflictDiffFieldTaxes.
+  ///
+  /// In fr, this message translates to:
+  /// **'Impôts'**
+  String get conflictDiffFieldTaxes;
+
+  /// No description provided for @conflictDiffFieldOwner.
+  ///
+  /// In fr, this message translates to:
+  /// **'Compte / Portefeuille'**
+  String get conflictDiffFieldOwner;
+
+  /// No description provided for @conflictDiffFieldInterval.
+  ///
+  /// In fr, this message translates to:
+  /// **'Fréquence'**
+  String get conflictDiffFieldInterval;
+
+  /// No description provided for @conflictDiffFieldAutoGenerate.
+  ///
+  /// In fr, this message translates to:
+  /// **'Auto-génération'**
+  String get conflictDiffFieldAutoGenerate;
+
+  /// No description provided for @conflictDiffStatusActive.
+  ///
+  /// In fr, this message translates to:
+  /// **'Actif'**
+  String get conflictDiffStatusActive;
+
+  /// No description provided for @conflictDiffStatusRetired.
+  ///
+  /// In fr, this message translates to:
+  /// **'Inactif'**
+  String get conflictDiffStatusRetired;
+
+  /// No description provided for @conflictDiffIntervalMonths.
+  ///
+  /// In fr, this message translates to:
+  /// **'Tous les {months} mois'**
+  String conflictDiffIntervalMonths(int months);
+
+  /// No description provided for @conflictDiffPersistedPriceUpdates.
+  ///
+  /// In fr, this message translates to:
+  /// **'{count} point(s) de cours modifié(s)'**
+  String conflictDiffPersistedPriceUpdates(int count);
+
+  /// No description provided for @conflictDiffWatchlistLocalOnly.
+  ///
+  /// In fr, this message translates to:
+  /// **'Local uniquement : {names}'**
+  String conflictDiffWatchlistLocalOnly(String names);
+
+  /// No description provided for @conflictDiffWatchlistRemoteOnly.
+  ///
+  /// In fr, this message translates to:
+  /// **'Distant uniquement : {names}'**
+  String conflictDiffWatchlistRemoteOnly(String names);
+
+  /// No description provided for @conflictDiffWatchlistCount.
+  ///
+  /// In fr, this message translates to:
+  /// **'{count} titre(s)'**
+  String conflictDiffWatchlistCount(int count);
+
+  /// No description provided for @conflictDiffSharesCount.
+  ///
+  /// In fr, this message translates to:
+  /// **'{count} parts'**
+  String conflictDiffSharesCount(String count);
 }
 
 class _AppLocalizationsDelegate

@@ -2232,4 +2232,258 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get setLocalSnapshotFailedSnack =>
       'Lokale Sicherung konnte nicht erstellt werden.';
+
+  @override
+  String get conflictDiffCompareButton => 'Änderungen vergleichen';
+
+  @override
+  String get conflictDiffTitle => 'Sync-Änderungen vergleichen';
+
+  @override
+  String get conflictDiffLoading =>
+      'Lokales und entferntes Portfolio werden verglichen...';
+
+  @override
+  String conflictDiffLoadError(String error) {
+    return 'Vergleich fehlgeschlagen: $error';
+  }
+
+  @override
+  String get conflictDiffRemoteUnavailable =>
+      'Die entfernte Datei ist für den Vergleich nicht verfügbar.';
+
+  @override
+  String get conflictDiffRemotePasswordTitle => 'Passwort der entfernten Datei';
+
+  @override
+  String get conflictDiffLocalPasswordTitle => 'Passwort der lokalen Datei';
+
+  @override
+  String get conflictDiffSourceDrive => 'Google Drive';
+
+  @override
+  String get conflictDiffSourceWebDav => 'WebDAV';
+
+  @override
+  String get conflictDiffSourceSaf => 'Android SAF';
+
+  @override
+  String get conflictDiffLocalCopyTag => 'Lokale Kopie';
+
+  @override
+  String conflictDiffSavedCopyAndPulledSnack(String copyName) {
+    return 'Lokale Kopie „$copyName“ gespeichert und entfernte Version geladen.';
+  }
+
+  @override
+  String conflictDiffSummaryCounts(
+    int localCount,
+    int remoteCount,
+    int modifiedCount,
+  ) {
+    return 'Lokal: +$localCount Buch., Remote: +$remoteCount Buch., $modifiedCount geändert';
+  }
+
+  @override
+  String conflictDiffSummaryEntities(int count) {
+    return '$count weitere Elementänderung(en) (Konten, Wertpapiere, Sparpläne…)';
+  }
+
+  @override
+  String get conflictDiffNetWealthDelta =>
+      'Vermögensdifferenz (Lokal − Remote)';
+
+  @override
+  String conflictDiffLocalWealthLabel(String amount) {
+    return 'Lokal: $amount';
+  }
+
+  @override
+  String conflictDiffRemoteWealthLabel(String amount) {
+    return 'Remote: $amount';
+  }
+
+  @override
+  String conflictDiffBaseCurrencyChanged(
+    String localCurrency,
+    String remoteCurrency,
+  ) {
+    return 'Basiswährung: $localCurrency (lokal) vs. $remoteCurrency (remote)';
+  }
+
+  @override
+  String get conflictDiffNoDifferences =>
+      'Keine wesentlichen Unterschiede zwischen lokaler und entfernter Datei erkannt.';
+
+  @override
+  String get conflictDiffNoChangesInTab =>
+      'Keine Änderungen in dieser Kategorie.';
+
+  @override
+  String conflictDiffTabAll(int count) {
+    return 'Alle ($count)';
+  }
+
+  @override
+  String conflictDiffTabLocal(int count) {
+    return 'Lokal ($count)';
+  }
+
+  @override
+  String conflictDiffTabRemote(int count) {
+    return 'Remote ($count)';
+  }
+
+  @override
+  String conflictDiffTabModified(int count) {
+    return 'Geändert ($count)';
+  }
+
+  @override
+  String get conflictDiffBadgeLocalOnly => 'Nur lokal';
+
+  @override
+  String get conflictDiffBadgeRemoteOnly => 'Nur remote';
+
+  @override
+  String get conflictDiffBadgeModified => 'Geändert';
+
+  @override
+  String conflictDiffSectionTransactions(int count) {
+    return 'Buchungen ($count)';
+  }
+
+  @override
+  String conflictDiffSectionAccounts(int count) {
+    return 'Konten ($count)';
+  }
+
+  @override
+  String conflictDiffSectionPortfolios(int count) {
+    return 'Depots ($count)';
+  }
+
+  @override
+  String conflictDiffSectionSecurities(int count) {
+    return 'Wertpapiere ($count)';
+  }
+
+  @override
+  String conflictDiffSectionPlans(int count) {
+    return 'Sparpläne ($count)';
+  }
+
+  @override
+  String conflictDiffSectionWatchlists(int count) {
+    return 'Watchlists ($count)';
+  }
+
+  @override
+  String get conflictDiffActionKeepLocal => 'Lokal behalten';
+
+  @override
+  String get conflictDiffActionKeepRemote => 'Remote behalten';
+
+  @override
+  String get conflictDiffActionSaveCopyPullRemote =>
+      'Lokale Kopie speichern & Remote laden';
+
+  @override
+  String get conflictDiffFieldName => 'Name';
+
+  @override
+  String get conflictDiffFieldCurrency => 'Währung';
+
+  @override
+  String get conflictDiffFieldCashBalance => 'Kontostand';
+
+  @override
+  String get conflictDiffFieldRetired => 'Status';
+
+  @override
+  String get conflictDiffFieldNote => 'Notiz';
+
+  @override
+  String get conflictDiffFieldRefAccount => 'Referenzkonto';
+
+  @override
+  String get conflictDiffFieldTicker => 'Ticker';
+
+  @override
+  String get conflictDiffFieldIsin => 'ISIN';
+
+  @override
+  String get conflictDiffFieldWkn => 'WKN';
+
+  @override
+  String get conflictDiffFieldFeed => 'Kursquelle';
+
+  @override
+  String get conflictDiffFieldPersistedPrices => 'Gespeicherte Kurse';
+
+  @override
+  String get conflictDiffFieldDate => 'Datum';
+
+  @override
+  String get conflictDiffFieldType => 'Typ';
+
+  @override
+  String get conflictDiffFieldSecurity => 'Wertpapier';
+
+  @override
+  String get conflictDiffFieldShares => 'Stück';
+
+  @override
+  String get conflictDiffFieldAmount => 'Betrag';
+
+  @override
+  String get conflictDiffFieldFees => 'Gebühren';
+
+  @override
+  String get conflictDiffFieldTaxes => 'Steuern';
+
+  @override
+  String get conflictDiffFieldOwner => 'Konto / Depot';
+
+  @override
+  String get conflictDiffFieldInterval => 'Intervall';
+
+  @override
+  String get conflictDiffFieldAutoGenerate => 'Automatisch';
+
+  @override
+  String get conflictDiffStatusActive => 'Aktiv';
+
+  @override
+  String get conflictDiffStatusRetired => 'Inaktiv';
+
+  @override
+  String conflictDiffIntervalMonths(int months) {
+    return 'Alle $months Mon.';
+  }
+
+  @override
+  String conflictDiffPersistedPriceUpdates(int count) {
+    return '$count Kurspunkt(e) geändert';
+  }
+
+  @override
+  String conflictDiffWatchlistLocalOnly(String names) {
+    return 'Nur lokal: $names';
+  }
+
+  @override
+  String conflictDiffWatchlistRemoteOnly(String names) {
+    return 'Nur remote: $names';
+  }
+
+  @override
+  String conflictDiffWatchlistCount(int count) {
+    return '$count Wertpapier(e)';
+  }
+
+  @override
+  String conflictDiffSharesCount(String count) {
+    return '$count Stück';
+  }
 }

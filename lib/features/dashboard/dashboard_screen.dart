@@ -12,6 +12,7 @@ import '../../domain/models/portfolio_models.dart';
 import '../../domain/parser/portfolio_crypto.dart';
 import '../../state/portfolio_providers.dart';
 import '../alerts/alerts_screen.dart';
+import '../settings/widgets/sync_conflict_diff_sheet.dart';
 import '../transactions/transaction_editor_screen.dart';
 
 part 'widgets/dashboard_dialogs.dart';
@@ -308,6 +309,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       spacing: 8,
                       runSpacing: 6,
                       children: [
+                        if (pState.pendingDriveConflict!.remoteInfo != null ||
+                            pState.activeEntry?.driveFileId != null)
+                          OutlinedButton.icon(
+                            onPressed: () => _compareDriveConflict(
+                              context,
+                              pState.pendingDriveConflict!,
+                            ),
+                            icon: const Icon(Icons.compare_arrows_rounded, size: 17),
+                            label: Text(l10n.conflictDiffCompareButton),
+                          ),
                         FilledButton.tonal(
                           onPressed: () => _resolveConflict(
                             context,
@@ -377,6 +388,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       spacing: 8,
                       runSpacing: 6,
                       children: [
+                        if (pState.activeEntry?.safUri != null)
+                          OutlinedButton.icon(
+                            onPressed: () => _compareSafConflict(context),
+                            icon: const Icon(Icons.compare_arrows_rounded, size: 17),
+                            label: Text(l10n.conflictDiffCompareButton),
+                          ),
                         FilledButton.tonal(
                           onPressed: () async {
                             final sync = ref.read(syncCoordinatorProvider);

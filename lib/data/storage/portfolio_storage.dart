@@ -1806,6 +1806,57 @@ class PortfolioStorageRepository {
     });
   }
 
+  /// Reads the external bytes of a SAF-linked [PortfolioFileEntry] non-destructively
+  /// (never modifies local disk state, metadata, or backups).
+  Future<Uint8List?> readExternalSafBytes(PortfolioFileEntry entry) async {
+    final latest = await _readLatestEntry(entry);
+    final uri = latest.safUri;
+    if (uri == null) return null;
+    return _readSafUri(uri);
+  }
+
+  /// Saves [bytes] as a standalone unlinked local portfolio entry in the registry
+  /// without switching the active portfolio or modifying cloud/SAF links.
+  Future<PortfolioFileEntry> saveLocalCopyFromBytes({
+    required String displayName,
+    required Uint8List bytes,
+    required PortfolioFileFormat format,
+    String? zipEntryName,
+  }) async {
+    final appRoot = await _appRootDir();
+    final dir = await _portfoliosDir();
+    final id = _uuid.v4();
+    final ext = format == PortfolioFileFormat.xml ? '.xml' : '.portfolio';
+    final filePath = p.join(dir.path, 'pp_$id$ext');
+    final tmpPath = '$filePath.${_uuid.v4()}.tmp';
+    final tmpFile = File(tmpPath);
+    try {
+      await tmpFile.writeAsBytes(bytes, flush: true);
+      await tmpFile.rename(filePath);
+      await _excludeFromBackup(filePath);
+    } catch (_) {
+      if (await tmpFile.exists()) {
+        try {
+          await tmpFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+
+    final entry = PortfolioFileEntry(
+      id: id,
+      name: displayName,
+      localPath: filePath,
+      relativePath: _computeRelativePath(filePath, appRoot),
+      format: format,
+      zipEntryName: zipEntryName,
+      localMd5: md5.convert(bytes).toString(),
+      lastModifiedLocal: DateTime.now(),
+    );
+    await _mutateRegistry((entries) => [...entries, entry]);
+    return entry;
+  }
+
   Future<List<File>> listBackupsFor(String entryId) async {
     final bDir = await _backupsDir();
     final files = await bDir
